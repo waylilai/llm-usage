@@ -68,6 +68,9 @@
     return best;
   }
 
+  // 多久沒更新算「資料過期」：一般看抓取間隔；要開網頁讀取的帳號抓得比較慢（p.refreshMs），照它的間隔放寬
+  const staleLimit = p => Math.max(cfg.staleAfterMs || 150000, (Number(p && p.refreshMs) || 0) * 2.5);
+
   // ---------- 資料來源 ----------
   // desktop：在 Electron 小工具裡
   // server ：用瀏覽器開啟 http://127.0.0.1:3939（桌面程式要開著）
@@ -159,7 +162,7 @@
 
   window.UsageCommon = {
     connectMonitors, connections, applySettings, fetchJSON,
-    esc, cfg, leftOf, levelOf, colorOf, countdown, startCountdowns,
+    esc, cfg, leftOf, levelOf, colorOf, countdown, startCountdowns, staleLimit,
     animateNumber, bottleneck, connect, refresh,
     getMode: () => mode, modeLabel
   };

@@ -1,8 +1,8 @@
-// v1.43：花費估算、花費預算告警、回放日誌、工具顏色、等你批准通知、開專案資料夾、AI 工作報告、Gemini 來源、兩台電腦合併、預測耗盡納入派工
+// v1.43：花費估算、花費預算告警、回放日誌、工具顏色、等你批准通知、開專案資料夾、AI 工作報告、Gemini 來源
 process.env.TZ = 'Asia/Taipei';
 const assert = require('assert/strict'), fs = require('fs'), os = require('os'), path = require('path');
 const createAgents = require('./agents'), createTokenUsage = require('./token-usage'), createInsights = require('./insights');
-const createAgentLog = require('./agent-log'), cost = require('./cost'), report = require('./report'), smart = require('./pm-smart');
+const createAgentLog = require('./agent-log'), cost = require('./cost'), report = require('./report');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'v143-'));
 let count = 0;
 const check = async (name, fn) => { await fn(); count++; console.log('✓', name); };
@@ -23,7 +23,7 @@ const claudeLine = (id, model, i, o, ts = '2026-12-10T10:00:00+08:00') => JSON.s
     assert.equal(cost.fmtUsd(0.1234), '$0.123'); assert.equal(cost.fmtUsd(12.345), '$12.35'); assert.equal(cost.fmtUsd(null), '—');
   });
 
-  // ---------------- token 用量：花費、Gemini、兩台合併 ----------------
+  // ---------------- token 用量：花費、Gemini ----------------
   const logs = path.join(root, 'claude'); fs.mkdirSync(path.join(logs, 'p'), { recursive: true });
   fs.writeFileSync(path.join(logs, 'p', 's1.jsonl'), [claudeLine('m1', 'claude-sonnet-4-5', 1e6, 1e5), claudeLine('m2', 'mystery-model-9', 5000, 500)].join('\n') + '\n');
   const gem = path.join(root, 'gemini'); fs.mkdirSync(path.join(gem, 'abcdef123456', 'chats'), { recursive: true });
@@ -52,21 +52,6 @@ const claudeLine = (id, model, i, o, ts = '2026-12-10T10:00:00+08:00') => JSON.s
     assert(!fs.existsSync(path.join(root, 'cache')) && !JSON.stringify(tu._files()).includes('"hi"'));
     assert(tu.summary().projects.some(p => p.project === 'gemini-abcdef12'));
   });
-  await check('兩台電腦合併：匯出只含自己的用量；另一台的資料只合併進統計，格式不對的忽略，沒變就不重算', async () => {
-    const shared = tu.exportShared('devA');
-    assert.equal(shared.app, 'llm-token-sync'); assert(shared.records.length >= 2);
-    assert(!JSON.stringify(shared).includes('/work/proj-a'));     // 只有專案資料夾名稱
-    const other = createTokenUsage({ roots: {}, now: () => NOW });
-    assert.equal(other.summary().devices, 1);
-    assert.equal(other.setRemote({ devA: shared, bad: { app: 'x' }, worse: null, evil: { app: 'llm-token-sync', format: 1, records: [{ source: '<b>', project: 'p', hours: { 'not-an-hour': { m: [1, 2, 3, 4, 5] }, '2026-12-10 10': { m: [10, -5, 'x', 1e3, 2] } } }] } }), true);
-    const s = other.summary();
-    assert.equal(s.devices, 3);   // 本機 ＋ devA ＋ evil（bad／worse 被丟掉）
-    assert.deepEqual(s.totals.all.claude, tu.summary().totals.all.claude);
-    assert.deepEqual(s.totals.all.b, [10, 0, 0, 1000, 2]);        // 非法數值被清成 0、來源名稱被清乾淨
-    assert.equal(other.setRemote({ devA: shared, evil: { app: 'llm-token-sync', format: 1, records: [] } }), false);   // exportedAt 沒變
-    assert.equal(other.exportShared('devB').records.length, 0);   // 另一台的用量不會被再轉出去
-  });
-
   // ---------------- AI 員工：事件日誌、工具顏色資料、等你批准、開專案資料夾 ----------------
   await check('AI 員工：每個事件都交給日誌（只含類型、工具、類別、專案資料夾名稱）；等你批准只通知一次', () => {
     const events = [], waits = []; let t = 1000;
@@ -81,7 +66,7 @@ const claudeLine = (id, model, i, o, ts = '2026-12-10T10:00:00+08:00') => JSON.s
     assert.deepEqual(events.map(e => e.e), ['start', 'tool', 'waiting', 'waiting', 'tool_done', 'waiting', 'end']);
     assert.deepEqual([events[1].tool, events[1].k, events[1].j, events[1].p], ['Bash', 'bash', 'test', 'proj-z']);
     assert.equal(waits.length, 2);                               // 兩段「進入等待」，重複的 waiting 不算
-    assert.deepEqual(waits[0], { id: 'claude:s1', source: 'claude', project: 'proj-z' });
+    assert.deepEqual(waits[0], { id: 'claude:s1', source: 'claude', project: 'proj-z', wait: 'approve' });   // v1.45：帶上等待種類（批准／回答）
     assert(!JSON.stringify(events).includes('secret'));
   });
   await check('開專案資料夾：完整路徑只存在記憶體，清單只告訴畫面「能開」；結束後就忘掉', () => {
@@ -167,16 +152,6 @@ const claudeLine = (id, model, i, o, ts = '2026-12-10T10:00:00+08:00') => JSON.s
     assert.equal(report.activityStats(events).tools.edit, 1);
   });
 
-  // ---------------- 預測耗盡 → 派工 ----------------
-  await check('派工：照目前速度會在重置前用完的額度，也要當成吃緊（即使還有剩）', () => {
-    const rows = [{ type: 'claude', account: 'Claude', window: '5 小時', leftPct: 60, resetAt: NOW + 3 * 3600e3 }, { type: 'claude', account: 'Claude', window: '每週', leftPct: 80, resetAt: NOW + 5 * 86400e3, short: true, etaAt: NOW + 40 * 60e3 }];
-    const q = smart.quotaFor('claude', rows);
-    assert.equal(q.leftPct, 60); assert.equal(q.short, true); assert.equal(q.etaAt, NOW + 40 * 60e3);
-    assert(smart.quotaText(q, NOW).includes('約 40 分鐘後用完'));
-    assert.equal(smart.quotaFor('claude', rows.slice(0, 1)).short, undefined);
-    assert(!smart.quotaText(smart.quotaFor('claude', rows.slice(0, 1)), NOW).includes('用完'));
-  });
-
   // ---------------- 主程式與介面接線 ----------------
   await check('主程式：回放、開專案、報告端點；開專案只收本機網頁 POST 並驗證是資料夾；系統匣有報告與回放；新模組都有打包', () => {
     const main = read('main.js'), pkg = JSON.parse(read('package.json'));
@@ -184,7 +159,7 @@ const claudeLine = (id, model, i, o, ts = '2026-12-10T10:00:00+08:00') => JSON.s
     const open = main.slice(main.indexOf("'/api/agent-open'"), main.indexOf("'/api/report'"));
     assert(open.includes("req.method === 'POST'") && open.includes("x-widget-action'] !== 'open-agent'") && open.includes('isDirectory()') && open.includes('WEB_PORT'));
     assert(main.includes('複製 AI 工作報告') && main.includes('匯出 AI 工作報告') && main.includes('replay.html'));
-    assert(main.includes('syncTokens') && main.includes('llm-energy-tokens') && main.includes('insights.checkCost') && main.includes('onWaiting'));
+    assert(main.includes('insights.checkCost') && main.includes('onWaiting'));
     for (const f of ['cost.js', 'agent-log.js', 'report.js']) assert(pkg.build.files.includes(f), f);
     assert(pkg.scripts.test.includes('test-v143.js'));
   });

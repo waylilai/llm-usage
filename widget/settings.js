@@ -24,7 +24,7 @@
     $('#fPredict').checked = s.predict;
     $('#fQuietOn').checked = s.quiet.on; $('#fQuietFrom').value = s.quiet.from; $('#fQuietTo').value = s.quiet.to;
     $('#fTeamsOn').checked = s.teams.on; $('#fTeamsUsage').checked = s.teams.usage;
-    $('#fTeamsApi').checked = s.teams.api; $('#fTeamsDaily').checked = s.teams.daily; $('#teamsPm').checked = !!s.teams.pm;
+    $('#fTeamsApi').checked = s.teams.api; $('#fTeamsDaily').checked = s.teams.daily;
     $('#fTeamsUrl').value = '';
     $('#urlState').textContent = s.teams.urlSet ? '✓ 已設定' : '（尚未設定）';
     $('#fDailyOn').checked = s.daily.on; $('#fDailyTime').value = s.daily.time;
@@ -37,7 +37,7 @@
 
   function collect() {
     const url = $('#fTeamsUrl').value.trim();
-    const teams = { temporary: $('#fTeamsTemp').checked, on: $('#fTeamsOn').checked, usage: $('#fTeamsUsage').checked, api: $('#fTeamsApi').checked, daily: $('#fTeamsDaily').checked, pm: $('#teamsPm').checked };
+    const teams = { temporary: $('#fTeamsTemp').checked, on: $('#fTeamsOn').checked, usage: $('#fTeamsUsage').checked, api: $('#fTeamsApi').checked, daily: $('#fTeamsDaily').checked };
     if (url) teams.url = url; else if (clearUrl) teams.url = '';
     return {
       usageRefreshSec: $('#fUsageRefresh').value, thresholds: $('#fThresholds').value, predict: $('#fPredict').checked,

@@ -54,8 +54,7 @@ window.WIDGET_CONFIG = {
     return [
       { id: 'claude:demo-1', source: 'claude', project: 'onecms-admin', state: 'working', kind: 'edit', tool: 'Edit', job: 'code', since: now - 18 * M, last: now, tools: 42, sub: 0, tokens: [120000, 18000, 2400000, 90000, 61] },
       { id: 'claude:demo-2', source: 'claude', project: 'brainhub-rag', state: 'waiting', kind: 'bash', tool: 'Bash', job: 'test', since: now - 7 * M, last: now, tools: 9, sub: 0 },
-      { id: 'codex:demo-3', source: 'codex', project: 'quarterly-report', state: 'working', kind: '', tool: '', job: '', since: now - 3 * M, last: now, tools: 0, sub: 0, via: 'log' },
-      { id: 'pm:demo-4', source: 'pm', project: '寫季報摘要', state: 'working', kind: 'agent', tool: 'Claude', job: '', since: now - 2 * M, last: now, tools: 0, sub: 0, via: 'pm' }
+      { id: 'codex:demo-3', source: 'codex', project: 'quarterly-report', state: 'working', kind: '', tool: '', job: '', since: now - 3 * M, last: now, tools: 0, sub: 0, via: 'log' }
     ];
   },
 

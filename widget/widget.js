@@ -255,7 +255,6 @@
     api.onMonitors(list => { monitorData = list; renderMonitors(list); });
   }
   $('#btnMonitors').onclick = () => api ? api.openMonitors() : alert('請在桌面小工具裡設定 API 監控');
-  $('#btnPM').onclick = () => api && api.openPM();
   $('#btnSettings').onclick = () => api && api.openSettings ? api.openSettings() : alert('請在桌面小工具裡設定告警與通知');
   $('#btnAccounts').onclick = () => api ? api.openAccounts() : alert('請在桌面小工具裡管理帳號');
   $('#btnWeb').onclick = () => api ? api.openWeb() : window.open('../web/index.html');
@@ -263,7 +262,7 @@
   window.addEventListener('settings-data', event => { currentProfile = window.Workspaces.resolve(event.detail.workspaces); document.body.classList.toggle('no-animation', !!currentProfile?.noMotion); onData(rawData); renderMonitors(monitorData); });
   if(window.__widgetSettings) { currentProfile = window.Workspaces.resolve(window.__widgetSettings.workspaces); document.body.classList.toggle('no-animation', !!currentProfile?.noMotion); }
   setInterval(() => {
-    const stale = data.filter(p => p.ok && p.lastSuccess && Date.now() - p.lastSuccess > (C.cfg.staleAfterMs || 150000));
+    const stale = data.filter(p => p.ok && p.lastSuccess && Date.now() - p.lastSuccess > C.staleLimit(p));
     if (stale.length) $('#status').textContent = '⚠ 資料過期：' + stale.map(p => p.name).join('、') + '；請重試';
   }, 15000);
   C.connect(onData);

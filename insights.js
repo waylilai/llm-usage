@@ -26,7 +26,7 @@ const DEFAULTS = {
   snoozeUntil: 0, maintenanceUntil: 0,
   usageRefreshSec: 60,                    // 預測會在重置前用完時提醒
   quiet: { on: false, from: '22:00', to: '08:00' },
-  teams: { on: false, usage: true, api: true, daily: false, pm: false },
+  teams: { on: false, usage: true, api: true, daily: false },
   daily: { on: false, time: '09:00' },
   shortcut: { on: true, key: 'Control+Alt+L' },
   costBudget: { on: false, dailyUsd: 0, monthlyUsd: 0 },     // AI 花費預算（估算值）；0＝不限
@@ -103,7 +103,7 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
     usageRefreshSec: settings.usageRefreshSec || 60,
     workspaces: Workspaces.normalize(settings.workspaces),
     quiet: { ...settings.quiet },
-    teams: { on: !!settings.teams.on, usage: !!settings.teams.usage, api: !!settings.teams.api, daily: !!settings.teams.daily, pm: !!settings.teams.pm, urlSet: !!(settings.teams.urlEnc && decrypt(settings.teams.urlEnc)) },
+    teams: { on: !!settings.teams.on, usage: !!settings.teams.usage, api: !!settings.teams.api, daily: !!settings.teams.daily, urlSet: !!(settings.teams.urlEnc && decrypt(settings.teams.urlEnc)) },
     daily: { ...settings.daily },
     shortcut: { ...settings.shortcut },
     costBudget: { ...settings.costBudget }, agentAlerts: settings.agentAlerts !== false, prices: { ...settings.prices }
@@ -139,7 +139,7 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
     if (input.agentAlerts !== undefined) next.agentAlerts = !!input.agentAlerts;
     if (input.prices !== undefined) next.prices = cleanPrices(input.prices);
     if (input.teams) {
-      for (const k of ['on', 'usage', 'api', 'daily', 'pm']) if (input.teams[k] !== undefined) next.teams[k] = !!input.teams[k];
+      for (const k of ['on', 'usage', 'api', 'daily']) if (input.teams[k] !== undefined) next.teams[k] = !!input.teams[k];
       // url：undefined＝不變、''＝清除、其他＝更新
       if (input.teams.url === '') delete next.teams.urlEnc;
       else if (typeof input.teams.url === 'string') {
@@ -453,13 +453,15 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
 
   // AI 員工進入「等你批准」：同一個工作階段 60 秒內只提醒一次（走同一個出口：事件紀錄、安靜時段、情境靜音）
   const waitingSeen = new Map();
-  function agentWaiting({ id, source, project } = {}) {
+  function agentWaiting({ id, source, project, wait } = {}) {
     if (settings.agentAlerts === false) return false;
     const t = now();
     if (t - (waitingSeen.get(id) || 0) < 60e3) return false;
     waitingSeen.set(id, t);
     if (waitingSeen.size > 200) for (const [k, v] of waitingSeen) if (t - v > 3600e3) waitingSeen.delete(k);
-    alert({ kind: 'agent-waiting', level: 'warn', title: '🖐️ AI 員工在等你', body: `「${project || '任務'}」（${source || 'AI'}）需要你批准或回覆` });
+    const ask = wait === 'answer';
+    alert({ kind: 'agent-waiting', level: 'warn', title: ask ? '🙋 AI 員工有問題要問你' : '🖐️ AI 員工在等你批准',
+      body: `「${project || '任務'}」（${source || 'AI'}）${ask ? '在等你回答問題' : '需要你批准才能繼續'}` });
     return true;
   }
 
@@ -482,6 +484,7 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
   const listEvents = (limit = 100) => events.slice(-limit).reverse();
 
   const KIND_TEXT = {
+    // pm-*：已移除的總 PM 功能留下的舊事件（事件紀錄保留 90 天），匯出 CSV 時仍顯示中文類型
     'pm-reminder': '個人行程提醒', 'pm-digest': '總 PM 簡報', 'pm-nudge': '總 PM 催辦', 'pm-job': '派工進度',
     'usage-low': '額度偏低', 'usage-reset': '額度重置', 'usage-predict': '耗盡預測',
     'api-down': 'API 異常', 'api-up': 'API 恢復', daily: '每日摘要', 'teams-fail': 'Teams 失敗', test: '測試',

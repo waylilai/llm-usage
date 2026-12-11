@@ -8,7 +8,6 @@ const electron={app:{userAgentFallback:'Electron/test',requestSingleInstanceLock
 const context={require:name=>name==='electron'?electron:name==='http'?{createServer:fn=>{route=fn;return {listen(){return this;},on(){return this;}};}}:require(name),__dirname:root,process:{on(){}},console,Buffer,structuredClone,URL,setTimeout,clearTimeout,setInterval,clearInterval,crypto:require('crypto')};
 const source=fs.readFileSync(path.join(root,'main.js'),'utf8')+`\nbuildTray=()=>{};globalThis.fixture={startServer,setAccounts:v=>accounts=v,getAccounts:()=>accounts,getResults:()=>lastResults,refreshOne,setFetcher:fn=>fetchAccount=fn,encrypt,setInsights:v=>insights=v,setRefresh:fn=>refreshAll=fn};`;
 vm.createContext(context);vm.runInContext(source,context);const fixture=context.fixture;fixture.setRefresh(()=>{});
-vm.runInContext('globalThis.setPMForTest = value => pm = value;', context);
 (async()=>{try{
   encryption=false;
   assert.throws(()=>handlers['accounts:save'](null,{type:'copilot',name:'New',values:{username:'u',token:'secret'}}));assert.equal(fixture.getAccounts().length,0);
@@ -36,14 +35,6 @@ vm.runInContext('globalThis.setPMForTest = value => pm = value;', context);
   fixture.setFetcher(async()=>{calls++;return {id:account.id,name:account.name,ok:false,code:'NETWORK',error:'offline'};});
   await fixture.refreshOne(account,true);assert(fixture.getResults()[0].lastSuccess);assert.equal(fixture.getResults()[0].lastKnownWindows[0].used,25);
   const before=calls;await fixture.refreshOne(account,false);assert.equal(calls,before);console.log('✓ failed accounts retain last success metadata and automatically back off');
-  const pmFixture=require('./pm')({dir:()=>temp});pmFixture.load();context.setPMForTest(pmFixture);
-  let pmState=handlers['pm:action'](null,'thread',{title:'本機 PM'});const pmThread=pmState.threads[0].id;
-  pmState=handlers['pm:action'](null,'chat',{threadId:pmThread,text:'記錄：主程式測試'});
-  const pmProposal=pmState.threads[0].messages.at(-1).proposal;
-  pmState=handlers['pm:action'](null,'confirm',{threadId:pmThread,proposalId:pmProposal.id});
-  assert.equal(handlers['pm:get']().items.length,1);assert.equal(pmState.items[0].kind,'note');
-  assert(handlers['pm:handoff'](null,pmState.items[0].id).text.includes('主程式測試'));
-  console.log('✓ 本機 PM 對話、確認與交接內容已接上主程式');
   const sceneInsights=require('./insights')({dir:()=>temp,encrypt:v=>v,decrypt:v=>v,fetchImpl:async()=>({status:200})});sceneInsights.load();fixture.setInsights(sceneInsights);
   let scene=handlers['workspace:select'](null,'work');assert.equal(scene.workspaces.active,'work');assert.equal(scene.usageRefreshSec,60);
   scene=handlers['workspace:save'](null,{name:'My duty',notifications:'critical',simple:true,widget:'edge',system:'OneCMS'});

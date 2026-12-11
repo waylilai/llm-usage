@@ -33,9 +33,6 @@ function dockTrace(src, data) {
     fs.appendFileSync(DOCK_TRACE, JSON.stringify({ t: Date.now(), src, ...data }) + '\n');
   } catch {}
 }
-const createPM = require('./pm');
-const createPMHttp = require('./pm-http');
-const createPMModels = require('./pm-models');
 const createAgents = require('./agents');
 const createTokenUsage = require('./token-usage');
 const claudeHooks = require('./hooks-installer');
@@ -151,10 +148,6 @@ let tray = null;
 let manager = null;
 let monitorWin = null;
 let settingsWin = null;
-let pmWin = null;
-let pm = null;
-let pmModels = null;
-const pmHttp = createPMHttp({ getPM: () => pm, port: WEB_PORT });
 let insights = null;      // 歷史、預測、告警、Teams（見 insights.js）
 let monitors = null;      // API 監控（見 monitors.js）
 let lastMonitors = [];
@@ -313,6 +306,7 @@ async function fetchAccount(a) {
 
     if (!windows && t.page) {
       if (!usageUrlOf(a)) return fail('NO_URL');
+      pageFetchAt.set(a.id, Date.now());
       try {
         const w = await getWorker(a);
         if (!alive(w)) throw new Error('NETWORK');
@@ -351,38 +345,29 @@ async function fetchAccount(a) {
     }
     windows = (windows || []).filter(w => w && typeof w.used === 'number' && isFinite(w.used));
     if (!windows.length) return fail('EMPTY', t.emptyHint);
-    return { ...base, ok: true, windows, lastSuccess: Date.now() };
+    const refreshMs = pageFetchAt.has(a.id) && t.reload ? PAGE_REFRESH_MIN_MS : undefined;   // 讓畫面照這個間隔判斷「資料過期」
+    return { ...base, ok: true, windows, lastSuccess: Date.now(), refreshMs };
   } catch (e) {
     return fail(e.message);
   }
 }
 
+// 每個視窗上次收到的設定：設定沒變就不再送 config-update。
+// 原本每抓完一個帳號就連設定一起送，小工具會把整個畫面多畫一次（設定其實沒變）
+const sentConfig = new WeakMap();
 function broadcast() {
   const cfg = insights ? insights.publicSettings() : null;      // 只算一次，不要每個視窗各算一遍
+  const sig = cfg ? JSON.stringify(cfg) : '';
   for (const w of [widget, manager, settingsWin, monitorWin]) {
-    if (alive(w)) { w.webContents.send('usage-update', lastResults); if (cfg) w.webContents.send('config-update', cfg); }
+    if (!alive(w)) continue;
+    w.webContents.send('usage-update', lastResults);
+    if (cfg && sentConfig.get(w.webContents) !== sig) { w.webContents.send('config-update', cfg); sentConfig.set(w.webContents, sig); }
   }
   publishWebConfig(cfg);
 }
 
-// 18 監控從綠／黃轉紅、從紅轉綠時，通知總 PM 開／關事故單
-const monitorStates = new Map();
-function trackIncidents(list) {
-  if (!pm) return;
-  for (const m of list || []) {
-    if (!m || !m.id) continue;
-    const prev = monitorStates.get(m.id), cur = m.current;
-    monitorStates.set(m.id, cur);
-    if (prev === undefined || prev === cur) continue;
-    try {
-      if (cur === 'red') pm.action('incident', { monitorId: m.id, name: m.name, system: m.system, state: 'down' });
-      else if (prev === 'red' && cur === 'green') pm.action('incident', { monitorId: m.id, name: m.name, system: m.system, state: 'up' });
-    } catch (e) { logError(e); }
-  }
-}
 function broadcastMonitors(list) {
   lastMonitors = list;
-  trackIncidents(list);
   updateTrayTip();
   for (const w of [widget, monitorWin]) {
     if (alive(w)) w.webContents.send('monitors-update', list);
@@ -391,6 +376,8 @@ function broadcastMonitors(list) {
 
 const retryState = new Map();
 const accountInFlight = new Map();
+const pageFetchAt = new Map();            // 帳號 id -> 上次用隱藏網頁讀取的時間
+const PAGE_REFRESH_MIN_MS = 5 * 60 * 1000;
 function refreshOne(a, force = false) {
   const active = accountInFlight.get(a.id);
   if (active) return active.account === a ? active.promise : active.promise.then(() => refreshOne(a, force));
@@ -401,6 +388,10 @@ function refreshOne(a, force = false) {
 async function runAccountRefresh(a, force = false) {
   const retry = retryState.get(a.id);
   if (!force && retry && retry.next > Date.now()) return;
+  // 每次都要重開隱藏網頁讀取的帳號（Gemini、自訂網址、沒填金鑰的 Ollama）：自動抓取最多每 5 分鐘一次。
+  // 每次重開都是一個新的 100～200 MB 頁面，從頭載入整個網站；手動按「重新整理」不受限制
+  const t = TYPES[a.type];
+  if (!force && t && t.reload && Date.now() - (pageFetchAt.get(a.id) || 0) < PAGE_REFRESH_MIN_MS) return;
   const result = await fetchAccount(a);
   if (!accounts.includes(a)) return;
   const old = lastResults.find(x => x.id === a.id);
@@ -491,111 +482,14 @@ function openSettingsWindow() {
   settingsWin.on('closed', () => { settingsWin = null; });
 }
 
-function openPMWindow() {
-  if (alive(pmWin)) { pmWin.show(); pmWin.focus(); return; }
-  pmWin = new BrowserWindow({ width: 1040, height: 780, minWidth: 680, minHeight: 520,
-    title: `總 PM — 任務與個人行程 v${VERSION}`, icon: path.join(__dirname, 'assets/icon.png'), backgroundColor: '#101b28',
-    webPreferences: { preload: path.join(__dirname, 'preload.js') } });
-  pmWin.setMenuBarVisibility(false); pmWin.loadFile(path.join(__dirname, 'web/pm.html'));
-  pmWin.on('closed', () => { pmWin = null; });
-}
-// 2 給總 PM 的額度與 API 狀態（只給摘要，不給帳號內容）
-function pmContext() {
-  const usage = [];
-  // 耗盡預測：「這個額度照目前速度會在重置前用完」→ 派工評分時當成吃緊（insights.predictions）
-  let preds = [];
-  try { preds = insights ? insights.predictions() : []; } catch { /* 沒有預測就只看剩餘百分比 */ }
-  for (const r of lastResults || []) {
-    if (!r || !r.ok) continue;
-    const acct = accounts.find(a => a.id === r.id);
-    for (const w of r.windows || []) if (w.used != null && Number.isFinite(Number(w.used))) {
-      const pr = preds.find(x => x.id === r.id && x.label === w.label && x.state === 'short');
-      usage.push({ account: r.name || acct?.name || r.id, type: acct?.type || '', window: String(w.label || '').replace(/（.*?）/g, '').slice(0, 30), leftPct: Math.max(0, 100 - Number(w.used)), resetAt: Number(w.resetAt) || null, checkedAt: r.lastSuccess,
-        ...(pr && Number.isFinite(pr.etaAt) ? { short: true, etaAt: pr.etaAt } : {}) });
-    }
-  }
-  const apis = (lastMonitors || []).filter(m => m && m.enabled).map(m => ({ name: m.name, system: m.system, state: m.current }));
-  return { usage, apis };
-}
-// 17 派工成果存成 Markdown：使用者資料夾\pm-results
-const PM_RESULTS = () => path.join(app.getPath('userData'), 'pm-results');
-function savePMResult(job) {
-  fs.mkdirSync(PM_RESULTS(), { recursive: true });
-  const d = new Date(job.finishedAt || Date.now()), stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const safe = String(job.title || '成果').replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim().slice(0, 40) || '成果';
-  const file = path.join(PM_RESULTS(), `${stamp} ${safe} ${String(job.id).slice(-6)}.md`);
-  const review = job.reviewer ? `\n## 交叉審查 · ${job.reviewer.sourceName} ${job.reviewModel?.model || job.reviewer.model || ''}\n\n${job.reviewResult || job.reviewError || ''}\n` : '';
-  fs.writeFileSync(file, `# ${job.title}\n\n- 執行：${job.sourceName || ''} ${job.actualModel?.model || job.model || ''}\n- 時間：${d.toLocaleString()}\n\n## 交付要求\n\n${job.instruction || ''}\n\n## 成果\n\n${job.result || ''}\n${review}`, 'utf8');
-  return file;
-}
-// 15 快速記事：任何畫面按快捷鍵，跳出一行輸入框
-let quickWin = null;
-function openQuickCapture() {
-  if (alive(quickWin)) { quickWin.show(); quickWin.focus(); return; }
-  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-  quickWin = new BrowserWindow({ width: 560, height: 132, x: Math.round(area.x + (area.width - 560) / 2), y: Math.round(area.y + area.height * 0.28),
-    frame: false, resizable: false, alwaysOnTop: true, skipTaskbar: true, show: false, backgroundColor: '#101b28', title: '快速記事',
-    webPreferences: { preload: path.join(__dirname, 'preload.js') } });
-  quickWin.loadFile(path.join(__dirname, 'web/quick.html'));
-  quickWin.once('ready-to-show', () => { quickWin.show(); quickWin.focus(); });
-  quickWin.on('blur', () => { if (alive(quickWin)) quickWin.close(); });
-  quickWin.on('closed', () => { quickWin = null; });
-}
-function registerQuickCapture() {
-  const q = pm ? pm.quickSettings() : null;
-  if (!q || !q.on || !q.key) return { ok: true };
-  try { return globalShortcut.register(q.key, openQuickCapture) ? { ok: true } : { ok: false, error: `快速記事快捷鍵 ${q.key} 註冊失敗，可能已被其他程式占用` }; }
-  catch { return { ok: false, error: `「${q.key}」不是有效的快捷鍵寫法` }; }
-}
-function runPMSync() { try { if (pm && pm.syncFolder()) { const r = pm.syncNow(); if (r.changed && alive(pmWin)) pmWin.webContents.send('pm-update', pm.snapshot()); } } catch (e) { logError(e); } }
-function getPM() { if (!pm) throw new Error('總 PM 尚未就緒，請檢查本機資料與備份'); return pm; }
-ipcMain.handle('pm:get', () => getPM().snapshot());
-ipcMain.handle('pm:action', (_, action, input) => {
-  const result = getPM().action(action, input);   // 一般操作照舊直接回傳（模型對話會是 Promise）
-  if (action === 'smart-settings') { const r = applyShortcut(); if (!r.ok) logError(new Error(r.error)); if (input && Object.prototype.hasOwnProperty.call(input, 'syncFolder')) runPMSync(); return getPM().snapshot(); }
-  return result;
-});
-ipcMain.handle('pm:quick', (_, text) => {
-  const snap = getPM().action('quick', { text: String(text || '') });
-  const item = snap.items.at(-1);
-  if (alive(quickWin)) quickWin.close();
-  try { desktopNotify('⚡ 已記下', item ? item.title : String(text || '')); } catch { /* 忽略 */ }
-  return { ok: true, title: item?.title || '' };
-});
-ipcMain.handle('pm:quick-close', () => { if (alive(quickWin)) quickWin.close(); return true; });
-ipcMain.handle('pm:open-result', async (_, file) => {
-  const base = path.resolve(PM_RESULTS()), target = path.resolve(String(file || base));
-  if (target !== base && path.dirname(target) !== base) return { ok: false, error: '只能開啟派工成果資料夾裡的檔案' };
-  fs.mkdirSync(base, { recursive: true });
-  const err = await shell.openPath(target); return err ? { ok: false, error: err } : { ok: true };
-});
-ipcMain.handle('pm:pick-sync-folder', async () => {
-  const r = await dialog.showOpenDialog({ title: '選一個兩台電腦都看得到的資料夾（例如 OneDrive）', properties: ['openDirectory', 'createDirectory'] });
-  if (r.canceled || !r.filePaths[0]) return { canceled: true };
-  getPM().action('smart-settings', { syncFolder: r.filePaths[0] }); runPMSync(); return { ok: true, folder: r.filePaths[0], snapshot: getPM().snapshot() };
-});
-ipcMain.handle('pm:handoff', (_, id) => ({ text: getPM().handoffText(id) }));
-ipcMain.handle('pm:backup', async () => {
-  const result = await dialog.showSaveDialog({ defaultPath: path.join(app.getPath('documents'), 'pm-state.json'), filters: [{ name: 'PM 個人紀錄', extensions: ['json'] }] });
-  if (result.canceled || !result.filePath) return { canceled: true };
-  storage.write(result.filePath, getPM().snapshot()); return { ok: true, file: result.filePath };
-});
-ipcMain.handle('pm:export', async () => {
-  const result = await dialog.showSaveDialog({ defaultPath: path.join(app.getPath('documents'), 'personal-pm.ics'), filters: [{ name: '行事曆', extensions: ['ics'] }] });
-  if (result.canceled || !result.filePath) return { canceled: true };
-  fs.writeFileSync(result.filePath, getPM().ics(), 'utf8'); return { ok: true, file: result.filePath };
-});
-
 // 全域快捷鍵：在任何程式裡按下去都能叫出／收起小工具
 function applyShortcut() {
   globalShortcut.unregisterAll();
-  // 小工具快捷鍵和快速記事快捷鍵各自註冊：其中一個被別的程式占用，不能害另一個也失效
   const sc = insights.settings().shortcut, errors = [];
   if (sc.on && sc.key) {
     try { if (!globalShortcut.register(sc.key, toggleWidget)) errors.push(`快捷鍵 ${sc.key} 註冊失敗，可能已被其他程式占用`); }
     catch { errors.push(`「${sc.key}」不是有效的快捷鍵寫法（範例：Control+Alt+L）`); }
   }
-  const q = registerQuickCapture(); if (!q.ok) errors.push(q.error);
   return errors.length ? { ok: false, error: errors.join('；') } : { ok: true };
 }
 
@@ -950,7 +844,6 @@ function startServer() {
   http.createServer((req, res) => { (async () => {
     if (req.headers.host !== `127.0.0.1:${WEB_PORT}`) { res.writeHead(403); return res.end(); }
     const url = new URL(req.url, 'http://127.0.0.1');
-    if (url.pathname.startsWith('/api/pm/') && await pmHttp(req, res, url)) return;
     if (url.pathname === '/api/config-events' && req.method === 'GET') {
       if (configStreams.size >= 16) { res.writeHead(503); return res.end(); }
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
@@ -1101,41 +994,14 @@ ipcMain.handle('config:import', (_, token) => {
 
 const openWeb = () => shell.openExternal(`http://127.0.0.1:${WEB_PORT}/`);
 
-// ---------- AI 員工清單：hooks 事件＋紀錄檔＋總 PM 派工 ----------
+// ---------- AI 員工清單：hooks 事件＋紀錄檔 ----------
 function agentList() {
-  let pmJobs = [];
-  try { if (pm) pmJobs = pm.runningJobs(); } catch (e) { logError(e); }
   return agents.list({
     logSessions: tokenUsage ? tokenUsage.recentSessions() : {},
     gone: tokenUsage ? tokenUsage.goneSessions() : null,
     tokens: tokenUsage ? tokenUsage.sessionTokens() : {},
-    costs: tokenUsage ? tokenUsage.sessionCosts() : {},
-    pmJobs
+    costs: tokenUsage ? tokenUsage.sessionCosts() : {}
   });
-}
-// ---- 兩台電腦的 token 用量合併：借用總 PM 設定的同步資料夾（沒設定就不做）----
-let lastTokenExport = '', lastTokenExportAt = 0;
-function syncTokens() {
-  if (!pm || !tokenUsage) return;
-  const folder = pm.syncFolder(), me = pm.deviceId();
-  if (!folder || !me) return;
-  try {
-    if (!fs.existsSync(folder)) return;
-    const box = path.join(folder, 'llm-energy-tokens'); fs.mkdirSync(box, { recursive: true });
-    const mine = tokenUsage.exportShared(me), sig = JSON.stringify(mine.records);
-    if (sig !== lastTokenExport || Date.now() - lastTokenExportAt > 10 * 60e3) {
-      const file = path.join(box, me + '.json');
-      fs.writeFileSync(file + '.tmp', JSON.stringify(mine), 'utf8'); fs.renameSync(file + '.tmp', file);
-      lastTokenExport = sig; lastTokenExportAt = Date.now();
-    }
-    const others = {};
-    for (const f of fs.readdirSync(box)) {
-      if (!f.endsWith('.json') || f === me + '.json') continue;
-      const full = path.join(box, f);
-      try { if (fs.statSync(full).size > 5 * 1024 * 1024) continue; others[f.slice(0, -5)] = JSON.parse(fs.readFileSync(full, 'utf8')); } catch { /* 另一台正在寫，下次再讀 */ }
-    }
-    tokenUsage.setRemote(others);
-  } catch (e) { logError(e); }
 }
 // 每次掃描後：檢查花費預算
 function afterTokenScan() {
@@ -1145,9 +1011,13 @@ const aiReport = (days = 7) => reportLib.buildReport({
   summary: tokenUsage ? tokenUsage.summary() : {}, events: agentLog ? agentLog.read({ sinceMs: Date.now() - days * 86400e3 }) : [], days });
 function startTokenScan() {
   tokenUsage = createTokenUsage({ cacheFile: path.join(app.getPath('userData'), 'token-usage-cache.json'), prices: () => (insights ? insights.settings().prices : null) });
-  const run = () => tokenUsage.scan().then(afterTokenScan).catch(logError);
+  // 螢幕鎖定或睡眠時沒人在用 AI，也沒人看畫面：暫停掃描，回來立刻補掃一次
+  let scanPaused = false;
+  const run = () => { if (!scanPaused) tokenUsage.scan().then(afterTokenScan).catch(logError); };
   setTimeout(run, 5000);                  // 開機先讓小工具畫好，再開始讀紀錄檔
   setInterval(run, TOKEN_SCAN_MS);
+  for (const ev of ['lock-screen', 'suspend']) powerMonitor.on(ev, () => { scanPaused = true; });
+  for (const ev of ['unlock-screen', 'resume']) powerMonitor.on(ev, () => { if (scanPaused) { scanPaused = false; run(); } });
 }
 async function exportAiReport() {
   const d = new Date(), stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
@@ -1230,7 +1100,6 @@ function buildTray() {
     },
     { label: '管理帳號…', click: () => openManager() },
     { label: 'API 監控設定…', click: () => openMonitorsWindow() },
-    { label: '總 PM／個人行程', click: openPMWindow },
     { label: 'AI 工作回放（網頁）', click: () => shell.openExternal(`http://127.0.0.1:${WEB_PORT}/replay.html`) },
     { label: '複製 AI 工作報告（7 天）', click: () => { clipboard.writeText(aiReport(7)); desktopNotify('AI 工作報告', '已複製到剪貼簿，可以直接貼到 Teams 或信件'); } },
     { label: '匯出 AI 工作報告…', click: () => exportAiReport().catch(logError) },
@@ -1274,13 +1143,6 @@ if (!app.requestSingleInstanceLock()) {
     insights.load();
     agentLog = createAgentLog({ file: path.join(app.getPath('userData'), 'agent-events.jsonl') });
     createWidget();     // 先開小工具視窗：它在另一個行程載入，主程序接著初始化其他模組時就不用等
-    try {
-      pmModels = createPMModels({ dir: () => app.getPath('userData'), accounts: () => accounts, policy: () => (pm ? pm.modelAccess() : { allowManagedPlans: false }) });
-      pm = createPM({ dir: () => app.getPath('userData'), models: pmModels, notify: event => insights.alert(event), context: () => pmContext(), saveResult: savePMResult,
-        onChange: value => { if (alive(pmWin)) pmWin.webContents.send('pm-update', value); } });
-      pm.load();
-      pmModels.refresh().then(() => { if (alive(pmWin) && pm) pmWin.webContents.send('pm-update', pm.snapshot()); }).catch(logError);
-    } catch (e) { pm = null; logError(e); }
     monitors = createMonitors({
       app, net, encrypt, decrypt,
       notify: (title, body, group) => insights.onApiNotify(title, body, group),   // 走同一個出口：事件紀錄＋安靜時段＋Teams
@@ -1304,7 +1166,6 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.on('open-accounts', (_, id) => openManager(id));
     ipcMain.on('open-monitors', (_, id) => openMonitorsWindow(id));
     ipcMain.on('open-settings', () => openSettingsWindow());
-    ipcMain.on('open-pm', openPMWindow);
     ipcMain.on('monitors-request', e => e.sender.send('monitors-update', lastMonitors));
     ipcMain.on('open-external', (_, url) => {
       if (/^https:\/\//.test(url)) shell.openExternal(url);
@@ -1318,19 +1179,11 @@ if (!app.requestSingleInstanceLock()) {
 
     const sc = applyShortcut();
     if (!sc.ok) logError(new Error(sc.error));
-    // 定時工作合併成一個 30 秒的心跳（原本是 3 個各自的計時器）：
-    //   每次：總 PM 提醒、晨報晚報、催辦；每第 2 次（60 秒）：額度歷史／每日摘要、兩台電腦同步
-    let beat = 0;
+    // 定時工作：每 60 秒更新額度歷史、每日摘要
     const heartbeat = setInterval(() => {
-      try { if (pm) pm.tick(); } catch (e) { logError(e); }
-      if (beat++ % 2 === 0) {
-        try { insights.tick(); } catch (e) { logError(e); }
-        runPMSync();                                                                              // 19 兩台同步
-        syncTokens();                                                                             // 兩台電腦的 token 用量合併
-      }
-    }, 30 * 1000);
+      try { insights.tick(); } catch (e) { logError(e); }
+    }, 60 * 1000);
     if (heartbeat.unref) heartbeat.unref();
-    setTimeout(runPMSync, 5000);
 
     refreshAll();
     // 用量抓取：每次抓完才排下一次（間隔讀目前設定）。螢幕鎖定或電腦睡眠時不抓，回來立刻補抓一次

@@ -69,8 +69,8 @@ async function listJsonl(dir, out = [], depth = 0, match = isJsonl) {
 module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile = null, now = Date.now, yieldEvery = 2000, prices = () => null } = {}) {
   let files = {};      // path → { source, size, off, project, seen[], hours{}, rl, sid, mtime, born, open, stamp, model, last }
   let pushed = {};     // 'source|project' → { source, project, hours{} }
-  let remote = {};     // 另一台電腦送來的用量：deviceId → { exportedAt, records[] }（只在記憶體）
-  let updated = 0, scanning = null;
+  let updated = 0, scanning = null, scanCount = 0;
+  const COLD_MS = 24 * 3600e3, COLD_EVERY = 10;   // 掃描每 30 秒一次 → 舊檔約每 5 分鐘才檢查一次
   // 資料版本：files／pushed 有變動才 +1。下面幾個彙整函式用它快取結果（網頁每 5 秒就問一次，資料多半沒變）
   let rev = 0;
   const memo = new Map();
@@ -214,8 +214,14 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
           }
         }
       }
-      // 逐檔 stat 改成一批 32 個並行；真正有變動的檔才依序讀取
-      const all = [...listed], stats = new Map();
+      // 逐檔 stat 改成一批 32 個並行；真正有變動的檔才依序讀取。
+      // 超過 24 小時沒動的舊紀錄檔，每 COLD_EVERY 輪才 stat 一次（紀錄越積越多，這部分成本會一直長）
+      const fullStat = scanCount % COLD_EVERY === 0, wall = Date.now();
+      const all = [...listed].filter(f => {
+        if (fullStat) return true;
+        const r = files[f];
+        return !r || r.gone || source === 'gemini' || wall - (r.mtime || 0) < COLD_MS;
+      }), stats = new Map();
       for (let i = 0; i < all.length; i += 32) {
         await Promise.all(all.slice(i, i + 32).map(async f => { try { stats.set(f, await fsp.stat(f)); } catch { /* 檔案剛好消失 */ } }));
       }
@@ -240,6 +246,7 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
       }
     }
     updated = now();
+    scanCount++;
     if (changed) { rev++; save(); }
     return changed;
   }
@@ -320,7 +327,7 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
     const usd = { today: {}, week: {}, all: {} }, dayUsd = {}, modelUsd = {}, projUsd = {};
     let month = 0, todayTotal = 0;
     const addTo = (o, k, v) => { o[k] = (o[k] || 0) + v; };
-    for (const r of [...Object.values(files), ...Object.values(pushed), ...remoteRecords()]) {
+    for (const r of [...Object.values(files), ...Object.values(pushed)]) {
       const src = r.source || 'other';
       if (r.rl && (!rate[src] || String(r.rl.at || '') > String(rate[src].at || ''))) rate[src] = r.rl;
       for (const [hour, bym] of Object.entries(r.hours || {})) {
@@ -358,7 +365,6 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
       rate,
       costs: { today: usd.today, week: usd.week, all: usd.all, todayTotal, month, estimate: true },
       unpriced: [...unpriced].slice(0, 12),
-      devices: 1 + Object.keys(remote).length,
       fields: ['input', 'output', 'cache_read', 'cache_write', 'calls']
     };
   }
@@ -376,52 +382,8 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
     return out;
   });
 
-  // ---------- 多台電腦合併 ----------
-  // 這台電腦自己的用量，依「平台｜專案」彙整成小檔案（只留最近 40 天），放進總 PM 的同步資料夾讓另一台讀；
-  // 另一台的用量只在記憶體裡合併進統計，不寫回本機快取，也不會再被轉出去（避免重複計算）。
-  const HOUR_KEY = /^\d{4}-\d{2}-\d{2} \d{2}$/;
-  function exportShared(deviceId) {
-    const t = new Date(now()), cut = localDay(new Date(t.getFullYear(), t.getMonth(), t.getDate() - 40));
-    const agg = {};
-    for (const r of [...Object.values(files), ...Object.values(pushed)]) {
-      const key = (r.source || 'other') + '|' + (r.project || '');
-      const o = (agg[key] ||= { source: r.source || 'other', project: r.project || '', hours: {} });
-      for (const [hour, bym] of Object.entries(r.hours || {})) {
-        if (hour.slice(0, 10) < cut) continue;
-        for (const [model, b] of Object.entries(bym)) fold(((o.hours[hour] ||= {})[model] ||= blank()), b);
-      }
-    }
-    return { app: 'llm-token-sync', format: 1, deviceId: String(deviceId || ''), exportedAt: now(), records: Object.values(agg).filter(r => Object.keys(r.hours).length) };
-  }
-  function cleanRemote(data) {
-    if (!data || data.app !== 'llm-token-sync' || data.format !== 1 || !Array.isArray(data.records)) return null;
-    const records = [];
-    for (const r of data.records.slice(0, 2000)) {
-      if (!r || typeof r.hours !== 'object' || !r.hours) continue;
-      const hoursOut = {};
-      for (const [h, bym] of Object.entries(r.hours).slice(0, 40 * 24)) {
-        if (!HOUR_KEY.test(h) || !bym || typeof bym !== 'object') continue;
-        for (const [m, b] of Object.entries(bym).slice(0, 40)) {
-          if (!Array.isArray(b)) continue;
-          (hoursOut[h] ||= {})[String(m).slice(0, 60)] = [0, 1, 2, 3, 4].map(i => int(b[i]));
-        }
-      }
-      if (Object.keys(hoursOut).length) records.push({ source: String(r.source || 'other').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24) || 'other', project: String(r.project || '').slice(0, 60), hours: hoursOut });
-    }
-    return { exportedAt: Number(data.exportedAt) || 0, records };
-  }
-  // map：deviceId → 讀到的原始檔案內容；內容沒變就不動快取
-  function setRemote(map) {
-    const next = {};
-    for (const [id, data] of Object.entries(map || {})) { const c = cleanRemote(data); if (c) next[String(id).slice(0, 40)] = c; }
-    const same = Object.keys(next).length === Object.keys(remote).length && Object.entries(next).every(([id, c]) => remote[id] && remote[id].exportedAt === c.exportedAt);
-    if (same) return false;
-    remote = next; rev++; return true;
-  }
-  function remoteRecords() { return Object.values(remote).flatMap(d => d.records); }
-
   load();
-  return { scan, sessionTokens, sessionCosts, recentSessions, goneSessions, push, summary, flush, exportShared, setRemote, _files: () => files };
+  return { scan, sessionTokens, sessionCosts, recentSessions, goneSessions, push, summary, flush, _files: () => files };
 };
 module.exports.defaultRoots = defaultRoots;
 module.exports.sidOf = sidOf;

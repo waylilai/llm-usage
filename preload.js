@@ -19,7 +19,6 @@ contextBridge.exposeInMainWorld('usageAPI', {
   openAccounts: id => ipcRenderer.send('open-accounts', id),
   openMonitors: id => ipcRenderer.send('open-monitors', id),
   openSettings: () => ipcRenderer.send('open-settings'),
-  openPM: () => ipcRenderer.send('open-pm'),
   onMonitors: cb => {
     ipcRenderer.on('monitors-update', (_, list) => cb(list));
     ipcRenderer.send('monitors-request');
@@ -64,17 +63,4 @@ contextBridge.exposeInMainWorld('settingsAPI', {
   exportConfig: () => ipcRenderer.invoke('config:export'),
   previewImport: () => ipcRenderer.invoke('config:preview'),
   importConfig: token => ipcRenderer.invoke('config:import', token)
-});
-
-contextBridge.exposeInMainWorld('pmAPI', {
-  get: () => ipcRenderer.invoke('pm:get'),
-  action: (action, input) => ipcRenderer.invoke('pm:action', action, input),
-  handoff: id => ipcRenderer.invoke('pm:handoff', id),
-  exportIcs: () => ipcRenderer.invoke('pm:export'),
-  exportBackup: () => ipcRenderer.invoke('pm:backup'),
-  openResult: file => ipcRenderer.invoke('pm:open-result', file),
-  pickSyncFolder: () => ipcRenderer.invoke('pm:pick-sync-folder'),
-  quickCapture: text => ipcRenderer.invoke('pm:quick', text),
-  quickClose: () => ipcRenderer.invoke('pm:quick-close'),
-  onUpdate: cb => ipcRenderer.on('pm-update', (_, data) => cb(data))
 });

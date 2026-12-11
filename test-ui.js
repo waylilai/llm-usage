@@ -11,9 +11,6 @@ const accounts=[{id:'a',name:'Test Claude',type:'claude',options:{},secretsSet:{
 const types=require('./providers').publicTypes();
 const event={id:'event1',t:Date.now(),kind:'api-down',level:'bad',title:'API 異常',body:'Test incident',delivery:'muted'};
 const handle=(name,fn)=>ipcMain.handle(name,fn);
-const pmFixture=require('./pm')({dir:()=>path.join(temp,'pm')});pmFixture.load();
-handle('pm:get',()=>pmFixture.snapshot());handle('pm:action',(_,action,input)=>pmFixture.action(action,input));
-handle('pm:handoff',(_,id)=>({text:pmFixture.handoffText(id)}));handle('pm:export',()=>({canceled:true}));handle('pm:backup',()=>({canceled:true}));
 const Workspaces=require('./web/workspaces');
 let dockState={collapsed:false,edge:false,top:true};
 handle('workspace:select',(e,id)=>{settings.workspaces=Workspaces.normalize({active:id,custom:[]});e.sender.send('config-update',settings);return settings;});
@@ -57,12 +54,6 @@ app.whenReady().then(async()=>{
     await check(w,"document.body.classList.contains('dock-collapsed') && !document.getElementById('dockBar').hidden");
     await check(w,"document.getElementById('dockOpen').click(); true");await sleep(100);
     await check(w,"!document.body.classList.contains('dock-collapsed')");
-    w=await open(require('url').pathToFileURL(path.join(root,'web/pm.html')).href);
-    await check(w,"!!document.querySelector('.pm-thread') && document.getElementById('pmTitle').textContent === '總 PM'");
-    await check(w,"document.getElementById('pmInput').value='記錄：介面測試';document.getElementById('pmCompose').requestSubmit();true");await sleep(150);
-    await check(w,"document.querySelector('[data-proposal]').click();!document.getElementById('pmEditor').hidden");
-    await check(w,"document.getElementById('pmEditForm').requestSubmit();true");await sleep(150);
-    await check(w,"document.getElementById('pmEditor').hidden && document.body.textContent.includes('已存入本機')");
     server=http.createServer((req,res)=>{
       const url=new URL(req.url,'http://127.0.0.1');
       if(url.pathname==='/api/config-events'){res.writeHead(200,{'Content-Type':'text/event-stream'});res.write('data: '+JSON.stringify(settings)+'\n\n');return;}

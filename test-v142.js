@@ -1,4 +1,4 @@
-// v1.42：AI 員工（通用事件＋Claude Code hooks＋紀錄檔＋總 PM 派工）、代表上場、本機 token 用量
+// v1.42：AI 員工（通用事件＋Claude Code hooks＋紀錄檔）、代表上場、本機 token 用量
 process.env.TZ = 'Asia/Taipei';
 const assert = require('assert/strict'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), cp = require('child_process');
 const createAgents = require('./agents'), createTokenUsage = require('./token-usage'), hooks = require('./hooks-installer');
@@ -19,7 +19,7 @@ const read = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
     let s = ag.list()[0];
     assert.deepEqual([s.state, s.kind, s.job, s.tools, s.project], ['working', 'edit', 'code', 1, 'onecms-admin']);
     ag.apply({ source: 'claude', session: 's1', event: 'waiting' }); assert.equal(ag.list()[0].state, 'waiting');
-    ag.apply({ source: 'claude', session: 's1', event: 'tool_done' }); assert.equal(ag.list()[0].state, 'working');
+    ag.apply({ source: 'claude', session: 's1', event: 'tool_done' }); assert.equal(ag.list()[0].state, 'thinking');   // v1.45：工具做完回到「思考中」
     ag.apply({ source: 'claude', session: 's1', event: 'subagent_start' }); assert.equal(ag.list()[0].sub, 1);
     ag.apply({ source: 'claude', session: 's1', event: 'idle' });
     s = ag.list()[0]; assert.deepEqual([s.state, s.sub, s.job], ['idle', 0, '']);
@@ -44,7 +44,7 @@ const read = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
     for (const k of ['a', 'b', 'c', 'd']) { t += 1000; ag.apply({ source: 'claude', session: k, event: 'prompt' }); }
     assert.deepEqual(ag.list().map(s => s.id), ['claude:b', 'claude:c', 'claude:d']);
   });
-  await check('AI 員工清單：合併紀錄檔（沒裝 hooks 的 Codex／Claude）、總 PM 派工與每個對話的 token', () => {
+  await check('AI 員工清單：合併紀錄檔（沒裝 hooks 的 Codex／Claude）與每個對話的 token', () => {
     const t = 10_000_000; const ag = createAgents({ now: () => t });
     ag.apply({ source: 'claude', session: 'hook', event: 'prompt' });
     const list = ag.list({
@@ -54,14 +54,12 @@ const read = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
         'codex:done': { source: 'codex', project: 'old', mtime: t - 60e3, born: t - 9e5, open: false },
         'codex:stale': { source: 'codex', project: 'gone', mtime: t - 20 * 60e3, born: t - 3e6, open: false }
       },
-      pmJobs: [{ id: 'job-1', status: 'running', title: '寫季報摘要', sourceName: 'Claude', startedAt: t - 1000 }, { id: 'job-2', status: 'review', title: 'x' }],
       tokens: { 'claude:hook': [1, 2, 3, 4, 5] }
     });
     const by = Object.fromEntries(list.map(s => [s.id, s]));
-    assert.deepEqual(Object.keys(by).sort(), ['claude:hook', 'codex:done', 'codex:open', 'pm:job-1']);
+    assert.deepEqual(Object.keys(by).sort(), ['claude:hook', 'codex:done', 'codex:open']);
     assert.equal(by['codex:open'].state, 'working'); assert.equal(by['codex:open'].via, 'log');
     assert.equal(by['codex:done'].state, 'idle');
-    assert.equal(by['pm:job-1'].source, 'pm'); assert.equal(by['pm:job-1'].project, '寫季報摘要');
     assert.deepEqual(by['claude:hook'].tokens, [1, 2, 3, 4, 5]);
   });
 

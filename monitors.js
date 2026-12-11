@@ -212,7 +212,13 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
     };
   }
 
-  const summaries = () => list.map(summary);
+  // 每個監控的摘要快取：檢查完一支 API 時只重算那一支，其他沿用快取（最多 60 秒，讓「一小時內」「資料過期」照時間更新）。
+  // 原本每檢查一支就把全部監控重算一遍，監控越多越重（N 支 × 每分鐘 N 次）。
+  // 設定變動（新增、修改、啟停、刪除、匯入）都走 summaries()，會全部重算並更新快取
+  const sumCache = new WeakMap(), SUM_TTL = 60e3;
+  const remember = (m, s) => { sumCache.set(m, { at: Date.now(), s }); return s; };
+  const cachedSummary = m => { const c = sumCache.get(m); return c && Date.now() - c.at < SUM_TTL ? c.s : remember(m, summary(m)); };
+  const summaries = () => list.map(m => remember(m, summary(m)));
 
   function check(m) {
     if (inFlight.has(m.id)) return inFlight.get(m.id);
@@ -221,7 +227,7 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       if (!list.includes(m)) return rec;
       (history[m.id] = history[m.id] || []).push(rec);
       dirty = true; trimSoon();
-      const s = summary(m);
+      const s = remember(m, summary(m));
       if (s.current === 'red' && !incidents[m.id]) {
         incidents[m.id] = true;
         notify('🔴 API 異常', `${m.system || UNGROUPED} / ${m.name}：連續異常 ${s.streak} 次（${rec.err}）`, m.system || UNGROUPED);
@@ -231,7 +237,7 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
         notify('🟢 API 恢復正常', `${m.system || UNGROUPED} / ${m.name}：連續成功 ${s.streak} 次`, m.system || UNGROUPED);
       }
       lastLevel[m.id] = s.level;
-      onChange(summaries()); return rec;
+      onChange(list.map(x => x === m ? s : cachedSummary(x))); return rec;
     })().finally(() => inFlight.delete(m.id));
     inFlight.set(m.id, task); return task;
   }

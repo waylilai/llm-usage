@@ -1,10 +1,9 @@
 // =============================================================
 //  AI 員工：把「AI 現在正在做什麼」整理成一份工作階段清單（不依賴 Electron，可單獨測試）
 //
-//  來源有三種，全部轉成同一個格式，3D 島只看這份清單：
+//  來源有兩種，全部轉成同一個格式，3D 島只看這份清單：
 //    1. 通用事件：POST /api/agent-event（Claude Code hooks 由 hooks/claude-hook.js 轉送；其他平台照格式送即可）
 //    2. 紀錄檔：沒有 hooks 的工作階段（Codex，或沒裝 hooks 的 Claude Code）看紀錄檔有沒有在更新（token-usage.js）
-//    3. 總 PM 派工：正在跑的派工也算一位 AI 員工
 //
 //  通用事件格式
 //    { source: 'claude'|'codex'|'gemini'|…, session: '工作階段 id', cwd: '專案資料夾',
@@ -27,6 +26,9 @@ const KIND_RULES = [
   ['mcp', /^mcp__/]
 ];
 const KINDS = new Set([...KIND_RULES.map(r => r[0]), 'other']);
+// 這些「工具」其實是 AI 在問你問題、等你回答（選項題、計畫核准、要你補資料），不是它自己在做事
+const ASK_TOOLS = /^(askuserquestion|ask_?user|request_?user_?input|exitplanmode|elicit(ation)?)$/;
+const isAskTool = tool => ASK_TOOLS.test(String(tool || '').trim().toLowerCase());
 
 function classify(tool) {
   const t = String(tool || '').trim().toLowerCase();
@@ -77,21 +79,26 @@ module.exports = function createAgents({ now = Date.now, sessionTimeoutMs = 30 *
     const was = s.state;
     const cwdFull = clean(ev.cwd, 500).trim();
     if (cwdFull) cwds.set(key, cwdFull);
-    if (kind === 'prompt') Object.assign(s, { state: 'thinking', tool: '', kind: '', job: '' });
+    // 狀態：thinking＝模型在想（剛收到你的訊息、或工具做完在決定下一步）；working＝正在用工具；
+    // waiting＝等你：wait 'approve'（批准工具權限）或 'answer'（AI 問你問題、等你回答）；idle＝這一輪做完
+    if (kind === 'prompt') Object.assign(s, { state: 'thinking', tool: '', kind: '', job: '', wait: '' });
     else if (kind === 'tool') {
-      s.state = 'working';
       s.tool = clean(ev.tool, 60);
-      s.kind = KINDS.has(ev.kind) ? ev.kind : classify(s.tool);
+      if (isAskTool(s.tool)) Object.assign(s, { state: 'waiting', wait: 'answer', kind: '' });
+      else {
+        Object.assign(s, { state: 'working', wait: '' });
+        s.kind = KINDS.has(ev.kind) ? ev.kind : classify(s.tool);
+        if (JOBS.has(ev.job)) s.job = ev.job;
+      }
       s.tools += 1;
-      if (JOBS.has(ev.job)) s.job = ev.job;
-    } else if (kind === 'tool_done') { if (s.state === 'waiting') s.state = 'working'; }
-    else if (kind === 'waiting') s.state = 'waiting';
-    else if (kind === 'idle') { s.state = 'idle'; s.sub = 0; s.job = ''; }
+    } else if (kind === 'tool_done') { if (s.state !== 'idle') Object.assign(s, { state: 'thinking', wait: '', kind: '' }); }   // 工具做完：回到「想下一步」
+    else if (kind === 'waiting') { if (s.state !== 'waiting' || !s.wait) s.wait = 'approve'; s.state = 'waiting'; }
+    else if (kind === 'idle') { s.state = 'idle'; s.sub = 0; s.job = ''; s.wait = ''; }
     else if (kind === 'subagent_start') s.sub = Math.min(20, s.sub + 1);
     else if (kind === 'subagent_end') s.sub = Math.max(0, s.sub - 1);
     emit({ id: key, s: src, p: s.project, e: kind, ...(kind === 'tool' ? { tool: s.tool, k: s.kind, j: s.job || undefined } : {}) });
-    if (kind === 'waiting' && was !== 'waiting' && onWaiting) {
-      try { onWaiting({ id: key, source: src, project: s.project }); } catch { /* 通知失敗不影響狀態 */ }
+    if (s.state === 'waiting' && was !== 'waiting' && onWaiting) {
+      try { onWaiting({ id: key, source: src, project: s.project, wait: s.wait }); } catch { /* 通知失敗不影響狀態 */ }
     }
     return true;
   }
@@ -99,9 +106,9 @@ module.exports = function createAgents({ now = Date.now, sessionTimeoutMs = 30 *
   // 這個工作階段的完整專案路徑（只有 hooks 送過 cwd 的才有）；呼叫端要自己驗證它是存在的資料夾
   const cwdOf = id => cwds.get(String(id)) || '';
 
-  // logSessions：token-usage.js 的 recentSessions()；pmJobs：總 PM 正在跑的派工；tokens：'source:session' → 用量
+  // logSessions：token-usage.js 的 recentSessions()；tokens：'source:session' → 用量
   // gone：紀錄檔已被刪除的工作階段（使用者刪了對話）→ 就算 hooks 沒送 end，也當作下班
-  function list({ logSessions = {}, pmJobs = [], tokens = {}, gone = null, costs = {} } = {}) {
+  function list({ logSessions = {}, tokens = {}, gone = null, costs = {} } = {}) {
     const t = now();
     prune(t);
     if (gone) for (const key of gone) if (sessions.delete(key)) ended.set(key, t);
@@ -115,14 +122,6 @@ module.exports = function createAgents({ now = Date.now, sessionTimeoutMs = 30 *
       if (!busy && age > idleTimeoutMs) continue;
       out.push({ id: key, source: sourceOf(r.source), project: clean(r.project, 60) || '任務', state: busy ? 'working' : 'idle',
         kind: '', tool: '', job: '', sub: 0, tools: 0, since: Math.round(r.born || r.mtime), last: Math.round(r.mtime), via: 'log' });
-      ids.add(key);
-    }
-    for (const j of pmJobs || []) {
-      if (!j || j.status !== 'running') continue;
-      const key = 'pm:' + clean(j.id, 80);
-      if (ids.has(key)) continue;
-      out.push({ id: key, source: 'pm', project: clean(j.title, 60) || '派工', state: 'working', kind: 'agent', tool: clean(j.sourceName || j.source, 40),
-        job: '', sub: j.reviewStartedAt ? 1 : 0, tools: 0, since: Number(j.startedAt) || t, last: t, via: 'pm' });
       ids.add(key);
     }
     for (const s of out) {

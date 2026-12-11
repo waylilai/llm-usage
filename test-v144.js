@@ -9,6 +9,13 @@ const KINDS = new Set(['box', 'rbox', 'cyl', 'cone', 'sphere', 'ico', 'dome', 't
 const GLOWS = new Set([true, 'teal', 'amber', 'orange', 'pink', 'blue', 'red', 'green', 'white', 'violet', 'cyan', 'yellow']);
 const GEOS = new Set(['box', 'rbox', 'cyl', 'cone', 'sphere', 'ico', 'dome', 'torus', 'hip', 'prism']);
 const ROLES = ['PM', 'SA', 'RD', 'UX', 'UI', 'WM', 'MKT'], MOODS = ['calm', 'warn', 'smoke', 'fire'];
+const MIN_MOOD = { calm: 10, warn: 4, smoke: 3, fire: 3 };
+// crew.js 的預設台詞（浮島用）：取出 LINES 物件原始碼直接執行
+const DEFAULT_LINES = (() => {
+  const src = fs.readFileSync(path.join(__dirname, 'web/island/crew.js'), 'utf8');
+  const a = src.indexOf('const LINES = Object.assign(') + 'const LINES = Object.assign('.length, b = src.indexOf('}, C.lines || {});', a);
+  return vm.runInNewContext('(' + src.slice(a, b + 1) + ')');
+})();
 const HEX = /^#[0-9a-f]{3,8}$/i;
 const finite = v => typeof v === 'number' && Number.isFinite(v);
 
@@ -86,6 +93,18 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
         assert(S.bot && S.name && S.icon && !S.apiArch && !S.pad && !S.core && !S.hub, '浮島場景包只該有機器人');
         assert(S.world.terrain === true);
         botCheck(S);
+      });
+      await check('場景「浮島」：預設台詞 7 個角色各至少 20 句（平常 ≥10、黃燈 ≥4、冒煙 ≥3、著火 ≥3，不重複）', () => {
+        for (const r of ROLES) {
+          let total = 0;
+          for (const m of MOODS) {
+            const list = DEFAULT_LINES[r] && DEFAULT_LINES[r][m];
+            assert(Array.isArray(list) && list.length >= MIN_MOOD[m] && list.every(s => typeof s === 'string' && s.length >= 4 && s.length <= 60), `預設台詞 ${r}.${m} 不合法`);
+            assert.equal(new Set(list).size, list.length, `預設台詞 ${r}.${m} 有重複`);
+            total += list.length;
+          }
+          assert(total >= 20, `${r} 只有 ${total} 句預設台詞`);
+        }
       });
       continue;
     }
@@ -182,12 +201,20 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
       for (let i = 0; i < spots.length; i++) for (let j = i + 1; j < spots.length; j++) assert(Math.hypot(spots[i][1] - spots[j][1], spots[i][2] - spots[j][2]) >= 0.45, `工作站重疊：${spots[i][0]} 與 ${spots[j][0]}`);
     });
 
-    await check(`場景「${S.name || id}」：職稱與台詞齊全（7 個角色 × 4 種情緒、每種至少 2 句）`, () => {
+    await check(`場景「${S.name || id}」：職稱與台詞齊全（7 個角色各至少 20 句：平常 ≥10、黃燈 ≥4、冒煙 ≥3、著火 ≥3，不重複）`, () => {
       assert(S.crew, '缺 crew');
       if (S.crew.titles) for (const r of ROLES) assert(typeof S.crew.titles[r] === 'string' && S.crew.titles[r], '缺職稱 ' + r);
-      for (const r of ROLES) for (const m of MOODS) {
-        const list = S.crew.lines && S.crew.lines[r] && S.crew.lines[r][m];
-        assert(Array.isArray(list) && list.length >= 2 && list.every(s => typeof s === 'string' && s.length >= 4 && s.length <= 60), `台詞 ${r}.${m} 不合法`);
+      // 沒有自己台詞的場景（浮島）沿用 crew.js 的預設台詞，一樣要符合規定
+      const lines = S.crew.lines || DEFAULT_LINES;
+      for (const r of ROLES) {
+        let total = 0;
+        for (const m of MOODS) {
+          const list = lines[r] && lines[r][m];
+          assert(Array.isArray(list) && list.length >= MIN_MOOD[m] && list.every(s => typeof s === 'string' && s.length >= 4 && s.length <= 60), `台詞 ${r}.${m} 不合法（至少 ${MIN_MOOD[m]} 句、各 4～60 字）`);
+          assert.equal(new Set(list).size, list.length, `台詞 ${r}.${m} 有重複`);
+          total += list.length;
+        }
+        assert(total >= 20, `${r} 只有 ${total} 句台詞，至少要 20 句`);
       }
     });
   }

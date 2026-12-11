@@ -1887,7 +1887,11 @@ async function main() {
     renderer.domElement.style.width = w + 'px';
     renderer.domElement.style.height = h + 'px';
     labelRenderer.setSize(w, h);
-    if (composer) { composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(w, h); }
+    if (composer) {
+      composer.setPixelRatio(renderer.getPixelRatio());
+      // 光暈關閉時不走後製，渲染目標縮到最小，釋放顯示記憶體；開回光暈時再放大
+      if (bloomPass && bloomPass.enabled) composer.setSize(w, h); else composer.setSize(1, 1);
+    }
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     fireflyU.uScale.value = h * renderer.getPixelRatio() * 1.2;   // 光點大小跟著算圖解析度走
@@ -1923,8 +1927,8 @@ async function main() {
       pixelRatio = p.prCap;
       renderer.setPixelRatio(pixelRatio);
       if (composer) composer.setPixelRatio(pixelRatio);
-      resize();
     }
+    resize();   // 依光暈開關調整後製渲染目標的大小
     prCap = p.prCap;
     const b = wrap.querySelector('button[data-act="preset"]');
     if (b) b.lastElementChild.textContent = p.label;
@@ -2039,8 +2043,13 @@ async function main() {
   function tick() {
     requestAnimationFrame(tick);
     rafCount++;
-    // 沒人操作、沒有鏡頭動畫、沒選取任何東西時，隔一幀才畫一次（動畫時間仍照實際經過的時間推進）
-    if ((rafCount & 1) && !flight && !selected && !perfOn && performance.now() - lastActive > 4000) return;
+    // 沒人操作、沒有鏡頭動畫、沒選取任何東西時降低更新頻率（動畫時間仍照實際經過的時間推進）：
+    // 閒置 4 秒 → 每 2 幀畫一次（約 30fps）；閒置 20 秒或視窗沒有焦點 → 每 4 幀畫一次（約 15fps）
+    if (!flight && !selected && !perfOn) {
+      const idle = performance.now() - lastActive;
+      const stride = (idle > 20000 || !document.hasFocus()) ? 4 : idle > 4000 ? 2 : 1;
+      if (rafCount % stride) return;
+    }
     const dt = Math.min(clock.getDelta(), 0.08);
     if (!inView || document.hidden || gamesOpen || document.body.classList.contains('dashboard-simple') || document.body.classList.contains('no-animation')) return;   // 玩遊戲時整個 3D 停住
     const moving = !reduceMotion.matches;
@@ -2149,7 +2158,9 @@ async function main() {
 
     if (!dirty) return;
     dirty = false;
-    if (composer) composer.render(); else renderer.render(scene, camera);
+    // 只有開光暈才走後製；光暈關閉時直接畫到畫面，省下 MSAA 渲染目標與全螢幕複製
+    // （直接畫到畫面時，渲染器本身就會套用色調映射與 sRGB，結果和 OutputPass 一樣）
+    if (composer && bloomPass && bloomPass.enabled) composer.render(); else renderer.render(scene, camera);
     labelRenderer.render(scene, camera);
     autoQuality(rafCount);
     if (++frame % 10 === 0) declutter();
@@ -2181,7 +2192,7 @@ async function main() {
   // ---------- AI 員工（web/agents.js 每 5 秒送一次） ----------
   const agentChip = document.createElement('button');
   agentChip.className = 'isl-agents';
-  agentChip.title = '正在工作的 Claude Code／Codex 對話與總 PM 派工（點一下看清單）';
+  agentChip.title = '正在工作的 Claude Code／Codex 對話（點一下看清單）';
   agentChip.addEventListener('click', e => { e.stopPropagation(); select({ type: 'hub' }); });
   wrap.appendChild(agentChip);
   function applyAgents(d) {
@@ -2190,7 +2201,7 @@ async function main() {
     life.setAgents(list);
     const busy = list.filter(a => a.state !== 'idle').length, waiting = list.filter(a => a.state === 'waiting').length;
     agentChip.innerHTML = list.length
-      ? `<span>🤖</span>AI 員工 <b>${list.length}</b>${busy ? ` · ${busy} 位工作中` : ''}${waiting ? ` · <em>🖐️ ${waiting} 位等你批准</em>` : ''}`
+      ? `<span>🤖</span>AI 員工 <b>${list.length}</b>${busy ? ` · ${busy} 位工作中` : ''}${waiting ? ` · <em>🖐️ ${waiting} 位等你回應</em>` : ''}`
       : '<span>🤖</span>目前沒有 AI 在工作';
     agentChip.classList.toggle('waiting', waiting > 0);
     if (selected && (selected.type === 'agent' || selected.type === 'hub' || selected.type === 'island')) refreshSelectionUI();

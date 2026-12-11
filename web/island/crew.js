@@ -30,46 +30,46 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
 
   const LINES = Object.assign({
     PM: {
-      calm: ['今天進度很順，晚上可以準時下班嗎？', '客戶又想加需求了…', '這週會議能不能少開兩場', '時程表我又改第三版了', '有人看到我的便利貼嗎？'],
-      warn: ['{api} 有點怪怪的，誰先看一下？', '老闆剛剛在問 {sys} 的狀況…', '先別上線，等 {api} 穩定再說'],
-      smoke: ['{api} 掛了！公告要不要先發？', '客戶電話打來了，怎麼回 😰', '這次的事後檢討我來排'],
-      fire: ['🔥 主機著火了！先止血！', '全部人先停手，處理 {sys}！', '我去跟老闆報告…手在抖']
+      calm: ['今天進度很順，晚上可以準時下班嗎？', '客戶又想加需求了…', '這週會議能不能少開兩場', '時程表我又改第三版了', '有人看到我的便利貼嗎？', '甘特圖拉一拉，好像又延了兩天', '這個需求下個版本再說，好嗎？', '站會不是說好十五分鐘嗎…', '風險清單又多一條了 📋', '誰把會議室訂到晚上七點？', '驗收標準先對齊一下再動工', '我只是來問一下進度，不是催喔', '老闆說這功能「應該很簡單吧」'],
+      warn: ['{api} 有點怪怪的，誰先看一下？', '老闆剛剛在問 {sys} 的狀況…', '先別上線，等 {api} 穩定再說', '{api} 慢成這樣，要不要先通知客戶？', '我先把 {sys} 的風險寫進週報'],
+      smoke: ['{api} 掛了！公告要不要先發？', '客戶電話打來了，怎麼回 😰', '這次的事後檢討我來排', '{api} 多久能修好？我要回報時程'],
+      fire: ['🔥 主機著火了！先止血！', '全部人先停手，處理 {sys}！', '我去跟老闆報告…手在抖', '戰情室開起來，大家先進會議！']
     },
     SA: {
-      calm: ['規格書寫好了，但好像沒人看', '這個欄位到底是誰加的？', '架構圖又要重畫了', '需求跟規格對不起來啊', '我先把流程圖整理一下'],
-      warn: ['{api} 的回應時間變長了', '{api} 的錯誤碼跟文件寫的不一樣', '我早就說要加重試機制了'],
-      smoke: ['{api} 一直在逾時，是上游的問題嗎？', '我去翻一下 Log…', '這個依賴關係圖要更新了'],
-      fire: ['🔥 我早就說要擴容了！', '{sys} 整個雪崩了…', '先切到備援！備援在哪？']
+      calm: ['規格書寫好了，但好像沒人看', '這個欄位到底是誰加的？', '架構圖又要重畫了', '需求跟規格對不起來啊', '我先把流程圖整理一下', '這個例外情境沒人想過吧', '資料表正規化到第幾層了？', '介面規格第五版，應該是最後一版', '名詞定義先統一，不然會吵架', '時序圖畫到一半，箭頭打結了', '這個需求其實是兩個需求', '邊界條件我再補三個案例 📝'],
+      warn: ['{api} 的回應時間變長了', '{api} 的錯誤碼跟文件寫的不一樣', '我早就說要加重試機制了', '{api} 偶爾失敗，是不是要加逾時設定？', '{sys} 的相依服務好像有點喘'],
+      smoke: ['{api} 一直在逾時，是上游的問題嗎？', '我去翻一下 Log…', '這個依賴關係圖要更新了', '{api} 掛了，下游會連鎖影響誰？'],
+      fire: ['🔥 我早就說要擴容了！', '{sys} 整個雪崩了…', '先切到備援！備援在哪？', '單點故障就是這樣來的啦 😭']
     },
     RD: {
-      calm: ['在我電腦上是好的啊…', '咖啡沒了，debug 不下去', '誰在星期五部署的？', '這個 bug 不是我寫的！', 'PR 誰幫我 review 一下'],
-      warn: ['{api} 怎麼又噴錯了 😩', '先加個 Log 看看…', '是不是快取又爆了？'],
-      smoke: ['{api} 回 500！我先 rollback', '主機在冒煙欸，正常嗎？', 'Log 呢？Log 在哪裡？'],
-      fire: ['🔥 主機著火了啦！！', '誰拿滅火器來！', '我只是改了一行設定…']
+      calm: ['在我電腦上是好的啊…', '咖啡沒了，debug 不下去', '誰在星期五部署的？', '這個 bug 不是我寫的！', 'PR 誰幫我 review 一下', '這段程式碼的註解寫「不要動」', '測試全綠，有點不安心', '合併衝突解了半小時 😵', '變數命名想了比寫程式還久', '這個技術債先記著，下次一定還', '重構完跑起來竟然更慢了', '估三天？我覺得要一週', '誰把我的分支 rebase 了？'],
+      warn: ['{api} 怎麼又噴錯了 😩', '先加個 Log 看看…', '是不是快取又爆了？', '{api} 偶爾逾時，我去看連線池', '{sys} 的錯誤率在爬，好像是我那個改動'],
+      smoke: ['{api} 回 500！我先 rollback', '主機在冒煙欸，正常嗎？', 'Log 呢？Log 在哪裡？', '{api} 的熱修補我五分鐘內推上去'],
+      fire: ['🔥 主機著火了啦！！', '誰拿滅火器來！', '我只是改了一行設定…', '{sys} 全掛，先把昨天的版本退回去！']
     },
     UX: {
-      calm: ['使用者根本不會點那裡啦', '這個流程要多三次點擊，太久了', '訪談逐字稿還沒整理完', '可用性測試找得到受測者嗎？', '這個錯誤訊息看不懂吧'],
-      warn: ['{api} 變慢了，轉圈圈會讓人想關掉', '{api} 失敗的時候畫面是一片空白耶', '要不要先加個友善的錯誤提示？'],
-      smoke: ['{api} 掛了，使用者只看到白畫面 😣', '先放個離線提示吧，別讓人一直等', '客服那邊已經收到抱怨了'],
-      fire: ['🔥 現在整個 {sys} 都不能用了…', '使用者會以為是自己手機壞掉', '至少給個「維護中」的畫面！']
+      calm: ['使用者根本不會點那裡啦', '這個流程要多三次點擊，太久了', '訪談逐字稿還沒整理完', '可用性測試找得到受測者嗎？', '這個錯誤訊息看不懂吧', '人物誌又多一個「忙碌的阿姨」', '旅程地圖貼滿整面牆了', '熱點圖顯示大家都在亂點 🤔', '問卷回收率只有一成…', '使用者說好用，但行為不是這樣', '這個表單欄位可以砍一半吧', 'A/B 測試結果，兩邊差不多欸'],
+      warn: ['{api} 變慢了，轉圈圈會讓人想關掉', '{api} 失敗的時候畫面是一片空白耶', '要不要先加個友善的錯誤提示？', '{api} 卡住時，按鈕要不要先鎖起來？', '{sys} 慢到使用者開始狂按重新整理'],
+      smoke: ['{api} 掛了，使用者只看到白畫面 😣', '先放個離線提示吧，別讓人一直等', '客服那邊已經收到抱怨了', '{api} 失敗的話，至少保留使用者填的資料'],
+      fire: ['🔥 現在整個 {sys} 都不能用了…', '使用者會以為是自己手機壞掉', '至少給個「維護中」的畫面！', '這段體驗分數大概歸零了…']
     },
     UI: {
-      calm: ['這個間距差 2px，我看得出來', '設計稿跟實作又不一樣了', '色票到底是哪一版？', '這個按鈕圓角不對啊', '深色模式還沒切圖完'],
-      warn: ['{api} 慢的時候骨架屏會閃一下', '載入狀態的動畫是不是該調整？', '錯誤紅色跟品牌色撞到了'],
-      smoke: ['{api} 回不來，版面整個跑掉了', '空狀態的圖我先補上去', '紅色警告框現在滿版了…'],
-      fire: ['🔥 {sys} 全紅，儀表板好刺眼', '先把警示動畫關掉，太晃了', '我來做一張維護中的圖']
+      calm: ['這個間距差 2px，我看得出來', '設計稿跟實作又不一樣了', '色票到底是哪一版？', '這個按鈕圓角不對啊', '深色模式還沒切圖完', '圖示要描邊還是實心？吵三天了', '字級規範又被偷改了', '元件庫更新，大家記得同步', '這張插圖改到第八版了 🎨', '對比度不夠，會被說看不清楚', '陰影太重了，像浮在半空中', '響應式斷點又多一個尺寸'],
+      warn: ['{api} 慢的時候骨架屏會閃一下', '載入狀態的動畫是不是該調整？', '錯誤紅色跟品牌色撞到了', '{api} 偶爾失敗，提示條要放哪裡？', '{sys} 的狀態燈黃黃的，跟背景好不搭'],
+      smoke: ['{api} 回不來，版面整個跑掉了', '空狀態的圖我先補上去', '紅色警告框現在滿版了…', '{api} 的資料缺一塊，卡片都歪了'],
+      fire: ['🔥 {sys} 全紅，儀表板好刺眼', '先把警示動畫關掉，太晃了', '我來做一張維護中的圖', '整頁都是錯誤圖示，設計稿白做了']
     },
     WM: {
-      calm: ['憑證還有 60 天到期', '備份排程昨天跑完了', '流量比上週多一成', '防火牆規則該整理了', '又有人在掃我們的通訊埠'],
-      warn: ['{api} 的回應時間拉高了，我在看', '{sys} 的連線數有點不尋常', '先把監控頻率調密一點'],
-      smoke: ['{api} 逾時，我去看一下負載', '主機在冒煙，我先擴一台機器', '要不要先把流量導到備援？'],
-      fire: ['🔥 {sys} 整組掛了，我在重開！', '備援也撐不住，先限流！', '我已經通知機房了']
+      calm: ['憑證還有 60 天到期', '備份排程昨天跑完了', '流量比上週多一成', '防火牆規則該整理了', '又有人在掃我們的通訊埠', '硬碟用量八成，該清了', '機房冷氣好冷，我需要外套', '修補程式今晚維護時段更新', '監控告警又被誰靜音了？', '密碼到期提醒寄出去了 🔑', '這台老主機開機要十分鐘', '還原演練做完，資料都在', '網路線整理完，機櫃終於能看了'],
+      warn: ['{api} 的回應時間拉高了，我在看', '{sys} 的連線數有點不尋常', '先把監控頻率調密一點', '{api} 的 CPU 衝到九成了', '{sys} 的記憶體一直往上爬'],
+      smoke: ['{api} 逾時，我去看一下負載', '主機在冒煙，我先擴一台機器', '要不要先把流量導到備援？', '{api} 的服務我先重啟看看'],
+      fire: ['🔥 {sys} 整組掛了，我在重開！', '備援也撐不住，先限流！', '我已經通知機房了', '值班手機一直響，停不下來 📟']
     },
     MKT: {
-      calm: ['這波活動的轉換率還不錯', '文案再改一次就好…真的', '素材什麼時候能給我？', '社群貼文排程排到下週了', '廣告預算又被砍了'],
-      warn: ['{api} 怪怪的，活動頁撐得住嗎？', '等下要發推播，{sys} 沒問題吧？', '要不要先暫停投放？'],
-      smoke: ['{api} 掛了，活動頁進不去 😱', '我先把廣告暫停，別再導流進來', '社群上已經有人在問了'],
-      fire: ['🔥 {sys} 全掛，檔期要賠多少…', '推播先全部停掉！', '我來擬道歉文，誰幫我看']
+      calm: ['這波活動的轉換率還不錯', '文案再改一次就好…真的', '素材什麼時候能給我？', '社群貼文排程排到下週了', '廣告預算又被砍了', '這個標語念起來很順吧？', '粉絲留言問什麼時候有優惠', '電子報開信率又掉了一點', '主管要「有梗但不要太有梗」', 'KOL 合作報價嚇到我了 😳', '節日檔期又要開始想主題', '競品活動好像比我們早一步', '成效報表做完，數字很漂亮'],
+      warn: ['{api} 怪怪的，活動頁撐得住嗎？', '等下要發推播，{sys} 沒問題吧？', '要不要先暫停投放？', '{api} 變慢，結帳頁的跳出率在升', '{sys} 不穩的話，直播要延後嗎？'],
+      smoke: ['{api} 掛了，活動頁進不去 😱', '我先把廣告暫停，別再導流進來', '社群上已經有人在問了', '{api} 異常，優惠碼兌換不了'],
+      fire: ['🔥 {sys} 全掛，檔期要賠多少…', '推播先全部停掉！', '我來擬道歉文，誰幫我看', '補償方案要給折扣還是點數？']
     }
   }, C.lines || {});
 
@@ -737,9 +737,27 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
   //   x、z：區域內的位置（原點＝區域中心）；yaw：面向（弧度，0＝面向 +z 前方）；act：頭上顯示的圖示；label：卡片上的名稱；
   //   sway：工作時的小動作 type（打字）｜stir（攪拌）｜wave（揮手招呼）｜look（左右張望）｜bob（吆喝）；say：在工作站時會說的話（可選）
   // 同一個角色有好幾個人時，依序用該角色清單裡的下一個位置（不夠就在旁邊錯開）。沒有宣告的場景，居民維持沿著步道走動。
+  // 浮島（六角形、島面排滿 API 建物）沒有宣告工作站：每個角色在步道上有自己的固定位置，面向島中央工作。
+  // 步道分成 24 格，跳過主機正前方的 3 格，剩下 21 格依角色輪流分配（每個角色 3 個位置，同角色的人依序使用）
+  const HEX_DUTY = {
+    PM: ['📋', '進度看板', 'look'], SA: ['📐', '規格白板', 'type'], RD: ['💻', '工作筆電', 'type'], UX: ['🗣️', '使用者訪談', 'wave'],
+    UI: ['🎨', '設計稿', 'type'], WM: ['🛠️', '機房巡檢', 'look'], MKT: ['📣', '社群貼文', 'bob']
+  };
+  const HEX_ROLES = Object.keys(HEX_DUTY);
+  const hexStations = role => {
+    const r = HEX_ROLES.indexOf(role);
+    if (r < 0) return null;
+    const slots = [];
+    for (let i = 0; i < 24; i++) if (Math.abs(i / 24 - SERVER_SPOT) > 1.5 / 24) slots.push(i / 24);   // 不擋主機
+    const [act, label, sway] = HEX_DUTY[role];
+    return [0, 1, 2].map(j => {
+      const [x, z] = ringPoint(slots[(r + j * HEX_ROLES.length) % slots.length]);
+      return { x, z, yaw: Math.atan2(-x, -z), act, label, sway };                                       // 面向島中央
+    });
+  };
   const stationList = role => {
     const f = SCN && SCN.crew && SCN.crew.stations;
-    if (!f) return null;
+    if (!f) return SHAPE.type === 'rect' ? null : hexStations(role);
     try { const all = typeof f === 'function' ? f(SCN_H) : f; const l = all && all[role]; return Array.isArray(l) && l.length ? l : null; }
     catch (e) { console.warn('[場景] 工作站設定失敗，略過：', e); return null; }
   };
@@ -748,6 +766,9 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     for (let i = 0; i < 96; i++) { const [px, pz] = ringPoint(i / 96), d = (px - x) ** 2 + (pz - z) ** 2; if (d < bd) { bd = d; best = i / 96; } }
     return best;
   }
+  // 平常大多待在工作站（45～95 秒），偶爾出去走一小段（5～12 秒）就回來；黃燈、紅燈時另有規則（圍主機、到處跑）
+  const workSpell = () => 45 + Math.random() * 50;
+  const walkSpell = () => 5 + Math.random() * 7;
   function assignStation(c, isl) {
     c.workRole = c.role;
     const list = stationList(c.role);
@@ -757,7 +778,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     const lim = SHAPE.type === 'rect' ? [SHAPE.hx - 0.12, SHAPE.hz - 0.12] : [2.4 * ISLE, 2.4 * ISLE];
     const clamp = (v, m) => Math.max(-m, Math.min(m, v));
     c.station = { ...base, x: clamp(base.x + (lap ? (lap % 2 ? 0.32 : -0.32) * Math.ceil(lap / 2) : 0), lim[0]), z: clamp(base.z, lim[1]) };
-    c.mode = 'work'; c.workLeft = 14 + Math.random() * 22; c.roamLeft = 0;
+    c.mode = 'work'; c.workLeft = workSpell(); c.roamLeft = 0;
     if (!c.placedAtStation) { c.placedAtStation = true; c.root.position.x = c.station.x; c.root.position.z = c.station.z; }   // 剛建好的人直接站在自己的工作站
   }
   // 工作時的小動作（只動身體，不影響骨架動畫）
@@ -1022,10 +1043,10 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
             const dx = gx - px, dz = gz - pz, dd = Math.hypot(dx, dz), stepD = dt * c.speed * speedMul;
             if (dd <= Math.max(stepD, 0.02)) {
               x = gx; z = gz;
-              if (c.mode === 'leaving') { c.t = c.target = c.leaveT; c.wait = 0.4; c.mode = 'roam'; c.roamLeft = panic ? 9999 : 6 + Math.random() * 10; }
+              if (c.mode === 'leaving') { c.t = c.target = c.leaveT; c.wait = 0.4; c.mode = 'roam'; c.roamLeft = panic ? 9999 : walkSpell(); }
               else {
                 atStation = true; c.workLeft -= dt;
-                if (c.workLeft <= 0) { c.workLeft = 14 + Math.random() * 22; c.mode = 'leaving'; }   // 工作一陣子，出去走走
+                if (c.workLeft <= 0) { c.workLeft = workSpell(); c.mode = 'leaving'; }   // 工作一陣子，偶爾出去走走
               }
             } else { x = px + dx / dd * stepD; z = pz + dz / dd * stepD; walking = true; }
           } else {
@@ -1292,7 +1313,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
   }
 
   // =============================================================
-  //  AI 員工：每個正在工作的 Claude Code／Codex 對話（或總 PM 派工）是一台會飛的小機器人。
+  //  AI 員工：每個正在工作的 Claude Code／Codex 對話是一台會飛的小機器人。
   //  從能量站出發，依專案資料夾名稱飛到對應的系統島（找不到就留在能量站）。
   //  「代表上場」：真的在做事的是 AI；依它正在做的類別（寫程式、測試、分析…），
   //  由島上職務相符的居民走到機器人旁邊「代表」演出，頭上顯示工作圖示。不另外花 token。
@@ -1301,7 +1322,6 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     claude: { name: 'Claude', color: '#d97757', eye: '#ffecc8' },
     codex: { name: 'Codex', color: '#464a5c', eye: '#8ce6ff' },
     gemini: { name: 'Gemini', color: '#6090f0', eye: '#ffffff' },
-    pm: { name: '總 PM 派工', color: '#9b7be0', eye: '#fff3b0' },
     other: { name: 'AI', color: '#aab0c4', eye: '#c8ffc8' }
   };
   const TOOL_INFO = {
@@ -1313,6 +1333,15 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     edit: '#4aa3ff', bash: '#ff9f43', read: '#34d1d1', search: '#7bd88f', web: '#b48cff',
     agent: '#ff6ad5', task: '#ffd166', mcp: '#9aa5ff'
   };
+  // 等你回應時頭上的圓形徽章：等你批准＝琥珀色「!」、等你回答＝粉紅色「?」（所有機器人共用兩張貼圖）
+  function waitBadge(color, ch) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    const g = cv.getContext('2d');
+    g.fillStyle = color; g.beginPath(); g.arc(32, 32, 29, 0, 7); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 4; g.stroke();
+    g.fillStyle = '#fff'; g.font = '800 42px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(ch, 32, 35);
+    return new THREE.CanvasTexture(cv);
+  }
+  const BADGE_APPROVE = waitBadge('#f59e0b', '!'), BADGE_ANSWER = waitBadge('#ec4899', '?');
   // 每個專案一個代表色（標籤上的小圓點）：預設由名稱算出來，可在 AI 員工卡片上自己改，存在這個瀏覽器
   const PROJ_KEY = 'llm-proj-colors';
   const projStore = () => { try { return JSON.parse(localStorage.getItem(PROJ_KEY) || '{}') || {}; } catch { return {}; } };
@@ -1344,8 +1373,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
   const norm = s => String(s || '').toLowerCase().replace(/[\s_\-.()（）・]+/g, '');
 
   function stateInfo(a) {
-    if (a.source === 'pm') return ['📋', a.sub ? '第二個模型審查中' : '總 PM 派的工作處理中'];
-    if (a.state === 'waiting') return ['🖐️', '在等你批准'];
+    if (a.state === 'waiting') return a.wait === 'answer' ? ['🙋', '有問題要問你，在等你回答'] : ['🖐️', '在等你批准'];
     if (a.state === 'thinking') return ['💭', '正在想'];
     if (a.state === 'idle') return ['💤', '這一輪做完，休息中'];
     if (a.via === 'log') return ['⌨️', '工作中（從紀錄檔判斷）'];
@@ -1419,13 +1447,23 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     const beamMat = new THREE.MeshBasicMaterial({ color: '#fbbf24', transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending });
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.16, 2.6, 14, 1, true), beamMat);
     beam.position.y = 1.3; beacon.add(beam);
-    const bang = document.createElement('canvas'); bang.width = bang.height = 64;
-    { const g = bang.getContext('2d'); g.fillStyle = '#f59e0b'; g.beginPath(); g.arc(32, 32, 29, 0, 7); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 4; g.stroke();
-      g.fillStyle = '#fff'; g.font = '800 42px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('!', 32, 35); }
-    const bangMat = new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(bang), transparent: true, depthTest: false });
+    const bangMat = new THREE.SpriteMaterial({ map: BADGE_APPROVE, transparent: true, depthTest: false });
     const bangSp = new THREE.Sprite(bangMat); bangSp.scale.set(0.34, 0.34, 1); bangSp.position.y = 1.05; bangSp.renderOrder = 20; beacon.add(bangSp);
     beacon.visible = false; root.add(beacon);
-    return { id: a.id, root, body, tip, tipBase: tip.scale.x || 0.022, ring, ringMat, hit, label, labelObj, sayEl, sayObj, sayUntil: 0, pl, agent: a, custom, beacon, beamMat, bangSp, bangMat,
+    // 舉起來的手：等你回應時出現在機器人側邊，往上舉並左右揮動。場景機器人自己有手會舉（raisesHand）就不加
+    let hand = null;
+    if (!(custom && custom.raisesHand)) {
+      const box = new THREE.Box3().setFromObject(body);
+      const h = Number.isFinite(box.max.y) ? Math.max(0.2, box.max.y) : 0.4;
+      const w = Number.isFinite(box.max.x) ? Math.max(0.06, Math.max(box.max.x, -box.min.x)) : 0.12;
+      hand = new THREE.Group();
+      hand.position.set(w * 0.95, h * 0.55, 0);                                            // 肩膀：身體側邊、一半多一點的高度
+      hand.add(mesh(capsule(0.022, 0.12), mat(pl.color, { roughness: 0.4, metalness: 0.2 }), [0, 0.08, 0], [1, 1, 1], [0, 0, 0], false));   // 手臂往上
+      hand.add(mesh(SPH_LO, mat('#f4f6fb', { roughness: 0.35 }), [0, 0.18, 0], [0.042, 0.048, 0.03], [0, 0, 0], false));                // 手掌
+      hand.visible = false;
+      body.add(hand);
+    }
+    return { id: a.id, root, body, tip, tipBase: tip.scale.x || 0.022, ring, ringMat, hit, label, labelObj, sayEl, sayObj, sayUntil: 0, pl, agent: a, custom, beacon, beamMat, bangSp, bangMat, hand,
       phase: Math.random() * 10, pos: new THREE.Vector3(), dest: new THREE.Vector3(), from: new THREE.Vector3(), travel: 1, travelLen: 0,
       sys: undefined, t: 0, leaving: false, scale: 0.01, worker: null, prevState: null, born: performance.now() };
   }
@@ -1459,7 +1497,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     if (b.root.parent) b.root.parent.remove(b.root);
     const i = botPickables.indexOf(b.hit); if (i >= 0) botPickables.splice(i, 1);
     b.ringMat.dispose();
-    try { b.beamMat.dispose(); b.bangMat.map.dispose(); b.bangMat.dispose(); b.beacon.children[0].geometry.dispose(); } catch (e) { /* 信標資源 */ }
+    try { b.beamMat.dispose(); b.bangMat.dispose(); b.beacon.children[0].geometry.dispose(); } catch (e) { /* 信標資源（驚嘆號貼圖是共用的，不釋放） */ }
     if (b.worker) releaseDuty(b.worker);
     bots.delete(b.id);
   }
@@ -1555,11 +1593,12 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     b.prevState = st;
     const isl = b.sys && islands.get(b.sys);
     const settled = performance.now() - b.born > 3000;
-    if (st === 'waiting') botSay(b, `「${a.project}」在等你批准 🖐️`, time);
+    const ask = a.wait === 'answer';
+    if (st === 'waiting') botSay(b, ask ? `「${a.project}」有問題要問你，請回答 🙋` : `「${a.project}」在等你批准 🖐️`, time);
     if (!isl || !settled) return;
     const pick = role => isl.chars.find(c => c.role === role && !c.duty) || isl.chars.find(c => !c.duty) || isl.chars[0];
     if (prev == null) { const c = pick('PM'); if (c) say(c, isl, `歡迎 ${b.pl.name}！來幫「${a.project}」嗎？`, time); }
-    else if (st === 'waiting') { const c = pick('PM'); if (c) say(c, isl, `📣 ${a.project} 在等你批准喔！`, time); }
+    else if (st === 'waiting') { const c = pick('PM'); if (c) say(c, isl, ask ? `📣 ${a.project} 在等你回答問題喔！` : `📣 ${a.project} 在等你批准喔！`, time); }
     else if (st === 'idle' && (prev === 'working' || prev === 'thinking')) { const c = b.worker || pick('SA'); if (c) say(c, isl, '這一輪完成了 🎉', time); }
   }
 
@@ -1612,13 +1651,24 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
       const [icon, text] = stateInfo(a);
       const duty = b.worker && b.worker.duty && JOB_INFO[b.worker.duty.job];
       // 狀態徽章永遠顯示（等你回應／工作中／休息中），一眼分辨；細節在滑過或等你回應時才展開
-      const stKey = b.leaving ? 'gone' : a.state === 'waiting' ? 'waiting' : a.state === 'idle' ? 'idle' : 'busy';
-      const stTxt = { waiting: '🖐️ 等你回應', busy: a.state === 'thinking' ? '💭 思考中' : '⚙️ 工作中', idle: '💤 休息中', gone: '👋 下班' }[stKey];
+      // 每種狀態一個顏色：工作中綠、思考中靛藍、等你批准琥珀、等你回答粉紅、休息灰
+      const answer = a.state === 'waiting' && a.wait === 'answer';
+      const stKey = b.leaving ? 'gone' : a.state === 'waiting' ? (answer ? 'answer' : 'waiting') : a.state === 'idle' ? 'idle' : a.state === 'thinking' ? 'thinking' : 'busy';
+      const stTxt = { waiting: '🖐️ 等你批准', answer: '🙋 等你回答', thinking: '💭 思考中', busy: '⚙️ 工作中', idle: '💤 休息中', gone: '👋 下班' }[stKey];
       const html = `<span class="st ${stKey}">${stTxt}</span><span class="ic">${icon}</span><span class="pj">${escapeHTML(a.project)}</span>${dist < 26 || isWait ? `<small>${escapeHTML(text)}${duty ? ` · ${duty[0]} ${escapeHTML(b.worker.name)} 代表上場` : ''}</small>` : ''}`;
       if (b.labelHtml !== html) { b.label.innerHTML = html; b.labelHtml = html; }
-      b.label.className = 'isl-bot ' + (a.state || '') + (b.leaving ? ' gone' : '');
+      b.label.className = 'isl-bot ' + (a.state || '') + (answer ? ' answer' : '') + (b.leaving ? ' gone' : '');
       b.labelObj.visible = b.root.visible && (isWait || dist < 90);
       if (b.beacon.visible !== isWait) b.beacon.visible = isWait;
+      if (b.hand) {                                    // 等你回應：舉手揮動（場景機器人自己會舉手的就不另外加）
+        if (b.hand.visible !== isWait) b.hand.visible = isWait;
+        if (isWait && moving) b.hand.rotation.z = -0.2 + Math.sin(time * 9 + b.phase) * 0.4;
+      }
+      if (isWait && b.waitKind !== stKey) {           // 光柱與驚嘆號換成這種等待的顏色
+        b.waitKind = stKey;
+        b.beamMat.color.set(answer ? '#f472b6' : '#fbbf24');
+        b.bangMat.map = answer ? BADGE_ANSWER : BADGE_APPROVE; b.bangMat.needsUpdate = true;
+      }
       if (isWait) {
         const s = 1 + Math.sin(time * 6) * 0.18;
         b.bangSp.position.y = 1.05 + Math.abs(Math.sin(time * 4)) * 0.12;
@@ -1646,7 +1696,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
       <button class="close" data-act="close" title="關閉（Esc）">✕</button>
       <div class="eyebrow">AI · ${escapeHTML(b.pl.name)}</div>
       <h3><span class="crew-badge" style="background:${b.pl.color}">AI</span>${escapeHTML(a.project)}</h3>
-      <div style="font-size:12.5px;line-height:1.6;color:#7a6a61">${icon} ${escapeHTML(text)}${a.tool && a.source !== 'pm' ? `（${escapeHTML(a.tool)}）` : ''}<br>在 ${where} · 上班 ${mins} 分鐘${a.sub ? ` · 小幫手 ${a.sub} 位` : ''}</div>
+      <div style="font-size:12.5px;line-height:1.6;color:#7a6a61">${icon} ${escapeHTML(text)}${a.tool ? `（${escapeHTML(a.tool)}）` : ''}<br>在 ${where} · 上班 ${mins} 分鐘${a.sub ? ` · 小幫手 ${a.sub} 位` : ''}</div>
       <div class="tiles">
         <div class="tile"><b>${a.tools || '—'}</b><span>工具呼叫</span></div>
         <div class="tile"><b>${t ? fmtN(tot) : '—'}</b><span>tokens</span></div>
@@ -1659,7 +1709,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
       </div>
       ${duty ? `<div class="said">${duty[0]} ${escapeHTML(b.worker.role)} ${escapeHTML(b.worker.name)} 正在代表上場：${duty[1]}</div>` : ''}
       <div style="font-size:12px;color:#7a6a61;margin-top:10px;line-height:1.6">
-        ${a.via === 'log' ? '這位是從本機紀錄檔看出來的（沒有裝 Claude Code 即時事件，或是 Codex），只知道忙不忙。' : a.via === 'pm' ? '這是總 PM 派出去的工作，完成後到總 PM 的「派工」分頁驗收。' : '狀態由 Claude Code hooks 即時送來，只有事件類型與工具名稱，沒有對話內容。'}
+        ${a.via === 'log' ? '這位是從本機紀錄檔看出來的（沒有裝 Claude Code 即時事件，或是 Codex），只知道忙不忙。' : '狀態由 Claude Code hooks 即時送來，只有事件類型與工具名稱，沒有對話內容。'}
         「代表上場」是依檔案類型猜的演出，偶爾會派錯人；真正做事的只有這位 AI。
       </div>`;
   }

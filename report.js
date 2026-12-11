@@ -6,7 +6,7 @@ const { fmtUsd } = require('./cost');
 
 const total = b => b ? b[0] + b[1] + b[2] + b[3] : 0;
 const fmtN = n => n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : String(n);
-const SRC = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', pm: '總 PM' };
+const SRC = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
 const srcName = s => SRC[s] || s;
 const pad = n => String(n).padStart(2, '0');
 const dateText = t => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };

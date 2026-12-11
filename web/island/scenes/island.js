@@ -28,7 +28,7 @@
     });
     for (const s of [-1, 1]) head.add(mesh(SPH, accent, [s * 0.108, 0.0, 0], [0.02, 0.034, 0.034], [0, 0, 0], false));   // 耳機
     return {
-      body, tip,
+      body, tip, raisesHand: true,                                                                // 自己的手臂會舉，不用另外加手
       setFace(state) { faceMat.map = h.faceTexture('#10151f', pl.eye, state, state === 'thinking' ? 'square' : 'round'); faceMat.needsUpdate = true; },
       update(time, st, busy) {                                                                    // 工作中：頭微微點、手擺動；等你批准：舉手揮動
         head.rotation.x = busy ? Math.sin(time * 6) * 0.07 : 0;

@@ -57,7 +57,7 @@
   function selected(name, bad, favorite, system){if(system !== undefined && currentProfile?.system && String(system).toLowerCase() !== currentProfile.system.toLowerCase()) return false;const q=document.getElementById('dashboardSearch').value.trim().toLowerCase(),f=document.getElementById('dashboardFilter').value;return name.toLowerCase().includes(q)&&(f!=='bad'||bad)&&(f!=='favorite'||favorite);}
   function render(){
     connection();
-    const now=Date.now(), stale=p=>!p.ok||(p.lastSuccess&&now-p.lastSuccess>(C.cfg.staleAfterMs||150000));
+    const now=Date.now(), stale=p=>!p.ok||(p.lastSuccess&&now-p.lastSuccess>C.staleLimit(p));
     document.querySelectorAll('.prov').forEach(el=>{const p=usage.find(p=>p.id===el.dataset.prov);if(p){el.classList.toggle('data-stale',!!stale(p));el.classList.toggle('filtered-out',!selected(p.name,!p.ok||p.windows?.some(w=>C.leftOf(w)<=C.cfg.warnAt),p.favorite));}});
     document.querySelectorAll('.api-card').forEach(el=>{const m=monitors.find(m=>m.id===el.dataset.id);if(m)el.classList.toggle('filtered-out',!selected(m.name+' '+m.system,['red','yellow'].includes(m.current)||['red','yellow'].includes(m.level),m.favorite,m.system));});
     const rows=usage.filter(p=>selected(p.name,!p.ok||p.windows?.some(w=>C.leftOf(w)<=C.cfg.warnAt),p.favorite)).flatMap(p=>(p.windows?.length?p.windows:[{}]).map(w=>`<tr><td>${esc(p.name)}</td><td>${esc(w.label||'—')}</td><td>${p.ok&&!stale(p)?Math.round(C.leftOf(w))+'%':'資料不可用／過期'}</td><td>${esc(w.resetAt?new Date(w.resetAt).toLocaleString():'未知')}</td><td>${esc(p.error||'正常')}</td></tr>`));

@@ -15,7 +15,7 @@
   host.before(root);
 
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const SRC = { claude: ['Claude', '#e8865c'], codex: ['Codex', '#2fbfa3'], gemini: ['Gemini', '#6a8cf0'], pm: ['總 PM', '#b48cff'] };
+  const SRC = { claude: ['Claude', '#e8865c'], codex: ['Codex', '#2fbfa3'], gemini: ['Gemini', '#6a8cf0'] };
   const srcName = s => (SRC[s] || [s])[0];
   const srcColor = (s, i = 0) => (SRC[s] || [0, ['#a0a4b8', '#d1a25a', '#7aa874'][i % 3]])[1];
   const tot = b => b ? b[0] + b[1] + b[2] + b[3] : 0;
@@ -61,8 +61,7 @@
   const usd = v => v == null || !Number.isFinite(v) ? '' : v >= 100 ? '$' + Math.round(v) : v >= 1 ? '$' + v.toFixed(2) : '$' + v.toFixed(3);
   function costLine(d) {
     const c = d.costs; if (!c) return '';
-    const dev = d.devices > 1 ? ` · 已合併 ${d.devices} 台電腦` : '';
-    return `<p class="ins-note" title="依公開單價換算，訂閱方案實際不是照 token 計費，不等於帳單">💲 估算花費：今天 <b>${usd(c.todayTotal) || '$0'}</b> · 本月 <b>${usd(c.month) || '$0'}</b>${dev}${(d.unpriced || []).length ? `（${esc(d.unpriced.join('、'))} 沒有單價，未計入）` : ''}</p>`;
+    return `<p class="ins-note" title="依公開單價換算，訂閱方案實際不是照 token 計費，不等於帳單">💲 估算花費：今天 <b>${usd(c.todayTotal) || '$0'}</b> · 本月 <b>${usd(c.month) || '$0'}</b>${(d.unpriced || []).length ? `（${esc(d.unpriced.join('、'))} 沒有單價，未計入）` : ''}</p>`;
   }
 
   function rateText(rate) {

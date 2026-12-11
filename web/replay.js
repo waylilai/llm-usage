@@ -5,7 +5,7 @@
 (function () {
   const $ = id => document.getElementById(id);
   const COLORS = { edit: '#4aa3ff', bash: '#ff9f43', read: '#34d1d1', search: '#7bd88f', web: '#b48cff', agent: '#ff6ad5', task: '#ffd166', mcp: '#9aa5ff', other: '#8f99b3', thinking: '#5b6489', waiting: '#f59e0b' };
-  const NAMES = { edit: '修改檔案', bash: '執行指令', read: '讀資料', search: '搜尋', web: '上網', agent: '小幫手', task: '整理待辦', mcp: '外部工具', other: '其他工具', thinking: '思考中', waiting: '等你批准' };
+  const NAMES = { edit: '修改檔案', bash: '執行指令', read: '讀資料', search: '搜尋', web: '上網', agent: '小幫手', task: '整理待辦', mcp: '外部工具', other: '其他工具', thinking: '思考中', waiting: '等你回應' };
   const GAP = 10 * 60e3;                 // 兩個事件間隔超過 10 分鐘，不當成一直在忙
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const pad = n => String(n).padStart(2, '0');

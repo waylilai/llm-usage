@@ -39,7 +39,7 @@
     const relevant = monitors.filter(m => (!profile?.system || String(m.system).toLowerCase() === profile.system.toLowerCase()) && (profile?.filter !== 'favorite' || m.favorite));
     const selected = usage.filter(p => profile?.filter !== 'favorite' || p.favorite);
     const active = relevant.filter(m => m.enabled !== false && (m.current || m.level) !== 'paused');
-    const current = selected.filter(p => p.ok && p.lastSuccess && Date.now() - p.lastSuccess <= (C.cfg.staleAfterMs || 150000));
+    const current = selected.filter(p => p.ok && p.lastSuccess && Date.now() - p.lastSuccess <= C.staleLimit(p));
     const b = C.bottleneck(current), red = relevant.some(m => (m.current || m.level) === 'red') || !!(b && b.left <= C.cfg.dangerAt);
     const warn = active.some(m => ['yellow', 'unknown'].includes(m.current || m.level) || m.stale) || selected.length > current.length || !!(b && b.left <= C.cfg.warnAt);
     $('dockPct').textContent = b ? Math.round(b.left) + '%' : '—';
