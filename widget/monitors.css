@@ -1,0 +1,44 @@
+/* API 監控設定視窗（沿用 accounts.css） */
+/* hidden 屬性必須永遠有效。CSS 的 display:flex / grid 會蓋過瀏覽器內建的
+   display:none，這個專案已經因此出過三次「該隱藏的東西蓋住畫面」的 bug，
+   所以在這裡一次擋掉。要讓元素顯示請移除 hidden 屬性，不要靠 CSS 覆蓋。 */
+[hidden] { display: none !important; }
+
+.light { width: 14px; height: 14px; border-radius: 50%; background: #64748b; flex: none; }
+.light.green { background: #4ade80; box-shadow: 0 0 10px #4ade80; }
+.light.yellow { background: #fbbf24; box-shadow: 0 0 10px #fbbf24; }
+.light.red { background: #f87171; box-shadow: 0 0 12px #f87171; animation: pulse 1.2s ease-in-out infinite; }
+.light.paused { background: transparent; border: 2px solid #64748b; }
+@keyframes pulse { 50% { box-shadow: 0 0 2px #f87171; } }
+
+.acct .stats { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.acct .stats b { color: var(--text); font-weight: 600; }
+.acct .err { font-size: 12px; color: #fca5a5; margin-top: 3px; }
+.bars { display: flex; gap: 2px; align-items: flex-end; height: 16px; margin-top: 6px; }
+.bars i { width: 5px; border-radius: 2px; background: #4ade80; opacity: .85; }
+.bars i.bad { background: #f87171; height: 16px !important; }
+
+textarea {
+  width: 100%; padding: 9px 11px; border-radius: 10px; outline: none; resize: vertical;
+  background: rgba(0, 0, 0, .25); border: 1px solid var(--line); font: 12.5px Consolas, "Cascadia Mono", monospace;
+}
+textarea:focus { border-color: var(--accent); }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 12px; }
+.grid2 .field:first-child:nth-last-child(2) { } /* 保持兩欄 */
+.sec { font-size: 13px; margin: 6px 0 10px; color: #c4b5fd; }
+.adv { margin: 0 0 12px; }
+.adv summary { cursor: pointer; font-size: 12.5px; color: var(--muted); margin-bottom: 10px; }
+.spacer { flex: 1; }
+.test { margin: 4px 0 10px; padding: 10px 12px; border-radius: 10px; font-size: 13px; }
+.test.ok { background: rgba(74, 222, 128, .12); color: #bbf7d0; }
+.test.bad { background: rgba(248, 113, 113, .14); color: #fecaca; }
+@media (max-width: 540px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+
+.group-head { display: flex; align-items: center; gap: 8px; margin: 16px 2px 8px; font-size: 13px; font-weight: 700; color: #c4b5fd; }
+.group-head:first-child { margin-top: 0; }
+.group-head .cnt { display: flex; gap: 4px; }
+.group-head .cnt span { min-width: 20px; padding: 0 6px; border-radius: 999px; font-size: 11px; text-align: center; color: #1f2937; }
+.group-head .g { background: #4ade80; } .group-head .y { background: #fbbf24; } .group-head .r { background: #f87171; }
+.group-head::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.list .acct + .group-head { margin-top: 18px; }

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>LLM 能量站 — 管理帳號</title>
+  <link rel="stylesheet" href="accounts.css">
+<link rel="stylesheet" href="enhance.css"></head>
+<body>
+  <header class="top">
+    <div>
+      <h1>⚡ 管理帳號</h1>
+      <p>每個帳號各自登入、互不影響。個人版和企業版請分開新增。</p>
+    </div>
+    <button id="btnAdd" class="primary">＋ 新增帳號</button>
+  </header>
+
+  <main>
+    <section id="list" class="list"></section>
+
+    <section id="editor" class="editor" hidden>
+      <div class="grid2"><label class="field"><span>每月訂閱費（自行填寫）</span><input id="edCost" type="number" min="0" value="0"></label><label class="field"><span>幣別</span><select id="edCurrency"><option>TWD</option><option>USD</option><option>EUR</option><option>JPY</option></select></label></div><label><input type="checkbox" id="edTemporarySecrets"> 新填入的 Token／金鑰僅本次使用，重啟需重填</label><label><input type="checkbox" id="edFavorite"> 收藏此帳號</label><h2 id="edTitle">新增帳號</h2>
+      <label class="field">
+        <span>服務類型</span>
+        <select id="edType"></select>
+      </label>
+      <p id="edNote" class="note"></p>
+      <label class="field">
+        <span>顯示名稱</span>
+        <input id="edName" maxlength="40" placeholder="例如：Claude 公司">
+      </label>
+      <div id="edFields"></div>
+      <div class="row-end">
+        <button id="edCancel" class="ghost">取消</button>
+        <button id="edSave" class="primary">儲存</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="hint">
+    標示 <span class="badge exp">實驗性</span> 的服務沒有公開的用量資料來源，讀取方式可能隨網站改版失效。
+  </footer>
+
+  <script src="accounts.js"></script>
+<script src="enhance.js"></script></body>
+</html>

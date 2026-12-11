@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.pegasus/
+.claude/settings.local.json
+artifacts/
+web/vendor/

@@ -1,0 +1,116 @@
+/* =============================================================
+   風格 1：礦工挖礦
+   ============================================================= */
+body.theme-miner { background: #3a2414; color: #fff8ee; --muted: rgba(255, 248, 238, .72); --text: #fff8ee;
+                   --glass: rgba(60, 36, 20, .58); --glass-border: rgba(255, 220, 170, .18); }
+body.theme-miner .backdrop {
+  background:
+    radial-gradient(ellipse at 50% -10%, rgba(255, 210, 120, .35), transparent 60%),
+    linear-gradient(#9fd7f5 0, #cfeaf7 110px, #6fb24f 110px, #4f8f38 122px,
+                    #7a4e2c 122px, #5a3720 45%, #3a2414 100%);
+}
+body.theme-miner .switcher { background: rgba(0, 0, 0, .25); }
+body.theme-miner .switcher button.on { background: #ffd36b; color: #3a2414; }
+body.theme-miner .icon-btn { background: #e8a33d; }
+body.theme-miner .panels { grid-template-columns: 1fr; }
+
+.mn-lane {
+  padding: 12px 12px 14px; border-radius: 22px;
+  background: linear-gradient(rgba(70, 42, 22, .55), rgba(40, 24, 12, .55));
+  border: 1px solid rgba(255, 220, 170, .14);
+  box-shadow: inset 0 1px 0 rgba(255, 235, 200, .12), 0 10px 24px rgba(0, 0, 0, .25);
+  animation: rise .6s cubic-bezier(.2, .8, .2, 1) both;
+}
+.mn-info { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 2px 10px; font-size: 14px; }
+.mn-tag { padding: 2px 9px; border-radius: 8px; font-size: 12px; font-weight: 700;
+          background: rgba(255, 211, 107, .18); color: #ffd36b; border: 1px solid rgba(255, 211, 107, .3); }
+.mn-dist { color: var(--muted); }
+.mn-info .pill { margin-left: auto; background: rgba(0, 0, 0, .35); }
+
+.mn-ground {
+  --dig: calc((100% - 92px) * var(--p, 0));
+  position: relative; height: 118px; border-radius: 16px; overflow: hidden;
+  background:
+    radial-gradient(circle at 22% 30%, rgba(0, 0, 0, .22) 0 3px, transparent 4px) 0 0 / 46px 38px,
+    radial-gradient(circle at 70% 72%, rgba(255, 230, 190, .08) 0 2px, transparent 3px) 0 0 / 31px 27px,
+    radial-gradient(ellipse 9px 6px at 40% 60%, rgba(0, 0, 0, .16) 98%, transparent) 0 0 / 90px 70px,
+    radial-gradient(ellipse 5px 3px at 60% 20%, rgba(150, 160, 175, .35) 98%, transparent) 0 0 / 130px 80px,
+    linear-gradient(#93603a, #6a4224);
+  box-shadow: inset 0 -14px 28px rgba(0, 0, 0, .35);
+}
+.mn-ground::before { /* 草地 */
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 13px; z-index: 2;
+  background: radial-gradient(circle at 8px 13px, #6cc04a 9px, transparent 10px) 0 0 / 16px 13px repeat-x,
+              linear-gradient(#5aa63c, #5aa63c) 0 0 / 100% 6px no-repeat;
+}
+
+.mn-tunnel {
+  position: absolute; left: 0; top: 30px; bottom: 16px; width: var(--dig);
+  border-radius: 0 38px 38px 0; overflow: hidden;
+  background: radial-gradient(ellipse at 100% 50%, rgba(255, 220, 140, .18), transparent 60%),
+              linear-gradient(#2e1c10, #1a0e07);
+  box-shadow: inset 0 6px 12px rgba(0, 0, 0, .6);
+  transition: width 1.8s cubic-bezier(.2, .8, .2, 1);
+}
+.mn-timber { position: absolute; inset: 0; /* 木頭支架 */
+  background:
+    linear-gradient(#7a4a22, #5c3617) 0 0 / 100% 5px no-repeat,
+    repeating-linear-gradient(90deg, transparent 0 84px, #6e4220 84px 90px, #4e2d12 90px 92px);
+  opacity: .9; }
+.mn-lamps { position: absolute; inset: 0;
+  background: radial-gradient(circle at 44px 11px, #ffe08a 0 3px, rgba(255, 196, 80, .3) 4px 18px, transparent 19px) 0 0 / 92px 100% repeat-x;
+  animation: flicker 3s ease-in-out infinite; }
+@keyframes flicker { 50% { opacity: .75; } }
+.mn-rails { position: absolute; left: 0; right: 20px; bottom: 4px; height: 7px;
+  background: linear-gradient(#c0bab4, #8d8781) 0 0 / 100% 2px no-repeat,
+              repeating-linear-gradient(90deg, #6b4423 0 6px, transparent 6px 16px); }
+
+.mn-miner {
+  position: absolute; bottom: 12px; width: 74px; height: 74px; z-index: 3;
+  left: max(2px, calc(var(--dig) - 66px));
+  transition: left 1.8s cubic-bezier(.2, .8, .2, 1);
+}
+.mn-man { position: absolute; inset: 0; width: 74px; height: 74px; overflow: visible;
+          animation: bob .55s ease-in-out infinite alternate; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .35)); }
+@keyframes bob { to { transform: translateY(1.5px); } }
+.mn-cart { position: absolute; left: -50px; bottom: 0; width: 52px; height: 35px; }
+.mn-pick { transform-origin: 44px 36px; animation: swing .55s ease-in-out infinite alternate; }
+@keyframes swing { from { transform: rotate(-34deg); } to { transform: rotate(16deg); } }
+.mn-lampglow { animation: lamp 2s ease-in-out infinite; }
+@keyframes lamp { 50% { opacity: .55; } }
+.mn-eye { transform-origin: 44.6px 20.4px; animation: blinkEye 4.5s infinite; }
+@keyframes blinkEye { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.1); } }
+
+.mn-dust { position: absolute; right: -2px; top: 22px; width: 6px; height: 6px; border-radius: 50%;
+           background: #c69563; opacity: 0; animation: dust 1.1s ease-out infinite; }
+.mn-dust.d2 { animation-delay: .35s; top: 32px; width: 4px; height: 4px; }
+.mn-dust.d3 { animation-delay: .7s; top: 14px; background: #a87a4d; }
+@keyframes dust { 0% { opacity: .9; transform: translate(0, 0); } 100% { opacity: 0; transform: translate(16px, -12px) scale(.4); } }
+
+.mn-diamond {
+  position: absolute; right: 16px; top: 40px; width: 60px; height: 56px; z-index: 2;
+  display: grid; place-items: center; border-radius: 46% 54% 50% 50%;
+  background: radial-gradient(circle, rgba(120, 220, 255, .35), transparent 62%),
+              radial-gradient(ellipse at 50% 55%, #4b3020 55%, transparent 70%);
+}
+.mn-gem { width: 46px; height: 42px; animation: gem 2.6s ease-in-out infinite; }
+@keyframes gem { 50% { transform: translateY(-3px) rotate(4deg); filter: drop-shadow(0 0 10px #67e8f9); } }
+.mn-spark { position: absolute; right: 6px; top: 4px; width: 11px; height: 11px; background: #fff;
+  clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
+  animation: twinkle 1.6s ease-in-out infinite; }
+@keyframes twinkle { 0%, 100% { transform: scale(.3); opacity: 0; } 50% { transform: scale(1.2); opacity: 1; } }
+
+.mn-ruler { position: absolute; left: 10px; right: 92px; bottom: 0; display: flex; justify-content: space-between;
+            font-size: 10px; color: rgba(255, 240, 220, .45); z-index: 1; }
+
+/* 快挖到了：礦工揮得更快 */
+.mn-lane[data-level=danger] .mn-pick { animation-duration: .3s; }
+.mn-lane[data-level=danger] .mn-diamond { animation: near 1s ease-in-out infinite; }
+@keyframes near { 50% { box-shadow: 0 0 26px 6px rgba(103, 232, 249, .55); } }
+
+/* 挖到鑽石：礦工歡呼 */
+.mn-lane[data-level=empty] .mn-pick { animation: none; transform: rotate(-70deg); }
+.mn-lane[data-level=empty] .mn-man { animation: cheer .5s ease-in-out infinite alternate; }
+.mn-lane[data-level=empty] .mn-dust { display: none; }
+.mn-lane[data-level=empty] .mn-gem { animation: gem .8s ease-in-out infinite; }
+@keyframes cheer { to { transform: translateY(-8px); } }

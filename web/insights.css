@@ -1,0 +1,60 @@
+/* 趨勢與預測、事件紀錄 */
+.insights, .tokens {
+  margin: 0 0 30px; padding: 14px 16px; border-radius: 16px;
+  background: var(--glass); border: 1px solid var(--glass-border); backdrop-filter: blur(10px); color: var(--text);
+}
+.ins-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0 10px; }
+.ins-head + .ins-charts { margin-bottom: 16px; }
+.ins-head h2 { font-size: 15px; margin: 0; }
+.ins-range { display: flex; gap: 4px; }
+.ins-range button, .ins-csv {
+  font: inherit; font-size: 12px; cursor: pointer; color: #414a57; text-decoration: none;
+  background: #fbfaf7; border: 1px solid rgba(31, 41, 55, .15); border-radius: 999px; padding: 3px 10px;
+}
+.ins-range button.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+.ins-range button:hover:not(.on), .ins-csv:hover { background: #fff; color: #111827; }
+.ins-charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+/* 卡片用不透明的淺色底、自帶深色文字：頁面主題有深有淺（礦坑是深棕），
+   半透明底會被背景吃掉對比 */
+.ins-card { background: #fbfaf7; color: #1f2937; border: 1px solid rgba(31, 41, 55, .1); border-radius: 12px; padding: 10px 12px; min-width: 0; }
+.ins-card header { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; }
+.ins-card header b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ins-card header span { color: #5b6472; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ins-card header em { font-style: normal; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ins-card svg { display: block; width: 100%; height: auto; margin: 4px 0 2px; }
+.ins-card svg .grid { stroke: rgba(31, 41, 55, .1); stroke-width: 1; }
+.ins-card svg .th { stroke: #b45309; stroke-width: 1; stroke-dasharray: 3 3; opacity: .7; }
+.ins-card svg .ax { font: 9px ui-monospace, Consolas, monospace; fill: #5b6472; }
+.ins-card svg .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.ins-card svg .area { opacity: .14; }
+.ins-card .ok, .ins-card svg .line.ok { color: #047857; stroke: #059669; }
+.ins-card .warn, .ins-card svg .line.warn { color: #b45309; stroke: #d97706; }
+.ins-card .bad, .ins-card svg .line.bad { color: #b91c1c; stroke: #dc2626; }
+.ins-card svg .area.ok, .ins-card svg .dot.ok { fill: #059669; stroke: none; }
+.ins-card svg .area.warn, .ins-card svg .dot.warn { fill: #d97706; stroke: none; }
+.ins-card svg .area.bad, .ins-card svg .dot.bad { fill: #dc2626; stroke: none; }
+.ins-card p { font-size: 12px; line-height: 1.5; color: #5b6472; margin: 0; }
+.ins-note, .ins-empty { grid-column: 1 / -1; font-size: 12px; line-height: 1.6; color: var(--muted); margin: 2px 0 0; }
+.ins-events { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
+.ins-ev { display: grid; grid-template-columns: 84px 1fr; gap: 10px; padding: 7px 10px; border-radius: 10px; font-size: 12.5px; line-height: 1.5;
+          background: #fbfaf7; color: #1f2937; border-left: 3px solid #9aa3af; }
+.ins-ev.bad { border-left-color: #dc2626; } .ins-ev.warn { border-left-color: #d97706; } .ins-ev.good { border-left-color: #059669; }
+.ins-ev time { color: #5b6472; font-variant-numeric: tabular-nums; }
+.ins-ev b { display: inline; }
+.ins-ev i { font-style: normal; font-size: 11px; color: #b45309; margin-left: 6px; }
+.ins-ev span { display: block; color: #5b6472; white-space: pre-line; }
+
+/* 本機 token 用量（tokens.js） */
+.tokens { margin-bottom: 14px; }
+.tk-totals { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.tk-tot { background: #fbfaf7; color: #1f2937; border-radius: 12px; padding: 8px 12px; border: 1px solid rgba(31, 41, 55, .1); border-top: 3px solid var(--sc); }
+.tk-tot b { display: block; font-size: 13px; }
+.tk-tot span { display: inline-block; margin-right: 10px; font-size: 12px; color: #5b6472; }
+.tk-tot em { font-style: normal; font-weight: 700; color: #1f2937; font-variant-numeric: tabular-nums; }
+.tk-tot small { display: block; font-size: 11px; color: #6b7280; margin-top: 2px; }
+.tk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.tk-list div { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 0; border-bottom: 1px dashed rgba(31, 41, 55, .08); }
+.tk-list div:last-child { border-bottom: 0; }
+.tk-list i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.tk-list span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tk-list em { font-style: normal; font-weight: 700; font-variant-numeric: tabular-nums; }

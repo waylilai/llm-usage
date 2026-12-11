@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>LLM 能量站</title>
+  <link rel="stylesheet" href="widget.css">
+</head>
+<body>
+  <aside id="dockBar" hidden aria-label="收合的小工具"><span class="dock-grip" title="拖曳移動">⋮</span><button id="dockOpen" aria-label="展開小工具"><span class="dock-bolt">⚡</span><span id="dockPct">—</span><span id="dockHealth">等待</span><span id="dockScene">手動</span></button></aside>
+  <div id="dockAlert" hidden role="status"></div>
+  <!-- 油表漸層：紅 → 黃 → 綠 -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <linearGradient id="fuelGrad" x1="0" x2="1" y1="0" y2="0">
+        <stop offset="0" stop-color="#f87171"/>
+        <stop offset=".42" stop-color="#fbbf24"/>
+        <stop offset="1" stop-color="#4ade80"/>
+      </linearGradient>
+    </defs>
+  </svg>
+
+  <div class="card">
+    <div class="glow g1"></div><div class="glow g2"></div>
+
+    <header class="drag">
+      <div class="title"><span class="bolt-ic">⚡</span>LLM 能量站</div>
+      <div class="actions no-drag">
+        <button id="btnPM" title="總 PM：指派紀錄與個人行程" aria-label="開啟總 PM">💬</button><button id="btnMonitors" title="API 監控設定">🩺</button>
+        <button id="btnSettings" title="告警與通知（門檻、安靜時段、Teams、事件紀錄）">🔔</button>
+        <button id="btnAccounts" title="管理帳號（新增 Claude 企業版、Grok、Gemini…）">⚙️</button>
+        <button id="btnWeb" title="開啟網頁版">🌐</button>
+        <button id="btnRefresh" title="立即重新整理">⟳</button>
+        <button id="btnPin" title="置頂 / 取消置頂" class="on">📌</button>
+        <button id="btnCollapse" title="收合到桌邊；滑鼠靠近暫時展開" aria-label="收合到桌邊">⇥</button><button id="btnHide" title="收到系統匣">—</button>
+      </div>
+    </header>
+
+    <!-- 電電俠 -->
+    <section class="hero-zone" id="heroZone" data-state="unknown">
+      <div class="hero-stage">
+        <svg class="hero-svg" viewBox="0 0 160 180" aria-label="電電俠">
+          <defs>
+            <clipPath id="heroClip"><rect x="49" y="40" width="62" height="102" rx="12"/></clipPath>
+          </defs>
+          <g class="hero-body">
+            <path class="cape" d="M52 52 Q20 112 26 168 L80 152 L134 168 Q140 112 108 52 Z"/>
+            <g class="arms-up">
+              <path class="arm" d="M112 80 Q134 66 138 40"/><circle class="fist" cx="138" cy="37" r="8"/>
+              <path class="arm" d="M48 86 Q32 98 30 114"/><circle class="fist" cx="30" cy="117" r="7"/>
+            </g>
+            <g class="arms-down">
+              <path class="arm" d="M48 86 Q32 106 34 130"/><circle class="fist" cx="34" cy="133" r="7"/>
+              <path class="arm" d="M112 86 Q128 106 126 130"/><circle class="fist" cx="126" cy="133" r="7"/>
+            </g>
+            <rect class="leg" x="61" y="144" width="15" height="24" rx="6"/>
+            <rect class="leg" x="84" y="144" width="15" height="24" rx="6"/>
+            <rect class="cap" x="66" y="26" width="28" height="12" rx="4"/>
+            <rect class="shell" x="44" y="35" width="72" height="112" rx="17"/>
+            <rect class="tank" x="49" y="40" width="62" height="102" rx="12"/>
+            <g clip-path="url(#heroClip)">
+              <rect class="hero-fill" x="49" y="40" width="62" height="102"/>
+              <rect class="fill-wave" x="49" y="40" width="62" height="6"/>
+            </g>
+            <rect class="shine" x="54" y="80" width="6" height="52" rx="3"/>
+            <path class="emblem" d="M86 80 L70 106 H81 L75 132 L96 99 H84 L92 80 Z"/>
+            <path class="mask" d="M52 50 Q80 40 108 50 Q111 66 96 66 Q80 59 64 66 Q49 66 52 50 Z"/>
+            <g class="face-ok">
+              <circle class="eye" cx="68" cy="56" r="5"/><circle class="eye" cx="92" cy="56" r="5"/>
+              <circle class="pupil" cx="69.5" cy="56" r="2.3"/><circle class="pupil" cx="93.5" cy="56" r="2.3"/>
+              <path class="mouth" d="M71 71 Q80 79 89 71"/>
+            </g>
+            <g class="face-tired">
+              <circle class="eye" cx="68" cy="57" r="4.5"/><circle class="eye" cx="92" cy="57" r="4.5"/>
+              <rect class="lid" x="62" y="51" width="12" height="5"/><rect class="lid" x="86" y="51" width="12" height="5"/>
+              <circle class="pupil" cx="68" cy="58.5" r="2"/><circle class="pupil" cx="92" cy="58.5" r="2"/>
+              <path class="mouth" d="M73 73 Q80 70 87 73"/>
+            </g>
+            <g class="face-empty">
+              <path class="closed" d="M62 55 Q68 61 74 55"/><path class="closed" d="M86 55 Q92 61 98 55"/>
+              <path class="mouth" d="M72 75 Q80 69 88 75"/>
+            </g>
+            <path class="sweat" d="M112 44 Q117 53 112 56 Q107 53 112 44 Z"/>
+          </g>
+          <g class="zzz"><text x="112" y="40">z</text><text x="124" y="26">z</text><text x="137" y="12">Z</text></g>
+          <g class="sparks">
+            <path d="M14 30 l6 -10 l-1 8 h5 l-6 10 l1 -8 z"/>
+            <path d="M140 92 l5 -8 l-1 6 h4 l-5 8 l1 -6 z"/>
+            <path d="M8 96 l4 -7 l-1 5 h3 l-4 7 l1 -5 z"/>
+          </g>
+        </svg>
+        <div class="shadow"></div>
+      </div>
+
+      <div class="hero-info">
+        <div class="hero-name" id="heroName">電電俠</div>
+        <label class="pick-wrap no-drag" title="選擇電電俠要顯示哪個額度">
+          <select id="heroPick" class="hero-pick"><option value="auto">⚡ 自動（最吃緊的額度）</option></select>
+        </label>
+        <div class="energy"><span id="heroPct">--</span><small>%</small></div>
+        <div class="energy-label">剩餘能量</div>
+        <div class="bubble" id="heroMsg">正在連線能量站…</div>
+        <div class="hero-cd" id="heroCd"></div>
+      </div>
+    </section>
+
+    <section id="gauges"></section>
+
+    <button id="apiStrip" class="api-strip no-drag" hidden></button>
+
+    <footer id="status">連線中…</footer>
+  </div>
+
+  <script src="../web/config.js"></script>
+  <script src="../web/common.js"></script>
+  <script src="../web/workspaces.js"></script><script src="../web/workspace-ui.js"></script><script src="widget.js"></script><script src="dock.js"></script>
+</body>
+</html>

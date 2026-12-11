@@ -1,0 +1,77 @@
+/* 帳號管理視窗 */
+/* hidden 屬性必須永遠有效。CSS 的 display:flex / grid 會蓋過瀏覽器內建的
+   display:none，這個專案已經因此出過三次「該隱藏的東西蓋住畫面」的 bug，
+   所以在這裡一次擋掉。要讓元素顯示請移除 hidden 屬性，不要靠 CSS 覆蓋。 */
+[hidden] { display: none !important; }
+
+:root {
+  --bg: #14142a; --panel: #1d1d38; --panel2: #25254a; --line: rgba(255, 255, 255, .09);
+  --text: #f3f3ff; --muted: rgba(243, 243, 255, .6);
+  --accent: #7c5cff; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: radial-gradient(ellipse at 0 0, rgba(124, 92, 255, .25), transparent 55%), var(--bg);
+  color: var(--text); min-height: 100vh;
+  font-family: "Microsoft JhengHei UI", "Microsoft JhengHei", "Segoe UI", sans-serif; font-size: 14px;
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; border: none; border-radius: 10px; padding: 7px 12px;
+         background: rgba(255, 255, 255, .08); transition: background .2s, transform .15s; }
+button:hover { background: rgba(255, 255, 255, .16); }
+button:active { transform: scale(.97); }
+button.primary { background: var(--accent); color: #fff; font-weight: 700; }
+button.primary:hover { background: #8f73ff; }
+button.ghost { background: transparent; border: 1px solid var(--line); }
+button.danger:hover { background: rgba(248, 113, 113, .25); color: #fecaca; }
+button.icon { padding: 6px 9px; }
+
+.top { display: flex; align-items: center; gap: 12px; padding: 20px 20px 10px; }
+.top > div { flex: 1; }
+h1 { font-size: 19px; }
+.top p { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
+main { padding: 6px 20px 10px; }
+
+.list { display: flex; flex-direction: column; gap: 10px; }
+.acct {
+  display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center;
+  padding: 12px 12px 12px 14px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line);
+  animation: pop .35s ease both;
+}
+.acct.flash { animation: flash 1.2s ease; }
+@keyframes pop { from { opacity: 0; transform: translateY(6px); } }
+@keyframes flash { 30% { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(124, 92, 255, .35); } }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: #64748b; }
+.dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.dot.bad { background: var(--bad); }
+.acct .name { font-weight: 700; }
+.acct .meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.acct .status { font-size: 12px; margin-top: 4px; }
+.acct .status.ok { color: var(--ok); }
+.acct .status.bad { color: #fca5a5; }
+.acct .btns { display: grid; grid-template-columns: repeat(3, auto); gap: 6px; justify-content: end; }
+.acct .btns .icon { min-width: 34px; }
+.badge { display: inline-block; font-size: 10.5px; padding: 1px 6px; border-radius: 6px; margin-left: 6px;
+         vertical-align: 1px; background: rgba(255, 255, 255, .1); color: var(--muted); }
+.badge.exp { background: rgba(251, 191, 36, .16); color: var(--warn); }
+
+.editor { margin-top: 14px; padding: 16px; border-radius: 18px; background: var(--panel2);
+          border: 1px solid rgba(124, 92, 255, .4); animation: pop .3s ease both; }
+.editor h2 { font-size: 16px; margin-bottom: 12px; }
+.field { display: block; margin-bottom: 12px; }
+.field > span { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 5px; }
+.field input, .field select {
+  width: 100%; padding: 9px 11px; border-radius: 10px; outline: none;
+  background: rgba(0, 0, 0, .25); border: 1px solid var(--line);
+}
+.field input:focus, .field select:focus { border-color: var(--accent); }
+.field select option, .field select optgroup { background: #1d1d38; }
+.field .sub { display: flex; gap: 6px; }
+.field .sub input { flex: 1; }
+.note { font-size: 12.5px; line-height: 1.55; color: var(--muted); margin: -4px 0 12px;
+        padding: 8px 10px; border-radius: 10px; background: rgba(0, 0, 0, .2); }
+.note:empty { display: none; }
+.row-end { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+
+.hint { padding: 8px 20px 20px; font-size: 12px; color: var(--muted); }
+.empty { text-align: center; color: var(--muted); padding: 30px 0; }

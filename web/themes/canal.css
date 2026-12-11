@@ -1,0 +1,102 @@
+/* =============================================================
+   風格 2：運河船閘
+   ============================================================= */
+body.theme-canal { background: #6aa962; --text: #10324a; --muted: rgba(16, 50, 74, .7);
+                   --glass: rgba(255, 255, 255, .72); --glass-border: rgba(255, 255, 255, .7); color: #10324a; }
+body.theme-canal .backdrop {
+  background:
+    radial-gradient(circle at 85% 8%, #fff6c9 0 40px, rgba(255, 246, 201, .4) 41px 90px, transparent 91px),
+    linear-gradient(#bfe6ff 0, #e4f5ff 38%, #a9dba0 38%, #86c47c 60%, #6aa962 100%);
+}
+body.theme-canal .backdrop::after { /* 飄過的雲 */
+  content: ""; position: absolute; left: -20%; top: 8%; width: 140%; height: 80px;
+  background:
+    radial-gradient(ellipse 60px 22px at 10% 50%, #fff 98%, transparent),
+    radial-gradient(ellipse 80px 26px at 40% 30%, #fff 98%, transparent),
+    radial-gradient(ellipse 70px 22px at 72% 60%, #fff 98%, transparent);
+  opacity: .85; animation: clouds 60s linear infinite;
+}
+@keyframes clouds { to { transform: translateX(14%); } }
+body.theme-canal .icon-btn { background: #1e88c7; }
+body.theme-canal .switcher button.on { background: #1e88c7; color: #fff; }
+body.theme-canal .panels { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+
+.cn-lock {
+  padding: 14px; border-radius: 22px; background: var(--glass); border: 1px solid var(--glass-border);
+  backdrop-filter: blur(10px); box-shadow: inset 0 1px 0 #fff, 0 12px 26px rgba(16, 50, 74, .16);
+  animation: rise .6s cubic-bezier(.2, .8, .2, 1) both;
+}
+.cn-head { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 0 2px 10px; }
+.cn-tag { padding: 2px 9px; border-radius: 8px; font-size: 12px; font-weight: 700;
+          background: #1e3a5f; color: #fff; }
+
+.cn-chamber {
+  position: relative; height: 290px; border-radius: 12px; overflow: hidden;
+  border-left: 16px solid #8f877a; border-right: 16px solid #8f877a; border-bottom: 12px solid #7a7368;
+  border-top: 6px solid #6fae5f; /* 岸上的草 */
+  background:
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, .07) 0 2px, transparent 2px 30px),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, .05) 0 2px, transparent 2px 60px),
+    linear-gradient(#e7dfcd, #cfc5b1);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08), inset 0 10px 18px rgba(0, 0, 0, .08);
+}
+
+.cn-scale { position: absolute; left: 6px; top: 0; bottom: 0; display: flex; flex-direction: column;
+            justify-content: space-between; font-size: 10px; color: rgba(16, 50, 74, .55); z-index: 3; padding: 2px 0; }
+.cn-mark { position: absolute; left: 0; right: 0; top: 10px; border-top: 2px dashed #ef4444; z-index: 3; }
+.cn-mark span { position: absolute; right: 22px; top: 3px; font-size: 11px; font-weight: 700; color: #ef4444; }
+
+.cn-water {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 1;
+  height: calc(var(--p, 0) * (100% - 10px));
+  background: linear-gradient(#56bdf0, #1b6aa3);
+  transition: height 2s cubic-bezier(.3, .8, .3, 1);
+}
+.cn-water::after { /* 水裡的光紋 */
+  content: ""; position: absolute; inset: 0; opacity: .25;
+  background: repeating-linear-gradient(170deg, transparent 0 18px, rgba(255, 255, 255, .5) 18px 20px, transparent 20px 44px);
+}
+.cn-wave { position: absolute; left: 0; top: -12px; width: 200%; height: 16px; animation: wave 4s linear infinite; }
+.cn-wave path { fill: #56bdf0; }
+.cn-wave.back { top: -14px; opacity: .45; animation-duration: 7s; animation-direction: reverse; }
+@keyframes wave { to { transform: translateX(-50%); } }
+.cn-bubble { position: absolute; bottom: 6px; width: 6px; height: 6px; border-radius: 50%;
+             border: 1px solid rgba(255, 255, 255, .7); animation: bubble 4s ease-in infinite; }
+.cn-bubble.b1 { left: 30%; } .cn-bubble.b2 { left: 68%; animation-delay: 2s; width: 4px; height: 4px; }
+@keyframes bubble { from { transform: translateY(0); opacity: 0; } 20% { opacity: 1; } to { transform: translateY(-120px); opacity: 0; } }
+
+.cn-boat {
+  position: absolute; left: 50%; z-index: 2; width: 100px; margin-left: -50px;
+  bottom: max(2px, calc(var(--p, 0) * (100% - 10px) - 13px));
+  transition: bottom 2s cubic-bezier(.3, .8, .3, 1), transform 1.6s ease-in-out;
+}
+.cn-ship { width: 100px; height: 64px; overflow: visible; animation: float 2.6s ease-in-out infinite;
+           filter: drop-shadow(0 3px 3px rgba(0, 0, 0, .2)); }
+@keyframes float { 50% { transform: translateY(-4px) rotate(-2deg); } }
+.cn-flag { transform-origin: 22px 7.5px; animation: flag 1.2s ease-in-out infinite; }
+@keyframes flag { 50% { transform: scaleX(.82) skewY(4deg); } }
+.cn-wave-arm { transform-origin: 44.6px 31px; animation: waveArm .8s ease-in-out infinite alternate; }
+@keyframes waveArm { from { transform: rotate(-18deg); } to { transform: rotate(18deg); } }
+.cn-smoke { fill: rgba(120, 120, 130, .5); animation: smoke 2.4s ease-out infinite; }
+.cn-smoke.s2 { animation-delay: 1.2s; }
+@keyframes smoke { from { transform: translate(0, 0); opacity: .8; } to { transform: translate(8px, -18px) scale(2); opacity: 0; } }
+
+.cn-gate { position: absolute; right: 0; top: 0; bottom: 0; width: 14px; z-index: 3; overflow: hidden; }
+.cn-door { position: absolute; inset: 0; transition: transform 1.4s ease-in-out;
+  background: repeating-linear-gradient(0deg, #6b4423 0 16px, #5a3a1d 16px 18px); box-shadow: -2px 0 6px rgba(0, 0, 0, .25); }
+
+.cn-level { position: absolute; right: 22px; bottom: 12px; z-index: 3; text-align: right; line-height: 1;
+            color: #fff; text-shadow: 0 2px 6px rgba(0, 0, 0, .35); font-variant-numeric: tabular-nums; }
+.cn-level .num { font-size: 32px; font-weight: 900; }
+.cn-level small { font-size: 15px; font-weight: 700; }
+.cn-level em { display: block; font-style: normal; font-size: 11px; opacity: .85; margin-top: 2px; }
+.cn-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+           margin-top: 10px; font-size: 13px; }
+.cn-foot .pill { background: #1e3a5f; }
+
+/* 快滿了：開閘線閃爍 */
+.cn-lock[data-level=danger] .cn-mark { animation: alarm 1s steps(2) infinite; }
+@keyframes alarm { 50% { opacity: .2; } }
+/* 滿了：開閘、船開走 */
+.cn-lock[data-level=empty] .cn-door { transform: translateY(-100%); }
+.cn-lock[data-level=empty] .cn-boat { transform: translateX(46px); }

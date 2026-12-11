@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI 工作回放 — LLM 能量站</title>
+  <style>
+    :root { color-scheme: dark; --bg: #11131c; --card: #1a1d2b; --line: #2b3042; --text: #e6ebf5; --mute: #8f99b3; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 20px; background: var(--bg); color: var(--text); font: 14px/1.6 "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif; }
+    h1 { font-size: 18px; margin: 0 0 4px; }
+    p.sub { margin: 0 0 14px; color: var(--mute); font-size: 12.5px; }
+    .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; }
+    button, select { background: #252a3d; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 12px; font: inherit; cursor: pointer; }
+    button:hover { border-color: #4a5273; }
+    input[type=range] { flex: 1 1 260px; min-width: 200px; }
+    #clock { font-variant-numeric: tabular-nums; min-width: 150px; text-align: right; }
+    .lane { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-bottom: 10px; }
+    .lane header { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; }
+    .lane header b { font-weight: 600; }
+    .lane header span { color: var(--mute); }
+    canvas { width: 100%; height: 34px; display: block; margin-top: 6px; border-radius: 6px; background: #0f111a; }
+    .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--mute); margin: 4px 0 14px; }
+    .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+    .empty { color: var(--mute); padding: 30px 0; text-align: center; }
+  </style>
+</head>
+<body>
+  <h1>🎞️ AI 工作回放</h1>
+  <p class="sub">把最近 Claude Code（有裝即時事件）的工作過程重播：誰、在哪個專案、用什麼工具。只有事件類型與工具名稱，沒有對話內容。</p>
+  <div class="bar">
+    <label>範圍 <select id="range"><option value="1">1 小時</option><option value="6">6 小時</option><option value="24" selected>24 小時</option><option value="72">3 天</option><option value="168">7 天</option></select></label>
+    <button id="play">▶ 播放</button>
+    <label>速度 <select id="speed"><option value="30">30×</option><option value="120" selected>120×</option><option value="600">600×</option><option value="3600">3600×</option></select></label>
+    <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="時間軸">
+    <span id="clock">—</span>
+  </div>
+  <div class="legend" id="legend"></div>
+  <div id="lanes"></div>
+  <script src="replay.js"></script>
+</body>
+</html>

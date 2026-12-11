@@ -1,0 +1,456 @@
+// =============================================================
+//  場景包：🎡 遊樂園（介面格式請見 cafe.js 開頭的說明）
+//  每個區域＝一個園區；每支 API＝一項遊樂設施；中央的摩天輪＝LLM 摩天輪。
+// =============================================================
+(window.IslandScenes ||= {}).park = (() => {
+  const PINK = '#ff7eb6', MINT = '#7fe0c0', YEL = '#ffd84d', BLUE = '#5aa9ff', RED = '#f2545b', CREAM = '#fff6e6', VIO = '#a98bff', ORG = '#ff9a45';
+  const CANDY = [PINK, MINT, YEL, BLUE, VIO, ORG];
+  const POLE = '#f4f0ea', DARK = '#3b3350', STEEL = '#c9ced6';
+
+  // ---------- 地板貼圖 ----------
+  const candy = (g) => {                                   // 糖果拼花：粉／薄荷／黃 斜格
+    const cs = ['rgba(255,150,190,.55)', 'rgba(130,230,200,.5)', 'rgba(255,225,110,.5)'];
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+      g.fillStyle = cs[(x + y * 2) % 3]; g.fillRect(x * 32, y * 32, 32, 32);
+      g.fillStyle = 'rgba(255,255,255,.35)'; g.beginPath(); g.arc(x * 32 + 16, y * 32 + 16, 6, 0, 7); g.fill();
+    }
+    g.strokeStyle = 'rgba(255,255,255,.6)'; g.lineWidth = 2;
+    for (let i = 0; i <= 256; i += 32) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 256); g.moveTo(0, i); g.lineTo(256, i); g.stroke(); }
+  };
+  const wheelTile = (g) => {                               // 廣場：彩色放射狀
+    const cs = ['rgba(255,110,160,.6)', 'rgba(255,230,120,.6)', 'rgba(110,220,190,.6)', 'rgba(110,170,255,.6)'];
+    const n = 16;
+    for (let i = 0; i < n; i++) {
+      g.fillStyle = cs[i % 4]; g.beginPath(); g.moveTo(128, 128);
+      g.arc(128, 128, 200, i / n * Math.PI * 2, (i + 1) / n * Math.PI * 2); g.closePath(); g.fill();
+    }
+    g.fillStyle = 'rgba(255,255,255,.7)'; g.beginPath(); g.arc(128, 128, 22, 0, 7); g.fill();
+  };
+  const stripes = (g) => {                                 // 步道：紅白相間
+    for (let x = 0; x < 256; x += 32) { g.fillStyle = (x / 32) % 2 ? 'rgba(235,70,85,.7)' : 'rgba(255,255,255,.75)'; g.fillRect(x, 0, 32, 256); }
+  };
+
+  // ---------- 設施（每支 API 一項）：單位空間 ±0.5、正面 +z、高度≤1.1 ----------
+  const ARCH = [
+    // 0 旋轉木馬
+    (P, B) => {
+      P(B, 'cyl', [0, 0.04, 0], [0.96, 0.08, 0.96], 0, PINK);
+      P(B, 'cyl', [0, 0.1, 0], [0.84, 0.05, 0.84], 0, CREAM);
+      P(B, 'cyl', [0, 0.45, 0], [0.12, 0.7, 0.12], 0, YEL);
+      for (let k = 0; k < 6; k++) {
+        const a = k * Math.PI / 3, x = Math.cos(a) * 0.32, z = Math.sin(a) * 0.32;
+        P(B, 'cyl', [x, 0.42, z], [0.035, 0.6, 0.035], 0, '#e8d9a8');
+        P(B, 'box', [x, 0.28, z], [0.14, 0.12, 0.12], -a, CANDY[k]);                       // 小馬身體
+        P(B, 'sphere', [x - Math.sin(a) * 0.0 + Math.cos(a) * 0.0, 0.38, z], [0.09, 0.1, 0.09], 0, CANDY[k]);
+      }
+      P(B, 'cone', [0, 0.84, 0], [0.98, 0.26, 0.98], 0, RED);
+      P(B, 'cyl', [0, 0.7, 0], [0.9, 0.04, 0.9], 0, '', 'yellow');                           // 燈串
+      P(B, 'sphere', [0, 1.0, 0], [0.08, 0.08, 0.08], 0, YEL);
+      return 1.0;
+    },
+    // 1 旋轉咖啡杯
+    (P, B) => {
+      P(B, 'cyl', [0, 0.04, 0], [1.0, 0.08, 1.0], 0, VIO);
+      P(B, 'cyl', [0, 0.1, 0], [0.9, 0.04, 0.9], 0, '', 'pink');
+      P(B, 'cyl', [0, 0.3, 0], [0.16, 0.4, 0.16], 0, YEL);
+      P(B, 'cone', [0, 0.58, 0], [0.34, 0.16, 0.34], 0, RED);
+      for (let k = 0; k < 4; k++) {
+        const a = k * Math.PI / 2 + 0.6, x = Math.cos(a) * 0.3, z = Math.sin(a) * 0.3;
+        P(B, 'cyl', [x, 0.2, z], [0.26, 0.2, 0.26], 0, CANDY[k + 1]);
+        P(B, 'cyl', [x, 0.31, z], [0.2, 0.03, 0.2], 0, CREAM);
+        P(B, 'cyl', [x, 0.13, z], [0.14, 0.06, 0.14], 0, '#ffffff');
+      }
+      return 0.66;
+    },
+    // 2 跳樓機
+    (P, B) => {
+      P(B, 'rbox', [0, 0.05, 0], [0.7, 0.1, 0.7], 0, DARK);
+      P(B, 'box', [0, 0.55, -0.05], [0.14, 1.0, 0.14], 0, BLUE);
+      P(B, 'box', [0, 0.55, -0.05], [0.16, 0.06, 0.16], 0, '', 'cyan');
+      P(B, 'box', [0, 0.95, -0.05], [0.16, 0.06, 0.16], 0, '', 'cyan');
+      P(B, 'box', [0, 0.35, 0.14], [0.52, 0.06, 0.3], 0, RED);                                  // 橫環座椅
+      P(B, 'box', [0, 0.44, 0.27], [0.5, 0.1, 0.04], 0, YEL);
+      for (const x of [-0.15, 0.15]) P(B, 'box', [x, 0.5, 0.0], [0.04, 0.3, 0.04], 0, STEEL);
+      P(B, 'box', [0, 1.05, -0.05], [0.4, 0.08, 0.3], 0, PINK);                                 // 頂端橫樑
+      return 1.1;
+    },
+    // 3 售票亭
+    (P, B) => {
+      P(B, 'rbox', [0, 0.3, 0], [0.84, 0.6, 0.64], 0, CREAM);
+      for (let k = 0; k < 4; k++) P(B, 'box', [-0.3 + k * 0.2, 0.3, 0.325], [0.1, 0.6, 0.02], 0, k % 2 ? CREAM : RED);   // 紅白條紋
+      P(B, 'box', [0, 0.38, 0.34], [0.36, 0.22, 0.02], 0, '#2b2540');
+      P(B, 'box', [0, 0.38, 0.352], [0.3, 0.16, 0.01], 0, '', 'yellow');                       // 售票窗
+      P(B, 'hip', [0, 0.72, 0], [0.98, 0.28, 0.78], 0, PINK);
+      P(B, 'box', [0, 0.52, 0.4], [0.86, 0.05, 0.16], 0, '', 'orange');                        // 簷下燈
+      P(B, 'sphere', [0.3, 0.9, 0], [0.07, 0.07, 0.07], 0, YEL);
+      return 0.95;
+    },
+    // 4 雲霄飛車一小段軌道
+    (P, B, rnd, H) => {
+      const T = H.THREE;
+      P(B, 'rbox', [0, 0.04, 0], [1.0, 0.08, 0.5], 0, '#b9b2c8');
+      const pts = [];
+      for (let i = 0; i <= 8; i++) { const t = i / 8; pts.push([-0.46 + t * 0.92, 0.35 + Math.sin(t * Math.PI) * 0.5 + Math.sin(t * Math.PI * 3) * 0.06]); }
+      pts.forEach(([x, y], i) => {
+        P(B, 'box', [x, y / 2, 0], [0.045, y, 0.045], 0, i % 2 ? BLUE : '#f4f0ea');
+        if (i) {
+          const [px, py] = pts[i - 1], dx = x - px, dy = y - py, len = Math.hypot(dx, dy);
+          const m = B.clone().multiply(new T.Matrix4().compose(new T.Vector3((x + px) / 2, (y + py) / 2, 0),
+            new T.Quaternion().setFromEuler(new T.Euler(0, 0, Math.atan2(dy, dx))), new T.Vector3(1, 1, 1)));
+          P(m, 'box', [0, 0, 0], [len * 1.05, 0.06, 0.2], 0, i % 2 ? RED : PINK);
+          P(m, 'box', [0, 0.05, 0.1], [len * 1.05, 0.03, 0.025], 0, '', 'yellow');
+        }
+      });
+      return 0.9;
+    }
+  ];
+
+  // ---------- 核心：彩色噴水池＋氣球束 ----------
+  const core = (P, B) => {
+    P(B, 'cyl', [0, 0.06, 0], [1.1, 0.12, 1.1], 0, PINK);
+    P(B, 'cyl', [0, 0.14, 0], [0.96, 0.06, 0.96], 0, CREAM);
+    P(B, 'cyl', [0, 0.17, 0], [0.84, 0.04, 0.84], 0, '', 'cyan');                              // 水面
+    P(B, 'cyl', [0, 0.4, 0], [0.12, 0.5, 0.12], 0, YEL);
+    P(B, 'cyl', [0, 0.66, 0], [0.4, 0.05, 0.4], 0, MINT);
+    P(B, 'cyl', [0, 0.69, 0], [0.34, 0.03, 0.34], 0, '', 'cyan');
+    for (let k = 0; k < 4; k++) {                                                                 // 氣球束
+      const a = k * Math.PI / 2 + 0.4, x = Math.cos(a) * 0.12, z = Math.sin(a) * 0.12;
+      P(B, 'cyl', [x * 0.4, 0.95, z * 0.4], [0.015, 0.5, 0.015], 0, '#ffffff');
+      P(B, 'sphere', [x * 1.5, 1.12 + (k % 2) * 0.1, z * 1.5], [0.26, 0.3, 0.26], 0, CANDY[k], k % 2 ? 'pink' : false);
+    }
+    P(B, 'sphere', [0, 1.25, 0], [0.2, 0.24, 0.2], 0, YEL);
+    for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; P(B, 'sphere', [Math.cos(a) * 0.5, 0.2, Math.sin(a) * 0.5], [0.07, 0.07, 0.07], 0, '', 'yellow'); }
+  };
+
+  // ---------- 工作站：每個角色在區域外圈有自己的崗位，旁邊有對應設施 ----------
+  const SAY = {
+    PM: ['今天的入園人數創新高！', '公告板上的班表都確認過了', '園長巡視中，大家加油'],
+    SA: ['這張圖紙的轉盤再加大一點', '動線規劃再改最後一版', '地基尺寸我再算一遍'],
+    RD: ['馬達鎖緊，潤滑油補好了', '工作燈再亮一點我看看', '這顆螺絲有點鬆，我來處理'],
+    UX: ['請依序排隊喔！', '請往前走，不要插隊', '小朋友請站在黃線後面'],
+    UI: ['導覽圖更新好囉', '這個箭頭顏色再鮮豔一點', '廁所在左手邊，冰淇淋在右邊'],
+    WM: ['安全帶，請再拉一次確認', '反光背心穿好才能進場', '每小時巡檢，一切正常'],
+    MKT: ['來～跟吉祥物合照！', '笑一個，比個耶！', '照片等等傳到社群喔']
+  };
+  const stationMap = (H) => {
+    const S = H.SHAPE || { rx: 2.9, rz: 2.9 }, rx = S.rx, rz = S.rz, out = {};
+    const sz = Math.min(0.9, rz - 1.2);
+    const defs = [                                  // [角色, x, z, 靠哪一邊, act, label, sway]
+      ['SA', -rx * 0.6, -rz + 0.15, 'B', '📐', '設施規劃圖桌', 'type'],
+      ['PM', 0, -rz + 0.15, 'B', '📋', '園長辦公亭', 'look'],
+      ['RD', rx * 0.6, -rz + 0.15, 'B', '🔧', '機電維修站', 'stir'],
+      ['UX', -(rx - 0.15), -0.2, 'L', '🧭', '排隊入口', 'wave'],
+      ['UI', -(rx - 0.15), sz, 'L', '🗺️', '導覽地圖看板', 'type'],
+      ['WM', rx - 0.15, -0.2, 'R', '🦺', '安全檢查亭', 'look'],
+      ['MKT', rx - 0.15, sz, 'R', '📸', '吉祥物合照區', 'wave']
+    ];
+    for (const [role, x, z, side, act, label, sway] of defs) {
+      const yaw = side === 'B' ? Math.PI : side === 'L' ? -Math.PI / 2 : Math.PI / 2;
+      out[role] = [{ x, z, yaw, act, label, sway, say: SAY[role],
+        px: side === 'B' ? x : x + (side === 'L' ? -0.4 : 0.4), pz: side === 'B' ? z - 0.4 : z,
+        pr: side === 'B' ? 0 : side === 'L' ? Math.PI / 2 : -Math.PI / 2 }];   // 設施位置與朝向（+z 面向工作站）
+    }
+    return out;
+  };
+  const PROPS = {
+    PM: (P, B) => {                                                                                     // 辦公亭＋公告板
+      P(B, 'rbox', [0, 0.17, 0], [0.5, 0.34, 0.26], 0, CREAM);
+      P(B, 'hip', [0, 0.4, 0], [0.6, 0.14, 0.34], 0, RED);
+      P(B, 'box', [0, 0.2, 0.14], [0.34, 0.16, 0.02], 0, '', 'yellow');
+      P(B, 'box', [0.34, 0.26, 0.05], [0.04, 0.5, 0.04], 0, STEEL);
+      P(B, 'box', [0.34, 0.4, 0.09], [0.24, 0.18, 0.02], 0, '#ffffff');
+    },
+    SA: (P, B) => {                                                                                     // 圖桌
+      P(B, 'box', [0, 0.24, 0], [0.5, 0.04, 0.3], 0, CREAM);
+      for (const x of [-0.2, 0.2]) for (const z of [-0.1, 0.1]) P(B, 'cyl', [x, 0.12, z], [0.03, 0.24, 0.03], 0, STEEL);
+      P(B, 'box', [0, 0.27, 0.02], [0.4, 0.02, 0.22], 0, '', 'cyan');
+      P(B, 'cyl', [-0.22, 0.4, -0.1], [0.025, 0.28, 0.025], 0, DARK);
+      P(B, 'sphere', [-0.22, 0.56, -0.05], [0.09, 0.09, 0.09], 0, '', 'yellow');
+    },
+    RD: (P, B) => {                                                                                     // 工具箱＋工作燈
+      P(B, 'rbox', [0, 0.1, 0], [0.4, 0.2, 0.22], 0, RED);
+      P(B, 'box', [0, 0.22, 0], [0.2, 0.04, 0.05], 0, DARK);
+      P(B, 'box', [0, 0.14, 0.115], [0.12, 0.04, 0.01], 0, '#ffd84d');
+      P(B, 'cyl', [0.3, 0.3, -0.05], [0.03, 0.6, 0.03], 0, DARK);
+      P(B, 'sphere', [0.3, 0.62, 0], [0.12, 0.12, 0.12], 0, '', 'white');
+    },
+    UX: (P, B) => {                                                                                     // 欄杆入口
+      for (const x of [-0.26, 0.26]) P(B, 'cyl', [x, 0.25, 0], [0.05, 0.5, 0.05], 0, '#f4f0ea');
+      P(B, 'box', [0, 0.52, 0], [0.62, 0.07, 0.07], 0, '', 'orange');
+      for (let i = 0; i < 3; i++) P(B, 'box', [-0.2 + i * 0.2, 0.2, 0.12], [0.16, 0.04, 0.04], 0, i % 2 ? CREAM : RED);
+      P(B, 'sphere', [0, 0.6, 0], [0.08, 0.08, 0.08], 0, YEL);
+    },
+    UI: (P, B) => {                                                                                     // 導覽地圖看板
+      for (const x of [-0.2, 0.2]) P(B, 'cyl', [x, 0.2, -0.02], [0.03, 0.4, 0.03], 0, STEEL);
+      P(B, 'box', [0, 0.46, 0], [0.54, 0.34, 0.04], 0, MINT);
+      P(B, 'box', [0, 0.46, 0.025], [0.46, 0.26, 0.01], 0, '', 'pink');
+      P(B, 'sphere', [-0.1, 0.5, 0.04], [0.06, 0.06, 0.06], 0, RED);
+      P(B, 'sphere', [0.12, 0.4, 0.04], [0.06, 0.06, 0.06], 0, BLUE);
+    },
+    WM: (P, B) => {                                                                                     // 安全檢查亭＋背心架
+      P(B, 'rbox', [-0.08, 0.17, 0], [0.34, 0.34, 0.26], 0, '#ffffff');
+      P(B, 'hip', [-0.08, 0.4, 0], [0.42, 0.14, 0.34], 0, ORG);
+      P(B, 'box', [-0.08, 0.2, 0.14], [0.2, 0.12, 0.02], 0, '', 'green');
+      P(B, 'cyl', [0.24, 0.24, 0], [0.03, 0.48, 0.03], 0, STEEL);
+      P(B, 'box', [0.24, 0.4, 0.04], [0.18, 0.1, 0.04], 0, '', 'orange');
+      P(B, 'box', [0.24, 0.3, 0.04], [0.18, 0.1, 0.04], 0, '', 'yellow');
+    },
+    MKT: (P, B) => {                                                                                    // 吉祥物合照背板
+      P(B, 'box', [0, 0.32, 0], [0.56, 0.5, 0.04], 0, PINK);
+      P(B, 'sphere', [0, 0.38, 0.03], [0.26, 0.26, 0.04], 0, YEL);
+      for (const x of [-0.1, 0.1]) P(B, 'sphere', [x, 0.38, 0.06], [0.04, 0.04, 0.03], 0, DARK);
+      P(B, 'box', [0, 0.31, 0.06], [0.08, 0.02, 0.02], 0, RED);
+      for (const x of [-0.2, 0.2]) P(B, 'sphere', [x, 0.62, 0.02], [0.1, 0.1, 0.1], 0, '', 'pink');
+      P(B, 'box', [0, 0.04, 0.12], [0.5, 0.04, 0.2], 0, VIO);
+    }
+  };
+
+  // ---------- 島緣裝飾：彩燈柱、氣球、爆米花推車、長椅 ----------
+  const decorate = (P, isl, rnd, idx, isHub, H) => {
+    const { TOP } = H, S = H.SHAPE || { hx: 3.4, hz: 3.4 };
+    const ix = S.hx - 0.2, iz = S.hz - 0.2;                                                              // 緣石內側一圈（不超出邊界）
+    const corners = [[-ix, -iz], [ix, -iz], [-ix, iz], [ix, iz]];
+    corners.forEach(([lx, lz], k) => {                                                                    // 四個角落：紅白彩燈柱
+      P(null, 'cyl', [lx, TOP + 0.3, lz], [0.045, 0.6, 0.045], 0, k % 2 ? RED : '#f4f0ea');
+      P(null, 'sphere', [lx, TOP + 0.64, lz], [0.15, 0.15, 0.15], 0, '', ['pink', 'yellow', 'cyan', 'orange'][k]);
+      H.nightGlow('#ffcf6a', 0.5, 0.6, new H.THREE.Vector3(lx, TOP + 0.64, lz), isl);
+    });
+    // 四條邊上：氣球束與爆米花推車，交錯排列（前緣中央留給主機）
+    const spots = [[-ix * 0.62, iz], [ix * 0.62, iz], [-ix * 0.25, iz], [ix * 0.25, iz]];                  // 後方與左右兩側留給工作站的設施
+    const THREE = H.THREE;
+    for (const [role, s] of Object.entries(stationMap(H))) {                                              // 每個工作站旁邊的設施
+      const o = s[0], B = new THREE.Matrix4().compose(new THREE.Vector3(o.px, TOP, o.pz),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, o.pr, 0)), new THREE.Vector3(1, 1, 1));
+      PROPS[role](P, B);
+    }
+    spots.forEach(([ex, ez], k) => {
+      if ((k + idx) % 2 === 0) {                                                                          // 氣球束
+        for (let l = 0; l < 3; l++) {
+          const ox = (l - 1) * 0.09;
+          P(null, 'cyl', [ex + ox * 0.5, TOP + 0.12, ez], [0.01, 0.24, 0.01], 0, '#ffffff');
+          P(null, 'sphere', [ex + ox, TOP + 0.3 + l % 2 * 0.04, ez], [0.14, 0.17, 0.14], 0, CANDY[(idx + k + l) % 6]);
+        }
+      } else {                                                                                            // 爆米花推車
+        const rot = Math.abs(ex) > Math.abs(ez) * 0.9 && Math.abs(ex) > ix - 0.01 ? Math.PI / 2 : 0;
+        P(null, 'box', [ex, TOP + 0.12, ez], [0.3, 0.2, 0.2], rot, RED);
+        P(null, 'box', [ex, TOP + 0.27, ez], [0.28, 0.12, 0.18], rot, '#fff3c4');
+        P(null, 'cone', [ex, TOP + 0.4, ez], [0.34, 0.1, 0.24], rot, YEL);
+      }
+    });
+  };
+
+  // ---------- 遠景：雲霄飛車、童話城堡、帳篷、氣球串與樹 ----------
+  const backdrop = (P, rnd, H) => {
+    const { THREE } = H;
+    const M = (x, y, z, rot, s) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rot, 0)), new THREE.Vector3(...s));
+    // 雲霄飛車：沿著弧線的起伏軌道
+    const hillH = (t) => 5 + Math.abs(Math.sin(t * Math.PI * 5)) * 9 * (0.6 + 0.4 * Math.sin(t * Math.PI));
+    const N = 56, a0 = 3.5, a1 = 5.9, R = 46, pts = [];
+    for (let i = 0; i <= N; i++) { const t = i / N, a = a0 + t * (a1 - a0); pts.push(new THREE.Vector3(Math.cos(a) * R, hillH(t), Math.sin(a) * R)); }
+    for (let i = 0; i <= N; i++) {
+      const p = pts[i];
+      if (i % 2 === 0) P(null, 'cyl', [p.x, p.y / 2, p.z], [0.6, p.y, 0.6], 0, i % 4 ? '#f4f0ea' : RED);
+      if (i) {
+        const q = pts[i - 1], d = new THREE.Vector3().subVectors(p, q), len = d.length();
+        const mid = new THREE.Vector3().addVectors(p, q).multiplyScalar(0.5);
+        const B = new THREE.Matrix4().compose(mid, new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), d.normalize()), new THREE.Vector3(len * 1.02, 1, 1));
+        P(B, 'box', [0, 0, 0], [1, 0.6, 1.6], 0, i % 2 ? BLUE : '#4c7fd6');
+        P(B, 'box', [0, 0.55, 0.7], [1, 0.25, 0.25], 0, '#f4f0ea');
+        P(B, 'box', [0, 0.55, -0.7], [1, 0.25, 0.25], 0, '#f4f0ea');
+      }
+    }
+    // 童話城堡
+    {
+      const B = M(-22, 0, -40, Math.atan2(22, 40), [1, 1, 1]);
+      P(B, 'box', [0, 3, 0], [14, 6, 6], 0, '#f6dce8');
+      P(B, 'box', [0, 6.3, 0], [14.4, 0.8, 6.4], 0, '#ffffff');
+      for (const [x, h, c] of [[-8, 11, PINK], [8, 11, PINK], [0, 14, VIO], [-4, 8, BLUE], [4, 8, BLUE]]) {
+        P(B, 'cyl', [x, h / 2, 0], [3, h, 3], 0, '#fbeaf2');
+        P(B, 'cone', [x, h + 2, 0], [3.8, 4.4, 3.8], 0, c);
+        P(B, 'sphere', [x, h + 4.4, 0], [0.5, 0.5, 0.5], 0, YEL);
+        P(B, 'box', [x, h - 2, 1.51], [0.7, 1.2, 0.1], 0, '', 'yellow');
+      }
+      P(B, 'box', [0, 1.6, 3.02], [2.2, 3.2, 0.1], 0, '', 'orange');
+    }
+    // 帳篷、氣球串、樹
+    for (let i = 0; i < 26; i++) {
+      const a = 2.7 + i / 26 * (Math.PI * 2 - 2.7 + 0.05) + rnd() * 0.1, r = 44 + rnd() * 16;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r, face = Math.atan2(-x, -z);
+      const m = i % 4;
+      if (m === 0) {                                                                                      // 條紋帳篷
+        const B = M(x, 0, z, face, [1, 1, 1]), c = CANDY[i % 6];
+        P(B, 'cyl', [0, 1.6, 0], [6, 3.2, 6], 0, '#fff3dc');
+        P(B, 'cone', [0, 4.6, 0], [6.8, 3.2, 6.8], 0, c);
+        P(B, 'cyl', [0, 3.3, 0], [6.2, 0.3, 6.2], 0, '', 'yellow');
+        P(B, 'box', [0, 1.2, 3.02], [1.6, 2.4, 0.1], 0, '#3b3350');
+      } else if (m === 2) {                                                                               // 氣球串
+        P(null, 'cyl', [x, 3, z], [0.06, 6, 0.06], 0, '#ffffff');
+        for (let l = 0; l < 4; l++) P(null, 'sphere', [x + (l % 2 - 0.5) * 1.2, 6.5 + l * 0.6, z + (rnd() - 0.5)], [1.6, 1.9, 1.6], 0, CANDY[(i + l) % 6], l % 2 ? 'pink' : false);
+      } else {                                                                                            // 樹
+        const s = 1 + rnd() * 0.6;
+        P(null, 'cyl', [x, 1.1 * s, z], [0.5 * s, 2.2 * s, 0.5 * s], 0, '#7a5a46');
+        for (let l = 0; l < 3; l++) P(null, 'ico', [x + (rnd() - 0.5) * 1.6 * s, (3 + l * 0.8) * s, z + (rnd() - 0.5) * 1.6 * s], [2.6 * s, 2.2 * s, 2.6 * s], rnd() * 3, ['#4caf63', '#5cc06f', '#3f9f5a'][l]);
+      }
+    }
+  };
+
+  // ---------- 摩天輪（hub） ----------
+  const hubBody = (P, B, H) => {
+    const { THREE } = H;
+    const cz = -0.3, cy = 1.45, R = 0.95;
+    const at = (x, y, z, rz, s) => B.clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, rz)), new THREE.Vector3(...s)));
+    // 基座
+    P(B, 'cyl', [0, 0.06, cz], [1.7, 0.12, 1.0], 0, PINK);
+    P(B, 'cyl', [0, 0.14, cz], [1.4, 0.05, 0.8], 0, '', 'yellow');
+    // A 字形支架（前後各一組）
+    for (const z of [cz - 0.16, cz + 0.16]) for (const s of [-1, 1]) {
+      const ang = Math.atan2(0.62, cy - 0.1), len = Math.hypot(0.62, cy - 0.1);
+      const m = at(s * 0.31, (cy + 0.1) / 2, z, s * ang, [1, 1, 1]);
+      P(m, 'box', [0, 0, 0], [0.09, len, 0.07], 0, s > 0 ? BLUE : '#4c7fd6');
+    }
+    // 輪圈（直立 torus）、輻條、車廂
+    for (const [rr, zz, w, col] of [[R, 0.1, 0.07, '#ffffff'], [R, -0.1, 0.07, '#ffffff'], [R * 0.55, 0, 0.05, YEL]]) {   // 用短橫條拼出細輪圈
+      const n = 24, seg = 2 * Math.PI * rr / n * 1.06;
+      for (let k = 0; k < n; k++) {
+        const a = k / n * Math.PI * 2;
+        P(at(Math.cos(a) * rr, cy + Math.sin(a) * rr, cz + zz, a + Math.PI / 2, [1, 1, 1]), 'box', [0, 0, 0], [seg, w, 0.06], 0, k % 2 && rr === R ? PINK : col, k % 3 === 0 && rr === R ? 'yellow' : false);
+      }
+    }
+    P(B, 'cyl', [0, cy, cz], [0.2, 0.4, 0.2], 0, VIO);
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 8;
+      P(at(0, cy, cz, a, [1, 1, 1]), 'box', [0, 0, 0], [R * 2, 0.04, 0.05], 0, k % 2 ? '#ffffff' : PINK);
+    }
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 4 + 0.2, x = Math.cos(a) * R, y = cy + Math.sin(a) * R;
+      P(B, 'box', [x, y - 0.07, cz], [0.2, 0.15, 0.2], 0, CANDY[k % 6]);
+      P(B, 'cyl', [x, y + 0.02, cz], [0.22, 0.04, 0.22], 0, '', k % 2 ? 'yellow' : 'pink');
+      P(B, 'sphere', [Math.cos(a) * R, y, cz - 0.0], [0.04, 0.04, 0.04], 0, '#ffffff');
+    }
+    P(B, 'sphere', [0, cy, cz + 0.12], [0.24, 0.24, 0.24], 0, '', 'white');
+    // 前方小售票台
+    P(B, 'rbox', [0.0, 0.2, 0.72], [0.4, 0.3, 0.1], 0, RED);
+    P(B, 'box', [0, 0.2, 0.775], [0.3, 0.2, 0.01], 0, '', 'yellow');
+  };
+
+  // ---------- 主機：爆米花機 ----------
+  const server = (rack, h) => {
+    const { THREE, mat, mesh, geo, BOX, CYL, SPH_LO } = h;
+    const cone = geo('park-cone', () => new THREE.ConeGeometry(1, 1, 16));
+    rack.add(mesh(BOX, mat(DARK), [0, 0.03, 0], [0.5, 0.06, 0.4]));
+    rack.add(mesh(BOX, mat(RED), [0, 0.2, 0], [0.44, 0.28, 0.34]));
+    rack.add(mesh(BOX, mat('#fff7d6', { transparent: true, opacity: 0.85 }), [0, 0.5, 0], [0.4, 0.34, 0.3]));   // 玻璃櫃
+    for (let k = 0; k < 7; k++) rack.add(mesh(SPH_LO, mat('#fff3b0'), [-0.14 + (k % 4) * 0.09, 0.4 + Math.floor(k / 4) * 0.12, (k % 2 - 0.5) * 0.14], [0.08, 0.08, 0.08]));
+    rack.add(mesh(CYL, mat('#f4f0ea'), [-0.2, 0.5, 0.16], [0.02, 0.36, 0.02]));
+    rack.add(mesh(CYL, mat('#f4f0ea'), [0.2, 0.5, 0.16], [0.02, 0.36, 0.02]));
+    rack.add(mesh(cone, mat(YEL), [0, 0.76, 0], [0.5, 0.14, 0.4]));
+    rack.add(mesh(CYL, mat(STEEL, { metalness: 0.4 }), [0.14, 0.82, -0.08], [0.03, 0.14, 0.03]));
+    const leds = [];
+    for (let k = 0; k < 3; k++) { const led = mesh(BOX, h.ledMat, [-0.12 + k * 0.06, 0.2, 0.172], [0.035, 0.03, 0.01], [0, 0, 0], false); rack.add(led); leds.push(led); }
+    const tip = mesh(SPH_LO, h.ledMat, [0, 0.86, 0], [0.025, 0.025, 0.025], [0, 0, 0], false);
+    rack.add(tip);
+    return { leds, tip, fan: null, smokeY: 0.9, fireY: 0.5 };
+  };
+
+  // ---------- AI 員工：吉祥物氣球機器人 ----------
+  const bot = (a, pl, h) => {
+    const { THREE, mat, mesh, geo, BOX, CYL, SPH, SPH_LO } = h;
+    const body = new THREE.Group();
+    const top = new THREE.Group(); top.position.set(0, 0.3, 0); body.add(top);
+    const bc = new THREE.Color(pl.color), hsl = {}; bc.getHSL(hsl); bc.setHSL(hsl.h, 1, 0.5);        // 固定明亮色，避免深色平台變灰球
+    top.add(mesh(SPH, mat('#' + bc.getHexString(), { roughness: 0.25 }), [0, 0, 0], [0.24, 0.27, 0.24]));   // 氣球身體
+    top.add(mesh(SPH, mat('#ffffff', { roughness: 0.3 }), [-0.05, 0.07, 0.085], [0.05, 0.035, 0.03], [0, 0, 0], false)); // 高光
+    const tie = geo('park-cone', () => new THREE.ConeGeometry(1, 1, 12));
+    top.add(mesh(tie, mat(pl.color), [0, -0.14, 0], [0.04, 0.04, 0.04], [Math.PI, 0, 0], false));      // 氣球結
+    const faceMat = new THREE.MeshBasicMaterial({ map: h.faceTexture('#231d3b', pl.eye, 'idle', 'arc') });
+    top.add(mesh(BOX, faceMat, [0, 0.01, 0.115], [0.15, 0.1, 0.02], [0, 0, 0], false));               // 螢幕臉
+    const tip = mesh(SPH_LO, mat(pl.eye, { emissive: pl.eye, emissiveIntensity: 1.5 }), [0, 0.15, 0], [0.02, 0.02, 0.02], [0, 0, 0], false);
+    top.add(tip);
+    for (const s of [-1, 1]) top.add(mesh(SPH_LO, mat('#ffffff'), [s * 0.125, 0.0, 0.03], [0.05, 0.05, 0.05], [0, 0, 0], false));  // 小手套
+    // 吊籃
+    const basket = new THREE.Group(); basket.position.set(0, 0.06, 0); body.add(basket);
+    basket.add(mesh(CYL, mat('#c98c4e'), [0, 0, 0], [0.1, 0.07, 0.1]));
+    basket.add(mesh(CYL, mat(CREAM), [0, 0.04, 0], [0.11, 0.015, 0.11], [0, 0, 0], false));
+    for (const s of [-1, 1]) basket.add(mesh(CYL, mat('#f4f0ea'), [s * 0.035, 0.11, 0], [0.007, 0.13, 0.007], [0, 0, s * 0.35], false)); // 細繩
+    // 緞帶尾巴
+    const rib = new THREE.Group(); rib.position.set(0, 0.18, -0.1); body.add(rib);
+    const segs = [];
+    for (let k = 0; k < 3; k++) {
+      const g = new THREE.Group(); g.position.set(0, 0, -0.05 * (k ? 1 : 0)); (k ? segs[k - 1] : rib).add(g);
+      g.add(mesh(BOX, mat(k % 2 ? YEL : pl.eye), [0, 0, -0.04], [0.025, 0.004, 0.08], [0, 0, 0], false));
+      if (k) g.position.z = -0.08;
+      segs.push(g);
+    }
+    return {
+      body, tip,
+      setFace(state) { faceMat.map = h.faceTexture('#231d3b', pl.eye, state, state === 'working' || state === 'thinking' ? 'round' : 'arc'); faceMat.needsUpdate = true; },
+      update(time, st, busy) {
+        const waiting = st.state === 'waiting';
+        const amp = busy ? 0.02 : 0.008;
+        body.position.y = Math.sin(time * (busy ? 4 : 1.6)) * amp + (waiting ? Math.abs(Math.sin(time * 6)) * 0.05 : 0);
+        body.rotation.z = Math.sin(time * (busy ? 3.2 : 1.1)) * (busy ? 0.1 : 0.04);
+        top.rotation.y = Math.sin(time * 0.9) * 0.1;
+        segs.forEach((g, k) => { g.rotation.y = Math.sin(time * (busy ? 7 : 3) - k * 0.9) * (busy ? 0.5 : 0.28); g.rotation.x = Math.sin(time * 2 - k) * 0.15; });
+      }
+    };
+  };
+
+  const L = (calm, warn, smoke, fire) => ({ calm, warn, smoke, fire });
+  return {
+    id: 'park', name: '遊樂園', icon: '🎡',
+    brand: { title: '🎡 遊樂園監控', blurb: '每個區域是一座園區，每項遊樂設施是一支 API。設施頂上的燈號：綠＝正常運轉、黃＝排隊過久、紅＝停機維修。' },
+    terms: { system: '園區', hub: 'LLM 摩天輪' },
+    minutes: 1100,
+    layout: { shape: 'rect', plate: { w: 3.8, d: 3.8 }, spacing: 1.12, links: { color: '#ff8fc0', lift: 0.5, radius: 0.02 }, groundFlush: true },   // 草地上的園區，以彩旗串連
+    world: {
+      terrain: false, noFireflies: false, noBob: true,
+      ground: { day: '#7ccf6a', night: '#2f6150', deepDay: '#6cc05e', deepNight: '#244d44' },
+      groundTex: {                                                                                  // 割草條紋＋小花＋碎石
+        scale: 0.12,
+        draw(g, size) {
+          const S = size || 256;
+          g.fillStyle = 'rgb(128,128,128)'; g.fillRect(0, 0, S, S);
+          for (let i = 0; i < 16; i++) { g.fillStyle = i % 2 ? 'rgba(255,255,255,.05)' : 'rgba(0,0,0,.05)'; g.fillRect(0, i * S / 16, S, S / 16); }
+          let s = 7; const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
+          for (let i = 0; i < 40; i++) { g.fillStyle = 'rgba(0,0,0,.12)'; g.fillRect(r() * S, r() * S, 2, 5); }
+          const fc = ['rgba(255,255,255,.9)', 'rgba(255,230,120,.9)', 'rgba(255,150,200,.8)'];
+          for (let i = 0; i < 14; i++) { g.fillStyle = fc[i % 3]; g.beginPath(); g.arc(r() * S, r() * S, 1.6, 0, 7); g.fill(); }
+          for (let i = 0; i < 10; i++) { g.fillStyle = 'rgba(200,190,170,.5)'; g.beginPath(); g.arc(r() * S, r() * S, 2, 0, 7); g.fill(); }
+        }
+      },
+      backdrop
+    },
+    pad: {
+      tex: { top: { base: ['#ffd1e3', '#c9f2e2', '#fff0b3', '#ffd1e3'], draw: candy }, pave: { base: '#fff3d6', draw: wheelTile }, path: { base: '#ffffff', draw: stripes } },
+      lip: '#ff7eb6', plazaEdge: '#ffd84d', glow: '#ffcf6a', roughness: 0.6,
+      underside: { type: 'none' }
+    },
+    apiArch: ARCH, core, decorate,
+    flag: { geo: 'sphere', scale: [0.2, 0.2, 0.2], y: 1.62 },
+    beacon: { geo: 'sphere', scale: [0.11, 0.11, 0.11], lift: 0.14 },
+    hub: {
+      name: '<i>🎡</i>LLM 摩天輪', coreGeo: 'sphere', coreScale: [0.3, 0.3, 0.3], coreY: 1.75, coreColor: '#fff0b0', coreEmissive: '#ffd24a', rings: false, glass: false, glow: '#ffcf6a',
+      tank: { cap: YEL, base: '#ff7eb6', metal: 0.2 },
+      body: hubBody
+    },
+    server, bot,
+    packet: { geo: 'sphere', scale: [0.1, 0.12, 0.1], spin: false },
+    crew: {
+      stations: (H) => { const m = stationMap(H), o = {}; for (const k in m) o[k] = m[k].map(({ x, z, yaw, act, label, sway, say }) => ({ x, z, yaw, act, label, sway, say })); return o; },
+      titles: { PM: '園長', SA: '設施規劃', RD: '機電工程師', UX: '遊客動線', UI: '導覽圖設計', WM: '設施安全', MKT: '吉祥物行銷' },
+      lines: {
+        PM: L(['今天入園人數創新高！', '排隊動線再順一點好嗎', '誰把棉花糖機開到最大了？', '週末要加開一班遊園車'], ['{api} 排隊太久了，遊客快抱怨了', '{sys} 園區要加派人手嗎？'], ['{api} 停機了！先掛「維修中」的牌子', '我去廣播向遊客道歉'], ['🔥 {api} 冒火了！園區先疏散！', '{sys} 園區全部暫停營運！']),
+        SA: L(['新設施的預算還在審', '這個轉盤直徑再加大一點', '地基圖紙又改版了…', '備品倉庫要補貨了'], ['{api} 的載客量快滿了', '要不要先規劃第二條動線？'], ['{api} 停擺，要調備用設施嗎？', '我去翻一下設計圖'], ['🔥 逃生路線在哪！', '{sys} 園區得整個重新規劃了…']),
+        RD: L(['馬達的聲音很順', '軌道螺絲都鎖好了', '潤滑油再補一點點', '今天的電力很穩'], ['{api} 的馬達有點燙', '轉速是不是飄了？'], ['{api} 冒煙了！我去關電源', '煞車系統怪怪的'], ['🔥 設施著火！滅火器！', '我只是調了一下轉速啊…']),
+        UX: L(['排隊的人龍繞了三圈', '洗手間的指標太小了', '親子動線要再寬一點', '遊客都在問哪裡有冰淇淋'], ['{api} 讓遊客等太久了', '排隊區開始有人在嘆氣了'], ['{api} 壞了，大家只能乾等', '先發個免費飲料券安撫一下'], ['🔥 遊客全部撤離中！', '至少讓小朋友先拿到氣球']),
+        UI: L(['導覽圖的顏色再鮮豔一點', '這個箭頭指反了…', '吉祥物的簽名放哪裡好', '新版地圖印好了'], ['{api} 的指示牌閃了一下', '地圖上的設施位置怪怪的'], ['{api} 壞了，導覽圖要改標「維修中」', '我去貼公告'], ['🔥 導覽圖被煙燻黑了…', '我來畫「暫停開放」的海報']),
+        WM: L(['安全帶都檢查過了', '每小時巡檢，一切正常', '請大家把手放在護欄內', '身高限制牌要擦亮'], ['{api} 附近有點異音', '載客重量快到上限了'], ['{api} 冒煙，我去切斷電源', '先把遊客請離設施'], ['🔥 滅火器在這裡！大家退後！', '{sys} 園區全部斷電！']),
+        MKT: L(['吉祥物玩偶裝悶到快中暑', '棉花糖新口味上市啦', '社群上的合照又爆了', '週年慶活動海報送印了'], ['{api} 排太久會影響口碑嗎？', '遊客在網路上抱怨排隊了'], ['{api} 停機，活動先暫停', '社群上已經有人在尖叫（不是開心的）'], ['🔥 新聞！園區冒煙了！', '我來擬道歉聲明，吉祥物先躲起來'])
+      }
+    }
+  };
+})();
+
+

@@ -1,0 +1,142 @@
+/* =============================================================
+   網頁版共用樣式（每種風格另外有 themes/*.css）
+   ============================================================= */
+/* hidden 屬性必須永遠有效。CSS 的 display:flex / grid 會蓋過瀏覽器內建的
+   display:none，這個專案已經因此出過三次「該隱藏的東西蓋住畫面」的 bug，
+   所以在這裡一次擋掉。要讓元素顯示請移除 hidden 屬性，不要靠 CSS 覆蓋。 */
+[hidden] { display: none !important; }
+
+:root {
+  --text: #1f2937;
+  --muted: rgba(31, 41, 55, .65);
+  --glass: rgba(255, 255, 255, .72);
+  --glass-border: rgba(255, 255, 255, .6);
+  --accent: #7c5cff;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  min-height: 100vh;
+  font-family: "Noto Sans TC", "Microsoft JhengHei UI", "Microsoft JhengHei", "PingFang TC", "Segoe UI", sans-serif;
+  color: var(--text);
+  transition: background .6s, color .6s;
+  overflow-x: hidden;
+}
+button { font-family: inherit; }
+.backdrop { position: fixed; inset: 0; z-index: -1; pointer-events: none; }
+
+/* ---------- 頂欄 ---------- */
+.topbar {
+  position: sticky; top: 12px; z-index: 10;
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  margin: 12px auto 0; width: calc(100% - 32px);
+  padding: 10px 14px; border-radius: 20px;
+  background: var(--glass); border: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px); box-shadow: 0 8px 26px rgba(0, 0, 0, .12);
+}
+.brand { display: flex; align-items: center; gap: 10px; margin-right: auto; }
+.logo { font-size: 26px; display: inline-block; animation: zap 2.8s ease-in-out infinite; }
+@keyframes zap { 0%, 86%, 100% { transform: none; } 91% { transform: scale(1.3) rotate(-14deg); } }
+.brand h1 { font-size: 18px; letter-spacing: 1px; }
+.brand p { font-size: 12px; color: var(--muted); }
+
+.switcher { display: flex; gap: 6px; padding: 4px; border-radius: 14px; background: rgba(0, 0, 0, .06); }
+.switcher button {
+  display: flex; align-items: center; gap: 6px;
+  padding: 7px 12px; border: none; border-radius: 10px; cursor: pointer;
+  background: transparent; color: inherit; font-size: 13px; font-weight: 600;
+  transition: background .25s, transform .2s, box-shadow .25s;
+}
+.switcher button span { font-size: 16px; transition: transform .3s; }
+.switcher button:hover span { transform: scale(1.25) rotate(-10deg); }
+.switcher button.on { background: #fff; color: #111; box-shadow: 0 2px 10px rgba(0, 0, 0, .15); }
+
+.icon-btn {
+  width: 38px; height: 38px; border-radius: 50%; border: none; cursor: pointer;
+  background: var(--accent); color: #fff; font-size: 18px;
+  transition: transform .2s, box-shadow .2s;
+}
+.icon-btn:hover { transform: scale(1.08); box-shadow: 0 4px 14px rgba(124, 92, 255, .5); }
+.icon-btn.spin { animation: spin .8s linear; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- 場景 ---------- */
+/* 版面：左 API 監控 ＋ 監控島、右訂閱額度。中間分隔線可拖拉調整寬度 */
+.layout {
+  --right-w: 33%;                      /* 預設仍是頁寬的 33%，拖拉後由 JS 覆寫成 px */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 20px minmax(0, var(--right-w));
+  gap: 0; align-items: start;
+  width: calc(100% - 32px); margin: 22px auto 0;
+}
+.left-col { min-width: 0; display: flex; flex-direction: column; gap: 20px; }
+.content { min-width: 0; }
+#scene { width: 100%; }
+
+/* 分隔線：平常低調，滑過或拖拉時亮起 */
+.splitter {
+  align-self: stretch; min-height: 180px; cursor: col-resize;
+  display: flex; align-items: center; justify-content: center;
+  touch-action: none; -webkit-user-select: none; user-select: none;
+}
+.splitter span {
+  width: 4px; height: 56px; border-radius: 4px;
+  background: rgba(255, 255, 255, .14); transition: background .15s, height .15s;
+}
+.splitter:hover span, .splitter:focus-visible span { background: rgba(120, 200, 255, .65); height: 90px; }
+.splitter:focus-visible { outline: none; }
+.layout.resizing { cursor: col-resize; }
+.layout.resizing .splitter span { background: rgba(120, 200, 255, .9); height: 100%; border-radius: 0; }
+.layout.resizing * { -webkit-user-select: none; user-select: none; }
+
+/* 窄螢幕改成上下排，分隔線收起來 */
+@media (max-width: 1100px) {
+  .layout { grid-template-columns: 1fr; gap: 20px; }
+  .splitter { display: none; }
+}
+#scene.enter .prov { animation: rise .6s cubic-bezier(.2, .8, .2, 1) both; }
+#scene.enter .prov:nth-child(2) { animation-delay: .12s; }
+#scene.enter .prov:nth-child(3) { animation-delay: .24s; }
+@keyframes rise { from { opacity: 0; transform: translateY(24px); } }
+
+.prov { margin-bottom: 26px; }
+.prov-title {
+  display: inline-flex; align-items: center; gap: 8px; margin-bottom: 12px;
+  padding: 6px 14px; border-radius: 999px; font-size: 16px;
+  background: var(--glass); border: 1px solid var(--glass-border); backdrop-filter: blur(10px);
+}
+.prov-title .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--pc, #94a3b8);
+                   box-shadow: 0 0 10px var(--pc, #94a3b8); }
+.panels { display: grid; gap: 16px; }
+
+.prov-error {
+  padding: 18px; border-radius: 18px; background: var(--glass); border: 1px dashed rgba(0, 0, 0, .2);
+  font-size: 14px; color: var(--muted);
+}
+.empty-msg { text-align: center; padding: 60px 0; font-size: 15px; color: var(--muted); }
+
+/* 倒數計時小藥丸 */
+.pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 10px; border-radius: 999px; font-size: 12px;
+  background: rgba(0, 0, 0, .28); color: #fff; font-variant-numeric: tabular-nums;
+}
+.pct { font-weight: 800; color: var(--c); font-variant-numeric: tabular-nums; }
+
+/* 底部說明 */
+.legend {
+  margin: 6px 0 30px;
+  padding: 12px 16px; border-radius: 16px; font-size: 13px; line-height: 1.6;
+  background: var(--glass); border: 1px solid var(--glass-border); backdrop-filter: blur(10px);
+  color: var(--muted);
+}
+.legend b { color: var(--text); }
+
+@media (max-width: 640px) {
+  .topbar { top: 8px; }
+  .switcher { width: 100%; order: 3; justify-content: space-between; }
+  .switcher button { flex: 1; justify-content: center; padding: 7px 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+                           transition-duration: .01ms !important; }
+}

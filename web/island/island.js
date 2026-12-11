@@ -1,0 +1,2207 @@
+// =============================================================
+//  3D 系統監控島（夜色浮島風格）
+//    中央一座「LLM 能量站」浮島：每個訂閱帳號一座能量槽，液面 = 剩餘額度
+//    外圍每個「系統別」一座浮島；每支 API 一棟膠囊建物，屋頂上有狀態燈；浮島之間用光軌連起來
+//    🟢 穩定發光　🟡 慢慢閃　🔴 快速閃 + 擴散警示圈；島緣色帶 = 該系統最嚴重的狀態
+//  資料來源：api-side.js 發出的 'monitors-data' 事件（不需要另外連線）
+// =============================================================
+
+(() => {
+// ---------- 世界尺寸（沿用政策島的數值） ----------
+// ISLE：島面放大倍率。只放大地面（廣場、步道、島緣、島距），人物與建物維持原尺寸，
+// 島上就多出空間給 AI 員工與居民。1.3 倍 ≈ 面積 1.7 倍、步道長 13.4（原 10.3）。
+const ISLE = 1.3;
+const R = 2.02 * ISLE;     // 六角島外接半徑
+const SPACING_DEFAULT = 3.05 * ISLE;
+let SPACING = SPACING_DEFAULT; // 格距（浮島之間留出空隙，與島同比例）。場景包可改：layout.spacing 是「相對於六角形外接半徑 R 的倍數」，1.0 ＝ 區域緊貼成一整片
+const RING = 1.72 * ISLE;  // 步道半徑（居民、AI 員工、資料封包都走這圈）
+const TOP = 1.55;          // 島面高度（浮在海面上）
+const WATER_Y = -0.18;     // 水面高度
+const SQ3 = Math.sqrt(3);
+
+// 島的擺放順序（axial 座標）：依序取用，拼成不規則但彼此相連的城市輪廓
+//（第 0 格是中央的能量站；正前方的格子排後面，才不會擋住能量站）
+const SLOTS = [[0, 0], [1, 0], [-1, 0], [1, -1], [0, -1], [-1, 1], [2, -1], [-2, 1], [0, 1],
+  [2, 0], [-2, 0], [1, -2], [-1, -1], [1, 1], [-1, 2], [2, -2], [-2, 2], [0, 2]];
+
+// 區域形狀：預設是六角形（浮島）；場景包宣告 layout.shape = 'rect' 時是矩形／方形（layout.plate = { w, d }，單位是 ISLE）。
+// 矩形的格子是直角網格（hub 在第 0 格，其餘依序往外擴），區域之間的距離是 layout.spacing 倍（1.0＝緊貼）。
+const RECT_SLOTS = [[0, 0], [1, 0], [-1, 0], [0, -1], [1, -1], [-1, -1], [2, 0], [-2, 0], [2, -1], [-2, -1],
+  [0, 1], [1, 1], [-1, 1], [0, -2], [1, -2], [-1, -2], [2, 1], [-2, 1]];
+let SHAPE = { type: 'hex' };
+function makeShape(layout) {
+  if (!layout || layout.shape !== 'rect') return { type: 'hex' };
+  const pw = Math.min(5, Math.max(2.6, (layout.plate && layout.plate.w) || 3.6)), pd = Math.min(5, Math.max(2.6, (layout.plate && layout.plate.d) || 3.6));
+  const hx = pw / 2 * ISLE, hz = pd / 2 * ISLE, inset = 0.45;       // inset：步道離區域邊緣的距離
+  return { type: 'rect', hx, hz, rx: hx - inset, rz: hz - inset, sp: Math.min(1.5, Math.max(1, layout.spacing || 1)) };
+}
+const plateRadius = () => SHAPE.type === 'rect' ? Math.hypot(SHAPE.hx, SHAPE.hz) : R;
+
+const PAL = {
+  coral: '#db6a41', ink: '#211d1d', cream: '#fff8f4', yellow: '#fcea8b', stone: '#c5b5a7', green: '#71806a',
+  glass: '#86a8a6', wood: '#b48560', teal: '#3e7c8c', plants: ['#9cc27a', '#8db86f', '#728f5f'],
+  pastel: ['#f2b5c6', '#58a6a6', '#6f7fb5'], wall: '#f4ebdd', roof: '#db6a41', eave: '#a34e34', win: '#a8c4c2'
+};
+const STATUS = { green: '#22c55e', yellow: '#f59e0b', red: '#ef4444', unknown: '#a8a29e', paused: '#a8a29e' };
+const ORDER = { red: 0, yellow: 1, green: 2, unknown: 3, paused: 4 };
+const LEVEL_TEXT = { green: '正常', yellow: '注意', red: '異常', unknown: '等待檢查', paused: '已暫停' };
+
+// 日夜 keyframes：分鐘、skyTop、horizon、sunColor、sunI、hemiSky、hemiGround、hemiI、night、water
+const KEYS = [
+  [0, '0b1633', '1b2c55', 'a9bcff', 0.9, '8fa6dc', '3d4660', 1.75, 1, '1e4466'],
+  [300, '0e1a3a', '22335f', 'b0c0ff', 0.9, '90a6dc', '3f4862', 1.75, 1, '214869'],
+  [360, '7f8fc4', 'f6c3a6', 'ffb48a', 1.3, 'f3c6b5', '6b5a5a', 1.1, .55, '8fb7c4'],
+  [450, 'a9d1ea', 'fbe6d3', 'ffe2c4', 2.4, 'eaf2f6', '8a7a68', 1.25, 0, '9fcfd6'],
+  [720, '9fd0ec', 'f4eee3', 'fff1de', 2.9, 'eef6fa', '8f8270', 1.35, 0, 'a9d8db'],
+  [960, 'a6cfe6', 'f8e7d2', 'ffe3c0', 2.5, 'f1efe8', '8a7a66', 1.25, 0, '9fcbd2'],
+  [1065, '8b8fc4', 'f7b98f', 'ff9f6a', 1.8, 'f6d2bc', '7d6660', 1.2, .3, '93a9bd'],
+  [1140, '3c4a86', 'c58f9e', 'ff9a7a', 1.2, 'b4b0dc', '585468', 1.45, .75, '4a6a96'],
+  [1260, '0d1937', '1e2f5a', 'b4c4ff', 0.95, '93aade', '404a64', 1.8, 1, '1f4567'],
+  [1440, '0b1633', '1b2c55', 'a9bcff', 0.9, '8fa6dc', '3d4660', 1.75, 1, '1e4466']
+];
+
+// 固定種子亂數：每次載入場景都一樣
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const hashStr = s => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.codePointAt(0), 16777619); return h >>> 0; };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+const wrap = document.getElementById('islandWrap');
+const stage = document.getElementById('islStage');
+const loading = document.getElementById('islLoading');
+const card = document.getElementById('islCard');
+
+function showError(msg) {
+  loading.classList.add('err');
+  loading.classList.remove('hide');
+  loading.innerHTML = `<div class="big">🌧️</div><div>3D 監控島載入失敗</div><small>${esc(msg)}</small>
+    <small>（可切換精簡表格繼續監看。安裝依賴並打包後可離線使用 3D。）</small>`;
+}
+
+// 一般 script（不是 module），所以直接雙擊開啟 HTML 時也能載入；Three.js 用動態 import 取得
+main().catch(e => {
+  console.error(e);
+  showError(e && e.message || String(e));
+});
+
+async function main() {
+  const THREE = await import('three');
+  const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
+  const { CSS2DRenderer, CSS2DObject } = await import('three/addons/renderers/CSS2DRenderer.js');
+  const { RoundedBoxGeometry } = await import('three/addons/geometries/RoundedBoxGeometry.js');
+  const BGU = await import('three/addons/utils/BufferGeometryUtils.js');
+
+  const isMobile = matchMedia('(max-width: 800px)').matches;
+
+  // ---------- 渲染器、相機、控制 ----------
+  const renderer = new THREE.WebGLRenderer({
+    antialias: devicePixelRatio < 1.75, alpha: true,   // 高 DPI 螢幕邊緣本來就細，不需要多重取樣抗鋸齒（省 GPU 與記憶體）
+    powerPreference: 'default',                         // 不強制筆電切到獨顯，更省電
+    stencil: false                      // 用不到，省一點頻寬給解析度
+  });
+  // 解析度：低起步，確認這台機器跑得動才往上加（見下方 autoQuality）。
+  // v1.18 反過來做——先給高解析度再等它降——結果一開始就卡，而且降檔要連續
+  // 十幾幀才會發生，使用者早就感覺到頓了。
+  const PR_MAX = Math.min(devicePixelRatio, isMobile ? 1.5 : 2);
+  const PR_MIN = 1;
+  let pixelRatio = Math.min(devicePixelRatio, 1.25);
+  let prCap = 2;        // 由畫質預設決定的上限
+  renderer.setPixelRatio(pixelRatio);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1;
+  // 8 和 16 在這些地面貼圖上肉眼幾乎看不出差別，但取樣次數差一倍
+  const MAX_ANISO = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  stage.appendChild(renderer.domElement);
+
+  // ---------- 畫質：環境光反射 ＋ 柔和光暈（手機不開光暈） ----------
+  const { RoomEnvironment } = await import('three/addons/environments/RoomEnvironment.js');
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  let composer = null, bloomPass = null;
+  if (!isMobile) {
+    try {
+      const { EffectComposer } = await import('three/addons/postprocessing/EffectComposer.js');
+      const { RenderPass } = await import('three/addons/postprocessing/RenderPass.js');
+      const { UnrealBloomPass } = await import('three/addons/postprocessing/UnrealBloomPass.js');
+      const { OutputPass } = await import('three/addons/postprocessing/OutputPass.js');
+      const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+      composer = new EffectComposer(renderer, rt);
+      composer.__passes = { RenderPass, UnrealBloomPass, OutputPass };
+    } catch (e) { console.warn('後製效果無法啟用：', e); composer = null; }
+  }
+
+  const labelRenderer = new CSS2DRenderer();
+  labelRenderer.domElement.className = 'isl-labels';
+  stage.appendChild(labelRenderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.Fog(0xf4eee3, 42, 150);
+  scene.environment = envTex;
+  if (composer) {
+    const { RenderPass, UnrealBloomPass, OutputPass } = composer.__passes;
+    composer.addPass(new RenderPass(scene, null));
+    // 光暈成本跟面積成正比：512² 是 256² 的四倍，而且和畫面解析度無關，
+    // 等於每台機器都要多付這筆。畫質提升有限，改回 256²。
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.42, 0.45, 1.4);
+    composer.addPass(bloomPass);
+    composer.addPass(new OutputPass());
+  }
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.3, 520);
+  if (composer) composer.passes[0].camera = camera;
+
+  // 視角範圍：從幾乎正俯視（6°）到幾乎貼著海平面（86°），比原本的 25°～70° 寬得多
+  const POLAR_MIN = THREE.MathUtils.degToRad(6);
+  const POLAR_MAX = THREE.MathUtils.degToRad(86);
+  const PAN_RADIUS = 110;        // 平移上限，避免把城市移出畫面找不回來
+
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.045;      // 越小越滑順（慣性拖得越久）
+  controls.rotateSpeed = 0.85;
+  controls.zoomSpeed = 0.9;
+  controls.panSpeed = 0.7;
+  controls.zoomToCursor = true;        // 滾輪往游標所在位置縮放
+  controls.enablePan = true;           // 右鍵／雙指可平移，看得到更多角度
+  controls.screenSpacePanning = false; // 平移沿著地面走，不會往天上飄
+  controls.minPolarAngle = POLAR_MIN;
+  controls.maxPolarAngle = POLAR_MAX;
+  controls.minDistance = 3;
+  controls.maxDistance = 170;
+  // 平移後把焦點拉回合理範圍，免得一路平移到看不見城市
+  controls.addEventListener('change', () => {
+    const t = controls.target;
+    const r = Math.hypot(t.x, t.z);
+    if (r > PAN_RADIUS) { const k = PAN_RADIUS / r; t.x *= k; t.z *= k; }
+    t.y = THREE.MathUtils.clamp(t.y, -4, 18);
+  });
+
+  // ---------- 島上的居民與主機（見 crew.js） ----------
+  // 上傳的人物模型（crew-model.js / crew-model-f.js 內嵌的 GLB）；失敗就用內建的 Q 版人物
+  const crewModels = {};
+  {
+    const b64 = { boy: window.CREW_MODEL_B64, girl: window.CREW_MODEL_F_B64 };
+    if (b64.boy || b64.girl) {
+      try {
+        const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+        const SkeletonUtils = await import('three/addons/utils/SkeletonUtils.js');
+        const loader = new GLTFLoader();
+        for (const [k, data] of Object.entries(b64)) {
+          if (!data) continue;
+          try {
+            const raw = atob(data);
+            const bin = new Uint8Array(raw.length);
+            for (let i = 0; i < raw.length; i++) bin[i] = raw.charCodeAt(i);
+            const gltf = await loader.parseAsync(bin.buffer, '');
+            crewModels[k] = { scene: gltf.scene, animations: gltf.animations, clone: SkeletonUtils.clone };
+          } catch (e) { console.warn(`人物模型（${k}）載入失敗：`, e); }
+        }
+      } catch (e) {
+        console.warn('人物模型載入失敗，改用內建人物：', e);
+      }
+    }
+  }
+  const life = window.createIslandLife(THREE, { CSS2DObject, TOP, ISLE, camera, cfg: window.WIDGET_CONFIG, models: crewModels });
+  let SCN = null;      // 目前的場景包（null＝原本的夜色浮島），見下方「場景包」與 applyScene
+
+  // ---------- 天空 ----------
+  const skyU = {
+    uTop: { value: new THREE.Color() }, uHorizon: { value: new THREE.Color() },
+    uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSun: { value: new THREE.Color() }, uNight: { value: 0 }
+  };
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(170, 32, 16), new THREE.ShaderMaterial({
+    uniforms: skyU, side: THREE.BackSide, depthWrite: false, fog: false,
+    vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
+    fragmentShader: `
+      uniform vec3 uTop, uHorizon, uSun, uSunDir; uniform float uNight; varying vec3 vDir;
+      float hash(vec3 p){ return fract(sin(dot(p, vec3(12.9898,78.233,45.164))) * 43758.5453); }
+      void main(){
+        vec3 d = normalize(vDir);
+        vec3 c = mix(uHorizon, uTop, smoothstep(-.02, .55, d.y));
+        c += uSun * pow(max(dot(d, normalize(uSunDir)), 0.), 18.) * .35;
+        float s = hash(floor(d * 180.));
+        if (s > .9965 && d.y > .05) c += vec3(1.) * uNight * (s - .9965) * 220.;
+        gl_FragColor = vec4(c, 1.);
+        #include <colorspace_fragment>
+      }`
+  }));
+  sky.renderOrder = -1;
+  scene.add(sky);
+
+  // ---------- 光 ----------
+  const hemi = new THREE.HemisphereLight(0xeef6fa, 0x8f8270, 1.3);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xfff1de, 2.8);
+  sun.castShadow = true;
+  // 4096² 每幀要光柵化 1670 萬個深度像素，2048² 只要 420 萬。
+  // 以目前的鏡頭距離和陰影範圍，2048 的邊緣銳利度已經夠。
+  sun.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
+  Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 22, bottom: -22, near: 1, far: 90 });
+  sun.shadow.bias = -0.0004;           // 原本 -0.0006，陰影貼得更close、少一點浮起感
+  sun.shadow.normalBias = 0.035;
+  sun.shadow.radius = 2.4;             // 原本 3，稍微收一點讓邊緣不要糊掉
+  scene.add(sun, sun.target);
+  const fill = new THREE.DirectionalLight(0xbfd6ff, 0.35);
+  fill.position.set(-20, 12, -10);
+  scene.add(fill);
+
+  // ---------- 水 ----------
+  const waterU = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
+    uShallow: { value: new THREE.Color('#a4d4da') }, uDeep: { value: new THREE.Color('#6fa9b8') },
+    uTime: { value: 0 }, uCenter: { value: new THREE.Vector2() }, uNight: { value: 0 },
+    uLand: { value: null }, uLandSize: { value: 300 }, uFlat: { value: 0 },    // uFlat = 1：場景包的平坦地面（不畫波光與淺灘）
+    uGTex: { value: null }, uGScale: { value: 0.12 }, uGTexOn: { value: 0 }   // 地面貼圖（場景包的柏油、木地板、草地…；灰階，乘在地面顏色上）
+  }]);
+  const waterMat = new THREE.ShaderMaterial({
+    uniforms: waterU, fog: true,
+    vertexShader: `
+      varying vec3 vW;
+      #include <fog_pars_vertex>
+      void main(){
+        vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz;
+        vec4 mvPosition = viewMatrix * w;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `
+      uniform vec3 uShallow, uDeep; uniform float uTime, uNight, uLandSize, uFlat, uGScale, uGTexOn; uniform vec2 uCenter; uniform sampler2D uLand, uGTex; varying vec3 vW;
+      #include <fog_pars_fragment>
+      void main(){
+        float d = clamp(length(vW.xz - uCenter) / 34., 0., 1.);
+        float w1 = sin(vW.x * .42 + uTime * .55) * sin(vW.z * .37 - uTime * .42);
+        float w2 = sin((vW.x - vW.z) * .9 + uTime * 1.1) * sin(vW.z * 1.3 + uTime * .7);
+        vec2 luv = vec2((vW.x / uLandSize) + .5, .5 - (vW.z / uLandSize));
+        vec4 lt = texture2D(uLand, luv);
+        float land = lt.r;
+        float tw = clamp(lt.g - lt.r, 0., 1.);  // 台灣輪廓（水下淺灘）
+        float deep = clamp(d * .85 + w1 * .06 - smoothstep(.04, .45, land) * .8, 0., 1.);
+        deep = max(deep, smoothstep(40., 120., length(vW.xz)) * .55); // 遠洋更深
+        vec3 c = mix(uShallow, uDeep, deep);
+        c = mix(c, uShallow * 1.07, smoothstep(.25, .6, land) * .6); // 海岸淺灘
+        vec3 shoal = mix(vec3(.83, .93, .85), vec3(.10, .30, .36), uNight);
+        c = mix(c, shoal, smoothstep(.2, .7, tw) * mix(.78, .55, uNight));   // 台灣淺灘
+        c = mix(c, mix(vec3(1.), vec3(.35, .9, .85), uNight), smoothstep(.15, .35, tw) * (1. - smoothstep(.35, .6, tw)) * mix(.35, .22, uNight)); // 淺灘邊緣
+        c += w2 > .93 ? vec3(.05) * (1. - uNight * .6) * (1. - uFlat) : vec3(0.);
+        vec3 flatC = mix(uShallow, uDeep, clamp(length(vW.xz - uCenter) / 110., 0., 1.) * .8);   // 平坦地面：中間亮、遠處略暗
+        vec3 gt = texture2D(uGTex, vW.xz * uGScale).rgb;
+        flatC *= mix(vec3(1.), gt * 2., uGTexOn * (1. - smoothstep(60., 140., length(vW.xz - uCenter))));   // 地面貼圖：越遠越淡，避免遠處出現重複的格紋
+        c = mix(c, flatC, uFlat);
+        gl_FragColor = vec4(c, 1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`
+  });
+  const water = new THREE.Mesh(new THREE.CircleGeometry(190, 96).rotateX(-Math.PI / 2), waterMat);
+  water.position.y = WATER_Y;
+  water.receiveShadow = false;
+  const blankTex = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+  blankTex.needsUpdate = true;
+  waterU.uGTex.value = blankTex;
+  scene.add(water);
+
+  // ---------- 共用幾何與材質（零件庫） ----------
+  const G = {
+    box: new THREE.BoxGeometry(1, 1, 1),
+    rbox: new RoundedBoxGeometry(1, 1, 1, 2, 0.12),
+    cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 14),
+    cone: new THREE.ConeGeometry(0.5, 1, 14),
+    sphere: new THREE.SphereGeometry(0.5, 16, 12),
+    ico: new THREE.IcosahedronGeometry(0.5, 1),
+    dome: new THREE.SphereGeometry(0.5, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2),
+    torus: new THREE.TorusGeometry(0.4, 0.1, 8, 20),
+    hip: new THREE.ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4),
+    prism: new THREE.CylinderGeometry(0.5, 0.5, 1, 3).rotateZ(Math.PI / 2).rotateY(Math.PI / 2)
+  };
+  // 合併前統一格式：非索引、只留 position / normal，之後加上顏色
+  const prepared = {};
+  for (const [k, g] of Object.entries(G)) {
+    const n = g.index ? g.toNonIndexed() : g.clone();
+    for (const name of Object.keys(n.attributes)) if (name !== 'position' && name !== 'normal') n.deleteAttribute(name);
+    prepared[k] = n;
+  }
+
+  const solidMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0 });
+  const glowMat = new THREE.MeshStandardMaterial({ color: '#fff3d6', emissive: '#ffc777', emissiveIntensity: 0, roughness: 0.6 });
+  // 青綠色玻璃燈帶（白天微亮、晚上很亮）
+  const tealMat = new THREE.MeshStandardMaterial({ color: '#9ff5e6', emissive: '#3ff0d2', emissiveIntensity: 0.6, roughness: 0.25, metalness: 0.1 });
+
+  // 場景包用的彩色發光材質（零件的 isGlow 參數：true＝暖黃、'teal'＝青綠，或下面這些名字）。亮度跟著夜色，見 applyTime
+  const GLOW_COLORS = { amber: '#ffb454', orange: '#ff8a3d', pink: '#ff5fa8', blue: '#58a6ff', red: '#ff4d4d', green: '#4ade80', white: '#ffffff', violet: '#a78bfa', cyan: '#4fe3ff', yellow: '#ffe066' };
+  const glowMats = {};
+  const glowMatOf = name => glowMats[name] || (GLOW_COLORS[name]
+    ? (glowMats[name] = new THREE.MeshStandardMaterial({ color: GLOW_COLORS[name], emissive: GLOW_COLORS[name], emissiveIntensity: 0.6, roughness: 0.5 }))
+    : glowMat);
+
+  // 零件收集器：只記錄 {kind, matrix, color}，最後合併成少量 draw call
+  function makeKit(rnd) {
+    const solid = [], buckets = {};      // buckets：發光通道名稱 → 零件
+    const tmp = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    function put(base, kind, p, s, rotY = 0, color = PAL.wall, isGlow = false) {
+      const j = 1 + (rnd() - 0.5) * 0.0144; // 1 ± 0.0072，防 z-fighting
+      e.set(0, rotY, 0); q.setFromEuler(e);
+      tmp.compose(new THREE.Vector3(...p), q, new THREE.Vector3(s[0] * j, s[1] * j, s[2] * j));
+      const m = base ? base.clone().multiply(tmp) : tmp.clone();
+      if (!prepared[kind]) throw new Error('未知的零件：' + kind);
+      if (!isGlow) solid.push({ kind, m, color });
+      else (buckets[isGlow === true ? 'glow' : isGlow] ||= []).push({ kind, m, color });
+    }
+    function build() {
+      const toGeo = (items, colored) => {
+        if (!items.length) return null;
+        const c = new THREE.Color();
+        const geos = items.map(it => {
+          const g = prepared[it.kind].clone().applyMatrix4(it.m);
+          if (colored) {
+            c.set(it.color);
+            const n = g.attributes.position.count, arr = new Float32Array(n * 3);
+            for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
+            g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+          }
+          return g;
+        });
+        const merged = BGU.mergeGeometries(geos, false);
+        geos.forEach(g => g.dispose());
+        return merged;
+      };
+      const out = new THREE.Group();
+      const sg = toGeo(solid, true);
+      if (sg) { const m = new THREE.Mesh(sg, solidMat); m.castShadow = m.receiveShadow = true; out.add(m); }
+      for (const [name, items] of Object.entries(buckets)) {
+        const g = toGeo(items, false);
+        if (g) out.add(new THREE.Mesh(g, name === 'teal' ? tealMat : name === 'glow' ? glowMat : glowMatOf(name)));
+      }
+      return out;
+    }
+    return { put, build };
+  }
+
+  // ---------- 建物造型：白色膠囊建物＋青綠玻璃燈帶（單位空間：底面 ±0.5，正面朝 +z；回傳高度） ----------
+  // 每支 API 依名稱固定挑一種，讓同一支 API 每次都長一樣
+  const SHELL = '#e3e8ea', SHELL2 = '#d3dade', TRIM = '#2c3440', METAL = '#8c96a3';
+  const ARCH = [
+    // 0 橫向膠囊屋
+    (P, B) => {
+      P(B, 'rbox', [0, 0.05, 0], [0.96, 0.1, 0.78], 0, TRIM);
+      P(B, 'rbox', [0, 0.36, 0], [0.9, 0.56, 0.72], 0, SHELL);
+      P(B, 'rbox', [0, 0.67, 0], [0.74, 0.1, 0.58], 0, SHELL2);
+      P(B, 'box', [0, 0.38, 0.362], [0.7, 0.13, 0.02], 0, '', 'teal');           // 前方燈帶
+      for (const s of [-1, 1]) P(B, 'box', [s * 0.452, 0.38, 0], [0.02, 0.13, 0.5], 0, '', 'teal');
+      P(B, 'box', [0.28, 0.2, 0.364], [0.16, 0.26, 0.02], 0, TRIM);             // 門
+      P(B, 'cyl', [-0.22, 0.76, -0.1], [0.14, 0.08, 0.14], 0, METAL);            // 風扇座
+      return 0.78;
+    },
+    // 1 圓頂艙
+    (P, B) => {
+      P(B, 'cyl', [0, 0.05, 0], [0.92, 0.1, 0.92], 0, TRIM);
+      P(B, 'cyl', [0, 0.27, 0], [0.84, 0.36, 0.84], 0, SHELL);
+      P(B, 'torus', [0, 0.36, 0], [1.04, 1.04, 0.9], 0, '', 'teal');            // 環形燈帶
+      P(B, 'dome', [0, 0.45, 0], [0.8, 0.62, 0.8], 0, SHELL2);
+      P(B, 'cyl', [0, 0.78, 0], [0.12, 0.06, 0.12], 0, METAL);
+      P(B, 'box', [0, 0.2, 0.42], [0.18, 0.24, 0.02], 0, TRIM);
+      return 0.84;
+    },
+    // 2 雙層模組
+    (P, B) => {
+      P(B, 'rbox', [0, 0.05, 0], [0.94, 0.1, 0.74], 0, TRIM);
+      P(B, 'rbox', [0, 0.3, 0], [0.88, 0.42, 0.68], 0, SHELL);
+      P(B, 'rbox', [-0.12, 0.66, -0.04], [0.58, 0.34, 0.52], 0, SHELL2);
+      P(B, 'box', [0, 0.32, 0.342], [0.72, 0.1, 0.02], 0, '', 'teal');
+      P(B, 'box', [-0.12, 0.68, 0.222], [0.42, 0.09, 0.02], 0, '', 'teal');
+      P(B, 'rbox', [0.3, 0.55, 0.1], [0.18, 0.08, 0.18], 0, METAL);
+      return 0.86;
+    },
+    // 3 機房塔
+    (P, B) => {
+      P(B, 'rbox', [0, 0.05, 0], [0.8, 0.1, 0.8], 0, TRIM);
+      P(B, 'rbox', [0, 0.52, 0], [0.62, 0.94, 0.62], 0, SHELL);
+      for (let i = 0; i < 3; i++) P(B, 'box', [0, 0.26 + i * 0.26, 0.312], [0.46, 0.06, 0.02], 0, '', 'teal');
+      P(B, 'rbox', [0, 1.02, 0], [0.5, 0.08, 0.5], 0, SHELL2);
+      P(B, 'cyl', [0.16, 1.14, 0.12], [0.02, 0.2, 0.02], 0, TRIM);              // 天線
+      return 1.08;
+    }
+  ];
+
+  // 島中央的「系統核心」：圓台＋發光玻璃柱
+  function buildHQ(P, B) {
+    P(B, 'cyl', [0, 0.06, 0], [1.15, 0.12, 1.15], 0, TRIM);
+    P(B, 'cyl', [0, 0.28, 0], [1.0, 0.34, 1.0], 0, SHELL);
+    P(B, 'torus', [0, 0.36, 0], [1.22, 1.22, 0.8], 0, '', 'teal');
+    P(B, 'cyl', [0, 0.55, 0], [0.78, 0.2, 0.78], 0, SHELL2);
+    P(B, 'cyl', [0, 0.92, 0], [0.34, 0.56, 0.34], 0, '#2b4652');               // 深色玻璃柱
+    P(B, 'cyl', [0, 0.92, 0], [0.1, 0.5, 0.1], 0, '', 'teal');               // 發光核心
+    P(B, 'cyl', [0, 1.22, 0], [0.42, 0.06, 0.42], 0, METAL);
+    for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + Math.PI / 4; P(B, 'box', [Math.cos(a) * 0.2, 0.92, Math.sin(a) * 0.2], [0.03, 0.56, 0.03], a, METAL); }
+    P(B, 'box', [0, 0.22, 0.5], [0.24, 0.26, 0.02], 0, TRIM);
+  }
+
+  // ---------- 地面貼圖（磚紋／斑點／條紋） ----------
+  function groundTexture(kind, base, rnd) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+    const g = cv.getContext('2d');
+    g.fillStyle = base; g.fillRect(0, 0, 256, 256);
+    if (typeof kind === 'function') {       // 場景包自己畫（木地板、磁磚、柏油…），在 256×256 的畫布上
+      kind(g, rnd, base);
+    } else if (kind === 0) {
+      g.strokeStyle = 'rgba(120,90,60,.13)'; g.lineWidth = 3;
+      for (let y = 0; y < 256; y += 32) {
+        g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke();
+        for (let x = (y / 32) % 2 ? 32 : 0; x < 256; x += 64) { g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + 32); g.stroke(); }
+      }
+    } else if (kind === 1) {
+      for (let i = 0; i < 260; i++) {
+        g.fillStyle = `rgba(${rnd() < .5 ? '110,140,80' : '150,120,90'},${0.08 + rnd() * 0.12})`;
+        g.beginPath(); g.arc(rnd() * 256, rnd() * 256, 2 + rnd() * 6, 0, Math.PI * 2); g.fill();
+      }
+    } else if (kind === 3) { // 草地：細碎的草叢與花點
+      for (let i = 0; i < 900; i++) {
+        const l = 30 + rnd() * 25;
+        g.fillStyle = `hsla(${95 + rnd() * 30},${35 + rnd() * 25}%,${l}%,${0.25 + rnd() * 0.35})`;
+        g.fillRect(rnd() * 256, rnd() * 256, 2 + rnd() * 3, 4 + rnd() * 6);
+      }
+      for (let i = 0; i < 40; i++) {
+        g.fillStyle = ['rgba(255,240,245,.8)', 'rgba(255,220,120,.7)', 'rgba(250,180,200,.75)'][i % 3];
+        g.beginPath(); g.arc(rnd() * 256, rnd() * 256, 1.5 + rnd() * 1.5, 0, Math.PI * 2); g.fill();
+      }
+    } else if (kind === 4) { // 石板廣場
+      g.strokeStyle = 'rgba(70,70,80,.22)'; g.lineWidth = 2;
+      for (let y = 0; y < 256; y += 28) for (let x = (y / 28) % 2 ? -18 : 0; x < 256; x += 36) {
+        g.fillStyle = `rgba(${200 + rnd() * 30},${195 + rnd() * 25},${185 + rnd() * 20},.35)`;
+        g.fillRect(x + 1, y + 1, 34, 26); g.strokeRect(x + 1, y + 1, 34, 26);
+      }
+    } else {
+      g.fillStyle = 'rgba(255,255,255,.18)';
+      for (let x = 0; x < 256; x += 32) g.fillRect(x, 0, 14, 256);
+    }
+    const t = new THREE.CanvasTexture(cv);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = MAX_ANISO;          // 斜看地面時的貼圖清晰度
+    t.generateMipmaps = true;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    return t;
+  }
+  const GRASS = ['#5f8f4c', '#679653', '#5a8a4a', '#6c9a56', '#628f50', '#5c8c52'];
+  const grassTex = GRASS.map((c, i) => groundTexture(3, c, mulberry32(77 + i)));
+  const paveTex = groundTexture(4, '#c9c3b8', mulberry32(91));
+  const pathTex = groundTexture(0, '#b9b1a4', mulberry32(93));
+  // 目前使用的島面貼圖（場景包可換）：top 依島的順序輪流用
+  let padTex = { top: grassTex, pave: paveTex, path: pathTex };
+
+  // 狀態燈用的光暈貼圖
+  const haloTex = (() => {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    const g = cv.getContext('2d');
+    const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.35, 'rgba(255,255,255,.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+  })();
+
+  // ---------- 遠景：雲、遠山 ----------
+  const rndScene = mulberry32(20261105);
+  const clouds = new THREE.Group();
+  const cloudMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, transparent: true, opacity: 0.92 });
+  for (let i = 0; i < 12; i++) {
+    const c = new THREE.Group();
+    const n = 3 + Math.floor(rndScene() * 4);
+    for (let k = 0; k < n; k++) {
+      const s = new THREE.Mesh(G.sphere, cloudMat);
+      const sc = 1.6 + rndScene() * 1.8;
+      s.scale.set(sc * 1.4, sc * 0.8, sc);
+      s.position.set(k * 1.5 - n * 0.7, rndScene() * 0.6, rndScene() * 1.2);
+      c.add(s);
+    }
+    c.position.set(-80 + rndScene() * 160, 14 + rndScene() * 10, -70 + rndScene() * 60);
+    c.userData.speed = 0.4 + rndScene() * 0.5;
+    clouds.add(c);
+  }
+  scene.add(clouds);
+
+  // 外圍的東亞海陸地形（見 geo.js）
+  const terrain = window.createAsiaTerrain(THREE, { WATER_Y, CSS2DObject });
+  scene.add(terrain.mesh, terrain.labels);
+  terrain.mesh.material.envMapIntensity = 0.15;
+  waterU.uLand.value = terrain.shallowTex;
+  waterU.uLandSize.value = terrain.size;
+
+  // ---------- 城市（依資料重建） ----------
+  let city = null;               // { group, islands: Map(sys -> island), center, radius, beacons, packets }
+  let structureKey = '';
+  let data = [];
+  const pickables = [];
+  let selected = null;           // { type: 'island'|'api'|'crew'|'server'|'hub'|'agent', sys, id }
+  let agentsMeta = {};           // 最近一次的 AI 員工資料（web/agents.js）
+  let showPackets = true;
+
+  const axialToWorld = (q, r) => SHAPE.type === 'rect'
+    ? new THREE.Vector3(q * 2 * SHAPE.hx * SHAPE.sp, 0, r * 2 * SHAPE.hz * SHAPE.sp)
+    : new THREE.Vector3(SQ3 * SPACING * (q + r / 2), 0, 1.5 * SPACING * r);
+  const slotList = () => SHAPE.type === 'rect' ? RECT_SLOTS : SLOTS;
+  const sysOf = m => m.system || '未分類';
+  const worstOf = list => list.reduce((w, m) => (ORDER[m.level] ?? 5) < (ORDER[w] ?? 5) ? m.level : w, 'paused');
+
+  function groupData(list) {
+    const systems = [...new Set(list.map(sysOf))];
+    return systems.map(name => ({ name, apis: list.filter(m => sysOf(m) === name) }));
+  }
+
+  function disposeCity() {
+    if (!city) return;
+    city.group.traverse(o => {
+      if (o.isCSS2DObject && o.element) o.element.remove();
+      if (o.geometry && !Object.values(G).includes(o.geometry) && !o.geometry.userData.shared) o.geometry.dispose();
+      if (o.material && !o.material.userData.shared && o.material !== solidMat && o.material !== glowMat && o.material !== waterMat) {
+        if (o.material.map && o.material.map !== haloTex && !o.material.map.userData.shared) o.material.map.dispose();
+        o.material.dispose();
+      }
+    });
+    life.clear();
+    scene.remove(city.group);
+    pickables.length = 0;
+    city = null;
+  }
+
+  // ---------- 把重複的小物件合併成 InstancedMesh ----------
+  // 島上大量裝飾（同款方塊 120 個、樹幹 15 個…）幾何體與材質完全相同，只有位置不同。
+  // 原本每個都是一次繪製呼叫；合併後同一款只要一次。
+  // 只處理「不透明、不自體發光、沒有子物件、不是點選用的隱形盒」的靜態裝飾，
+  // 會變色或淡入淡出的（狀態燈、信標、光環、雲）一律跳過，免得動畫失效。
+  // 能不能合併成 instance，前提是「材質是同一個實例」。
+  // 這個場景有 771 個靜態網格卻用了 347 個材質——外觀相同但各自 new 了一份。
+  // 先把外觀相同的靜態材質收斂成同一個實例，instancing 才有東西可合併。
+  // 幾何體同理：48 個一模一樣的方塊各自 new 了一份 BoxGeometry，
+  // uuid 不同就併不起來。依「類型＋建構參數」收斂成同一份。
+  const geoPool = new Map();
+  function canonGeometry(g) {
+    if (!g || !g.parameters) return g;           // 合併過的自訂幾何沒有 parameters，跳過
+    const key = g.type + '|' + JSON.stringify(g.parameters);
+    const hit = geoPool.get(key);
+    if (hit && hit !== g) { g.dispose(); return hit; }
+    geoPool.set(key, g);
+    g.userData.shared = true;
+    return g;
+  }
+
+  const matPool = new Map();
+  function canonMaterial(m) {
+    const key = [m.type, m.color && m.color.getHexString(), m.roughness, m.metalness,
+      m.flatShading, m.side, m.vertexColors, m.map && m.map.uuid, m.envMapIntensity,
+      m.polygonOffset, m.polygonOffsetFactor].join('|');
+    const hit = matPool.get(key);
+    if (hit) return hit;
+    matPool.set(key, m);
+    m.userData.shared = true;
+    return m;
+  }
+
+  const instanceable = o => {
+    if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh) return false;
+    if (o.children.length) return false;
+    const m = o.material;
+    if (!m || Array.isArray(m) || m.transparent || m.visible === false) return false;
+    if (m.emissive && m.emissiveIntensity > 0 &&
+        (m.emissive.r > 0.01 || m.emissive.g > 0.01 || m.emissive.b > 0.01)) return false;
+    if (o.userData && o.userData.noInstance) return false;
+    if (pickables.includes(o)) return false;
+    return true;
+  };
+
+  function instanceStatics(root) {
+    root.updateMatrixWorld(true);
+    root.traverse(o => {
+      if (!instanceable(o)) return;
+      o.material = canonMaterial(o.material);
+      o.geometry = canonGeometry(o.geometry);
+    });
+    const buckets = new Map();
+    root.traverse(o => {
+      if (!instanceable(o)) return;
+      const key = o.geometry.uuid + '|' + o.material.uuid;
+      let b = buckets.get(key);
+      if (!b) buckets.set(key, b = []);
+      b.push(o);
+    });
+    const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+    const m4 = new THREE.Matrix4();
+    let saved = 0;
+    for (const list of buckets.values()) {
+      if (list.length < 4) continue;              // 數量太少不值得
+      const first = list[0];
+      const im = new THREE.InstancedMesh(first.geometry, first.material, list.length);
+      im.castShadow = first.castShadow;
+      im.receiveShadow = first.receiveShadow;
+      im.userData.shared = true;                  // disposeCity 不要釋放共用的幾何與材質
+      list.forEach((o, i) => {
+        m4.copy(inv).multiply(o.matrixWorld);
+        im.setMatrixAt(i, m4);
+        o.removeFromParent();
+      });
+      im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingSphere();
+      root.add(im);
+      saved += list.length - 1;
+    }
+    return saved;
+  }
+
+  // 島上的格子：交錯排列、避開中央系統塔
+  function layoutCells(n) {
+    const rect = SHAPE.type === 'rect';
+    for (const size of [0.62, 0.56, 0.5, 0.46, 0.42, 0.38]) {
+      const cells = [];
+      const rowH = size * 0.92;
+      for (let row = -6; row <= 6; row++) {
+        const z = row * rowH;
+        const off = (row & 1) ? size / 2 : 0;
+        for (let col = -7; col <= 7; col++) {
+          const x = col * size + off;
+          if (rect) {     // 矩形區域：只要落在步道內側、避開系統塔與主機
+            if (Math.abs(x) > SHAPE.rx - 0.3 - size * 0.4 || Math.abs(z) > SHAPE.rz - 0.3 - size * 0.4) continue;
+          } else if (Math.hypot(x, z) > 1.36 * ISLE - size * 0.45) continue;
+          if (Math.hypot(x, z + 0.58) < 0.62 + size * 0.45) continue; // 系統塔
+          if (Math.hypot(x, z - (rect ? SHAPE.rz - 0.62 : 1.3 * ISLE)) < 0.34 + size * 0.45) continue;  // 主機
+          cells.push([x, z]);
+        }
+      }
+      if (cells.length >= n) {
+        // 越靠前（+z，面向鏡頭）越先放
+        cells.sort((a, b) => (b[1] - a[1]) || (Math.abs(a[0]) - Math.abs(b[0])));
+        return { size, cells: cells.slice(0, n) };
+      }
+    }
+    return { size: 0.36, cells: Array.from({ length: n }, (_, i) => [Math.cos(i) * 1.0, Math.sin(i) * 1.0]) };
+  }
+
+  // ---------- 浮島的岩石底座：上面是六角形，往下收成不規則的岩錐 ----------
+  const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, flatShading: true });
+  const hexDist = (x, z) => { // 六角形（頂點朝 ±z）在這個方向的邊界距離
+    const th = Math.atan2(-z, x);
+    const phi = ((th % (Math.PI / 3)) + Math.PI / 3) % (Math.PI / 3);
+    return (R * Math.cos(Math.PI / 6)) / Math.cos(Math.min(phi, Math.PI / 3 - phi));
+  };
+  function rockUnderside(rnd, depth) {
+    const RAD = 30, H = 7;
+    const geo = new THREE.CylinderGeometry(1, 1, 1, RAD, H, false);
+    const pos = geo.attributes.position;
+    const col = new Float32Array(pos.count * 3);
+    const c = new THREE.Color(), top = new THREE.Color('#5b4a3a'), mid = new THREE.Color('#5d6670'), low = new THREE.Color('#3a4352');
+    const bumps = Array.from({ length: 9 }, () => [rnd() * Math.PI * 2, 0.6 + rnd() * 0.7, rnd() * 0.25]);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      const t = 0.5 - y;                       // 0 = 頂、1 = 底
+      const a = Math.atan2(z, x);
+      let r = Math.hypot(x, z) < 1e-4 ? 0 : 1;
+      const edge = hexDist(Math.cos(a), Math.sin(a)) * 0.995;
+      let k = 1 - Math.pow(t, 0.9) * 0.82;      // 往下收
+      for (const [ba, bf, bs] of bumps) k += Math.cos((a - ba) * 3 * bf) * bs * t * 0.35;
+      k += (rnd() - 0.5) * 0.12 * t;
+      const yy = -t * depth * (1 + (rnd() - 0.5) * 0.18 * t);
+      const rr = r * edge * Math.max(0.05, k);
+      pos.setXYZ(i, Math.cos(a) * rr, t < 0.02 ? 0 : yy, Math.sin(a) * rr);
+      if (t < 0.12) c.copy(top); else c.copy(mid).lerp(low, Math.min(1, (t - 0.12) / 0.8));
+      c.offsetHSL(0, 0, (rnd() - 0.5) * 0.06);
+      col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, rockMat);
+    m.castShadow = false; m.receiveShadow = true;
+    return m;
+  }
+
+  // 夜晚路燈下的光池、浮島底下的青光（亮度跟著夜色）
+  // ---------- 螢火蟲：入夜後在每座島上飄的小光點 ----------
+  // 每座島一個 Points（一次繪製），位置的飄動全在著色器裡算，CPU 不用每幀更新
+  const fireflyU = { uTime: { value: 0 }, uNight: { value: 0 }, uScale: { value: 300 } };
+  const fireflyMat = new THREE.ShaderMaterial({
+    uniforms: fireflyU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+    vertexShader: `
+      attribute vec4 aSeed; uniform float uTime, uScale; varying float vA;
+      void main() {
+        vec3 p = position;
+        float t = uTime * (.25 + aSeed.x * .35) + aSeed.y * 6.283;
+        p.x += sin(t) * .22 + sin(t * 2.3 + aSeed.z * 5.) * .07;
+        p.z += cos(t * .8 + aSeed.z * 6.283) * .22;
+        p.y += sin(t * 1.7 + aSeed.w * 6.283) * .12;
+        vec4 mv = modelViewMatrix * vec4(p, 1.);
+        gl_Position = projectionMatrix * mv;
+        vA = .35 + .65 * pow(.5 + .5 * sin(uTime * (1.2 + aSeed.w * 2.) + aSeed.x * 40.), 2.);   // 一明一滅
+        gl_PointSize = clamp(uScale * (.035 + aSeed.z * .03) / -mv.z, 1., 14.);
+      }`,
+    fragmentShader: `
+      uniform float uNight; varying float vA;
+      void main() {
+        float d = length(gl_PointCoord - .5);
+        float a = smoothstep(.5, .0, d);
+        gl_FragColor = vec4(vec3(1., .93, .55) * (a * a * 1.6), a * vA * uNight);
+      }`
+  });
+  function addFireflies(parent, rnd, n = 22) {
+    const pos = new Float32Array(n * 3), seed = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      const a = rnd() * Math.PI * 2, r = (0.6 + Math.sqrt(rnd()) * 2.3) * ISLE;
+      pos[i * 3] = Math.cos(a) * r; pos[i * 3 + 1] = TOP + 0.18 + rnd() * 1.1; pos[i * 3 + 2] = Math.sin(a) * r;
+      for (let k = 0; k < 4; k++) seed[i * 4 + k] = rnd();
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 4));
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, TOP + 0.7, 0), 3.6 * ISLE);   // 飄動範圍算進去，才不會被誤判成在畫面外
+    const pts = new THREE.Points(g, fireflyMat);
+    pts.renderOrder = 3;
+    parent.add(pts);
+    return pts;
+  }
+
+  const nightSprites = [];
+  function nightGlow(color, size, opacity, pos, parent, flat = false) {
+    const mat = new THREE.SpriteMaterial({ map: haloTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 });
+    let o;
+    if (flat) {
+      o = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ map: haloTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 }));
+    } else o = new THREE.Sprite(mat);
+    o.scale.set(size, flat ? 1 : size, size);
+    o.position.copy(pos);
+    o.renderOrder = 2;
+    parent.add(o);
+    nightSprites.push({ o, base: opacity, day: flat ? 0.15 : 0.35 });
+    return o;
+  }
+
+  // 光軌（浮島之間的連線）：流動的發光虛線
+  const linkMats = [];
+  function makeLink(from, to, lift, color, radius = 0.028) {
+    const mid = from.clone().lerp(to, 0.5); mid.y += lift;
+    const curve = new THREE.QuadraticBezierCurve3(from, mid, to);
+    const len = curve.getLength();
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      uniforms: { uTime: { value: 0 }, uLen: { value: len }, uColor: { value: new THREE.Color(color) }, uNight: { value: 0 } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
+      fragmentShader: `uniform float uTime, uLen, uNight; uniform vec3 uColor; varying vec2 vUv;
+        void main(){ float u = vUv.x * uLen * 2.2 - uTime * 1.6; float dash = smoothstep(.15,.3,fract(u)) * (1. - smoothstep(.55,.7,fract(u)));
+          float a = (.28 + dash * .72) * smoothstep(0.,.04,vUv.x) * (1. - smoothstep(.96,1.,vUv.x));
+          gl_FragColor = vec4(uColor * (1.3 + uNight * 1.5), a * (.55 + uNight * .45)); }`
+    });
+    linkMats.push(mat);
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 48, radius, 6, false), mat);
+    tube.renderOrder = 3;
+    return { tube, curve, mat };
+  }
+
+  // ---------- 場景包（外觀換皮：咖啡廳、辦公室…；預設 SCN = null 就是原本的夜色浮島） ----------
+  // 場景包放在 web/island/scenes/*.js，向 window.IslandScenes 註冊。每個掛鉤出錯都會退回預設外觀，不會讓整座島蓋不起來。
+  // H：場景包建造時可以用的工具
+  const canvasTex = (draw, size = 256) => {
+    const cv = document.createElement('canvas'); cv.width = cv.height = size;
+    draw(cv.getContext('2d'), size);
+    const t = new THREE.CanvasTexture(cv);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO;
+    return t;
+  };
+  // SHAPE：目前區域形狀（{ type:'hex' } 或 { type:'rect', hx, hz, rx, rz }：hx／hz＝半寬／半深，rx／rz＝步道的半寬／半深）；ring(t)：步道上第 t 圈位置（相對區域中心）
+  const H = { THREE, G, TOP, ISLE, R, RING, WATER_Y, PAL, STATUS, mulberry32, hashStr, nightGlow, canvasTex, haloTex, SQ3, SHAPE, ring: t => life.ringPoint(t) };
+  function decorate(kit, isl, rnd, idx, isHub) {
+    if (SCN && SCN.decorate) {
+      try { SCN.decorate(kit.put, isl, rnd, idx, isHub, H); return; } catch (e) { console.warn('[場景] 裝飾失敗，改用預設：', e); }
+    }
+    if (SHAPE.type === 'rect') decorateRimRect(kit, isl, rnd, idx, isHub); else decorateRim(kit, isl, rnd, idx, isHub);
+  }
+  // 矩形區域的預設島緣：四個角落各一根路燈，前方留給主機（場景包通常會自己做 decorate）
+  function decorateRimRect(kit, isl, rnd, idx, isHub) {
+    const { hx, hz } = SHAPE;
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const lx = sx * (hx - 0.22), lz = sz * (hz - 0.22);
+      kit.put(null, 'cyl', [lx, TOP + 0.03, lz], [0.09, 0.06, 0.09], 0, TRIM);
+      kit.put(null, 'cyl', [lx, TOP + 0.26, lz], [0.03, 0.46, 0.03], 0, '#3a4250');
+      kit.put(null, 'cyl', [lx, TOP + 0.53, lz], [0.09, 0.03, 0.09], 0, '#3a4250');
+      kit.put(null, 'box', [lx, TOP + 0.46, lz], [0.08, 0.1, 0.08], 0, '', true);
+      nightGlow('#ffc777', 0.36, 0.6, new THREE.Vector3(lx, TOP + 0.46, lz), isl);
+    }
+  }
+  // 每支 API 的建築：場景包提供 apiArch（陣列，依名稱固定挑一種）；失敗就退回預設膠囊建物
+  function putApiBuilding(put, base, m, rnd) {
+    const list = SCN && SCN.apiArch && SCN.apiArch.length ? SCN.apiArch : ARCH;
+    const fn = list[hashStr(m.name) % list.length];
+    try { return fn(put, base, mulberry32(hashStr(m.id || m.name)), H) || 1; }
+    catch (e) { console.warn('[場景] API 建築失敗，改用預設：', e); return ARCH[hashStr(m.name) % ARCH.length](put, base) || 1; }
+  }
+  function putCore(put, base) {
+    if (SCN && SCN.core) { try { SCN.core(put, base, H); return; } catch (e) { console.warn('[場景] 系統核心失敗，改用預設：', e); } }
+    buildHQ(put, base);
+  }
+
+  // ---------- 中央的 LLM 能量站 ----------
+  const TANK_COLORS = [['claude', '#ffae3b'], ['codex', '#2fe3bf'], ['gpt', '#2fe3bf'], ['grok', '#b48cff'], ['gemini', '#6aa8ff'], ['ollama', '#f4f4f4'], ['copilot', '#7ee081']];
+  const tankColor = (p, i) => {
+    const k = `${p.type || ''} ${p.id || ''} ${p.name || ''}`.toLowerCase();
+    const hit = TANK_COLORS.find(([n]) => k.includes(n));
+    return hit ? hit[1] : ['#ffae3b', '#2fe3bf', '#b48cff', '#6aa8ff'][i % 4];
+  };
+  let usage = window.__usageData || [];
+  function buildHub(group, pos) {
+    const hub = new THREE.Group();
+    hub.position.copy(pos);
+    group.add(hub);
+    const rnd = mulberry32(5150);
+    const kit = makeKit(rnd);
+    // 島面：石板廣場＋外圈草地
+    addIslandTop(hub, pos, 0, rnd, true);
+    // 能量站本體（場景包可整個換掉：SCN.hub.body(put, B, H)）
+    const HC = (SCN && SCN.hub) || {};
+    const B = new THREE.Matrix4().compose(new THREE.Vector3(0, TOP, -0.45), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1));
+    const defaultHubBody = () => {
+      kit.put(B, 'cyl', [0, 0.08, 0], [1.7, 0.16, 1.7], 0, TRIM);
+      kit.put(B, 'cyl', [0, 0.42, 0], [1.5, 0.56, 1.5], 0, SHELL);
+      kit.put(B, 'torus', [0, 0.52, 0], [1.86, 1.86, 1.2], 0, '', 'teal');
+      kit.put(B, 'cyl', [0, 0.8, 0], [1.2, 0.22, 1.2], 0, SHELL2);
+      kit.put(B, 'dome', [0, 0.9, 0], [1.1, 0.7, 1.1], 0, '#c9d1d6');
+      kit.put(B, 'torus', [0, 0.95, 0], [1.16, 1.16, 0.7], 0, '', 'teal');
+      kit.put(B, 'cyl', [0, 1.34, 0], [0.5, 0.12, 0.5], 0, METAL);
+      for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; kit.put(B, 'box', [Math.cos(a) * 0.62, 0.42, Math.sin(a) * 0.62 * 1], [0.06, 0.5, 0.06], -a, METAL); }
+      kit.put(B, 'rbox', [0, 0.32, 0.74], [0.42, 0.42, 0.1], 0, TRIM);           // 大門
+      kit.put(B, 'box', [0, 0.32, 0.795], [0.32, 0.32, 0.01], 0, '', 'teal');
+    };
+    if (HC.body) { try { HC.body(kit.put, B, H); } catch (e) { console.warn('[場景] 能量站外觀失敗，改用預設：', e); defaultHubBody(); } } else defaultHubBody();
+    // 頂上的能量核心（玻璃柱＋旋轉光環）
+    const coreMat = new THREE.MeshStandardMaterial({ color: HC.coreColor || '#7ff0dc', emissive: HC.coreEmissive || '#2fe3bf', emissiveIntensity: 1.0, transparent: true, opacity: 0.9, roughness: 0.1 });
+    const coreY = HC.coreY ?? 1.68;
+    const core = new THREE.Mesh(G[HC.coreGeo || 'cyl'], coreMat); core.scale.set(...(HC.coreScale || [0.34, 0.55, 0.34])); core.position.set(0, TOP + coreY, -0.45); hub.add(core);
+    const glass = new THREE.Mesh(G.cyl, new THREE.MeshStandardMaterial({ color: '#dffcf6', transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0.1, envMapIntensity: 1.4 }));
+    glass.scale.set(0.48, 0.66, 0.48); glass.position.copy(core.position); glass.material.depthWrite = false; glass.visible = HC.glass !== false; hub.add(glass);
+    const ringMat = new THREE.MeshBasicMaterial({ color: HC.ringColor || '#7ffbe6', transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false });
+    const rings = HC.rings === false ? [] : [0.62, 0.82].map((r, i) => {
+      const m = new THREE.Mesh(new THREE.TorusGeometry(r, 0.012, 6, 64), ringMat);
+      m.position.copy(core.position); m.rotation.x = Math.PI / 2 + (i ? 0.35 : -0.25); hub.add(m); return m;
+    });
+    nightGlow(HC.glow || '#3ff0d2', 1.6, 0.35, core.position.clone(), hub);
+    if (!HC.body) kit.put(null, 'cyl', [0, TOP + 2.02, -0.45], [0.42, 0.06, 0.42], 0, METAL);
+    // 能量站名牌
+    const nameEl = document.createElement('div');
+    nameEl.className = 'isl-hub-name';
+    nameEl.innerHTML = HC.name || '<i>⚡</i>LLM 能量站';
+    const nameObj = new CSS2DObject(nameEl); nameObj.position.set(0, TOP + 0.62, 0.42); hub.add(nameObj);
+
+    // 路燈、樹（場景包可換）
+    decorate(kit, hub, rnd, 2, true);
+    hub.add(kit.build());
+
+    // 能量槽：依訂閱帳號（最多 4 座）
+    const tanks = new THREE.Group(); hub.add(tanks);
+    const tankObjs = [];
+    function rebuildTanks(list) {
+      tanks.children.slice().forEach(o => { tanks.remove(o); o.traverse(x => { if (x.isCSS2DObject) x.element.remove(); }); });
+      tankObjs.length = 0;
+      const shown = list.slice(0, 4);
+      const n = Math.max(1, shown.length);
+      shown.forEach((p, i) => {
+        const a = n === 1 ? 0 : (-0.62 + 1.24 * i / (n - 1)) * (n > 2 ? 1 : 0.85);
+        const x = Math.sin(a) * 1.18, z = 0.32 + Math.cos(a) * 0.62;
+        const t = new THREE.Group(); t.position.set(x, TOP, z); tanks.add(t);
+        const color = tankColor(p, i);
+        const TK = HC.tank || {};
+        const gold = new THREE.MeshStandardMaterial({ color: TK.cap || '#c8a46a', metalness: TK.metal ?? 0.75, roughness: 0.3 });
+        const dark = new THREE.MeshStandardMaterial({ color: TK.base || TRIM, metalness: 0.4, roughness: 0.45 });
+        const base = new THREE.Mesh(G.cyl, dark); base.scale.set(0.5, 0.08, 0.5); base.position.y = 0.04; t.add(base);
+        const capB = new THREE.Mesh(G.cyl, gold); capB.scale.set(0.44, 0.07, 0.44); capB.position.y = 0.11; t.add(capB);
+        const capT = new THREE.Mesh(G.cyl, gold); capT.scale.set(0.44, 0.07, 0.44); capT.position.y = 0.87; t.add(capT);
+        const lid = new THREE.Mesh(G.dome, dark); lid.scale.set(0.36, 0.14, 0.36); lid.position.y = 0.9; t.add(lid);
+        const liqMat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.9, transparent: true, opacity: 0.88, roughness: 0.2 });
+        const liquid = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 1, 24).translate(0, 0.5, 0), liqMat);
+        liquid.position.y = 0.15; liquid.scale.y = 0.001; t.add(liquid);
+        const glassT = new THREE.Mesh(G.cyl, new THREE.MeshStandardMaterial({ color: '#e8fbff', transparent: true, opacity: 0.2, roughness: 0.05, metalness: 0.1, envMapIntensity: 1.5, depthWrite: false }));
+        glassT.scale.set(0.4, 0.7, 0.4); glassT.position.y = 0.5; t.add(glassT);
+        for (let k = 0; k < 3; k++) { const ang = k * 2.1 + 0.4; const rod = new THREE.Mesh(G.cyl, gold); rod.scale.set(0.02, 0.7, 0.02); rod.position.set(Math.cos(ang) * 0.205, 0.5, Math.sin(ang) * 0.205); t.add(rod); }
+        // 往能量站的管線
+        const pipe = new THREE.Mesh(G.cyl, gold);
+        const toHub = new THREE.Vector3(0, 0, -0.45).sub(new THREE.Vector3(x, 0, z)); const plen = Math.max(0.1, toHub.length() - 0.95);
+        pipe.scale.set(0.035, plen, 0.035); pipe.rotation.z = Math.PI / 2; pipe.rotation.y = -Math.atan2(toHub.z, toHub.x);
+        pipe.position.set(toHub.x / toHub.length() * (0.2 + plen / 2), 0.55, toHub.z / toHub.length() * (0.2 + plen / 2)); t.add(pipe);
+        const glow = nightGlow(color, 1.2, 0.5, new THREE.Vector3(0, 0.45, 0), t);
+        [base, capB, capT, lid, liquid].forEach(m => { m.castShadow = true; });
+        // 名牌
+        const pct = document.createElement('div'); pct.className = 'isl-tank-pct'; pct.style.setProperty('--tc', color);
+        pct.dataset.name = p.name;
+        const pctObj = new CSS2DObject(pct); pctObj.position.set(0, i % 2 ? 1.18 : -0.04, i % 2 ? 0 : 0.3); t.add(pctObj); // 上下交錯，避免重疊
+        tankObjs.push({ id: p.id, liquid, liqMat, pct, glow, target: 0, cur: 0, color });
+      });
+      applyUsageLevels(list);
+      tuneEnv(tanks);
+    }
+    function applyUsageLevels(list) {
+      tankObjs.forEach(o => {
+        const p = list.find(x => x.id === o.id);
+        const nm = `<span class="nm">${esc(o.pct.dataset.name || '')}</span>`;
+        if (!p || !p.ok || !p.windows || !p.windows.length) { o.target = 0; o.pct.innerHTML = nm + (p && !p.ok ? '未連線' : '—'); o.pct.classList.add('off'); return; }
+        const left = Math.min(...p.windows.map(w => Math.max(0, Math.min(100, 100 - w.used))));
+        o.target = left / 100;
+        o.pct.classList.toggle('off', false);
+        o.pct.classList.toggle('low', left <= 15);
+        o.pct.innerHTML = `${nm}<b>${Math.round(left)}%</b>`;
+      });
+    }
+    const key = l => l.slice(0, 4).map(p => p.id + '|' + p.name).join(',');
+    let tankKey = key(usage);
+    rebuildTanks(usage);
+    const hitHub = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, 2.2, 12), new THREE.MeshBasicMaterial({ visible: false }));
+    hitHub.position.set(0, TOP + 1.1, -0.45); hitHub.userData = { type: 'hub' }; hub.add(hitHub); pickables.push(hitHub);
+    return {
+      group: hub, pos, core, coreMat, rings, tankObjs, phase: 0.7,
+      setUsage(list) { const k = key(list); if (k !== tankKey) { tankKey = k; rebuildTanks(list); } else applyUsageLevels(list); }
+    };
+  }
+
+  // 島面：草地＋中央石板廣場＋步道環＋發光邊緣
+  function addIslandTop(isl, pos, idx, rnd, isHub = false) {
+    const rect = SHAPE.type === 'rect';
+    const PD = (SCN && SCN.pad) || {};
+    // 場景包可以讓區域「融成一整棟」：pad.seam＝相鄰地板之間的縫（預設 0.06，0＝完全貼合）、pad.noLip／noPath／noPlaza／noBand＝不要緣石、步道環、中央鋪面、島緣狀態帶
+    const seam = rect ? (PD.seam ?? 0.06) : 0.06;
+    const topGeo = rect ? new THREE.PlaneGeometry(2 * SHAPE.hx - seam, 2 * SHAPE.hz - seam).rotateX(-Math.PI / 2)
+      : new THREE.CircleGeometry(R - 0.03, 6).rotateZ(Math.PI / 6).rotateX(-Math.PI / 2);
+    const p = topGeo.attributes.position, uv = topGeo.attributes.uv;
+    for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) + pos.x) / 2.6, (p.getZ(i) + pos.z) / 2.6);
+    const top = new THREE.Mesh(topGeo, new THREE.MeshStandardMaterial({ map: padTex.top[idx % padTex.top.length], roughness: PD.roughness ?? 0.95,
+      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+    top.position.y = TOP; top.receiveShadow = true;
+    isl.add(top);
+    const place = (g, tex, color, y) => {       // 把幾何體（已躺平）貼上貼圖放到島面上；貼圖座標用世界座標，相鄰區域的磚紋才接得起來
+      const pp = g.attributes.position, uu = g.attributes.uv;
+      for (let i = 0; i < pp.count; i++) uu.setXY(i, (pp.getX(i) + pos.x) / 1.4, (pp.getZ(i) + pos.z) / 1.4);
+      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: tex, color, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+      m.position.y = y; m.receiveShadow = true; isl.add(m); return m;
+    };
+    const disc = (r1, r2, tex, color, y, seg = 48) => {
+      const g = r1 > 0 ? new THREE.RingGeometry(r1, r2, seg, 1) : new THREE.CircleGeometry(r2, seg);
+      if (seg === 6) g.rotateZ(Math.PI / 6);
+      g.rotateX(-Math.PI / 2);
+      return place(g, tex, color, y);
+    };
+    const rectRing = (ox, oz, ix, iz, tex, color, y) => {     // 矩形的環（外框 ox×oz、內框 ix×iz，皆為半邊長）
+      const s = new THREE.Shape([new THREE.Vector2(-ox, -oz), new THREE.Vector2(ox, -oz), new THREE.Vector2(ox, oz), new THREE.Vector2(-ox, oz)]);
+      s.holes.push(new THREE.Path([new THREE.Vector2(-ix, -iz), new THREE.Vector2(-ix, iz), new THREE.Vector2(ix, iz), new THREE.Vector2(ix, -iz)]));
+      return place(new THREE.ShapeGeometry(s).rotateX(-Math.PI / 2), tex, color, y);
+    };
+    if (rect) {
+      const { rx, rz } = SHAPE;
+      if (!PD.noPlaza) {
+        place(new THREE.PlaneGeometry(2 * (rx - 0.22), 2 * (rz - 0.22)).rotateX(-Math.PI / 2), padTex.pave, '#ffffff', TOP + 0.003);     // 中央鋪面
+        rectRing(rx - 0.16, rz - 0.16, rx - 0.22, rz - 0.22, null, PD.plazaEdge || '#8a8f96', TOP + 0.004);                                 // 鋪面收邊
+      }
+      if (!PD.noPath) rectRing(rx + 0.16, rz + 0.16, rx - 0.16, rz - 0.16, padTex.path, '#ffffff', TOP + 0.003);                            // 步道環
+    } else {
+      disc(0, (isHub ? 1.5 : 1.4) * ISLE, padTex.pave, '#ffffff', TOP + 0.003);
+      disc((isHub ? 1.5 : 1.4) * ISLE, (isHub ? 1.5 : 1.4) * ISLE + 0.06, null, PD.plazaEdge || '#8a8f96', TOP + 0.004);   // 廣場收邊
+      disc(RING - 0.12 * ISLE, RING + 0.12 * ISLE, padTex.path, '#ffffff', TOP + 0.003, 6).rotation.y = 0;   // 步道環
+    }
+    // 島面邊緣的土層／牆緣（看起來有厚度）
+    const lipMat = new THREE.MeshStandardMaterial({ color: PD.lip || '#4f6b3d', roughness: 0.95 });
+    const lip = rect ? new THREE.Mesh(new THREE.BoxGeometry(2 * SHAPE.hx, 0.14, 2 * SHAPE.hz), lipMat)
+      : new THREE.Mesh(new THREE.CylinderGeometry(R, R - 0.02, 0.14, 6, 1, true), lipMat);
+    lip.position.y = rect ? TOP - 0.075 : TOP - 0.07; lip.visible = !(rect && PD.noLip); isl.add(lip);
+    // 底座：預設是岩石底的浮島；場景包可改成落地的基座（pedestal）或不要底座（none）。矩形區域沒有岩石底，一律當成 none
+    const depth = isHub ? 2.6 : 1.8 + rnd() * 0.5;
+    const under = rect && (!PD.underside || PD.underside.type === 'rock') ? { type: 'none' } : (PD.underside || { type: 'rock' });
+    if (under.type === 'pedestal') {
+      const pedH = TOP - WATER_Y + 0.02;
+      const ped = new THREE.Mesh(rect ? new THREE.BoxGeometry(2 * SHAPE.hx * 0.985, pedH, 2 * SHAPE.hz * 0.985)
+        : new THREE.CylinderGeometry(R * 0.985, R * (under.taper ?? 0.97), pedH, 6, 1, false),
+        new THREE.MeshStandardMaterial({ color: under.color || '#6b5a4a', roughness: 0.85, metalness: 0.05 }));
+      ped.position.y = TOP - 0.14 - pedH / 2; ped.castShadow = false; ped.receiveShadow = true; isl.add(ped);
+      if (under.band) {                            // 基座上的一圈飾帶
+        const bandMesh = new THREE.Mesh(rect ? new THREE.BoxGeometry(2 * SHAPE.hx * 0.99, 0.1, 2 * SHAPE.hz * 0.99)
+          : new THREE.CylinderGeometry(R * 0.99, R * 0.99, 0.1, 6, 1, true),
+          new THREE.MeshStandardMaterial({ color: under.band, roughness: 0.6, metalness: 0.1 }));
+        bandMesh.position.y = TOP - 0.42; isl.add(bandMesh);
+      }
+    } else if (under.type !== 'none') {
+      const rock = rockUnderside(rnd, depth);
+      rock.position.y = TOP - 0.13; isl.add(rock);
+    }
+    // 底下的光，以及地面（海面）上的倒影
+    const glowCol = PD.glow || '#36e6cf';
+    if (under.type !== 'pedestal') nightGlow(glowCol, 3.0 * ISLE, 0.24, new THREE.Vector3(0, TOP - depth * 0.55, 0), isl);
+    nightGlow(glowCol, 6.0 * ISLE, under.type === 'pedestal' ? 0.28 : 0.17, new THREE.Vector3(0, WATER_Y - TOP + 0.02, 0).add(new THREE.Vector3(0, TOP, 0)).setY(WATER_Y + 0.02), isl, true);
+    // 懸在底下的發光水晶（只有岩石底的浮島才有）
+    const crystalMat = new THREE.MeshStandardMaterial({ color: '#b5fff2', emissive: '#2fe3bf', emissiveIntensity: 1.2, roughness: 0.2, flatShading: true });
+    for (let k = 0; k < (under.type === 'rock' ? 4 : 0); k++) {
+      const a = rnd() * Math.PI * 2, rr = (0.7 + rnd() * 0.6) * ISLE;
+      const cr = new THREE.Mesh(G.cone, crystalMat);
+      const s = 0.12 + rnd() * 0.1;
+      cr.scale.set(s, s * 3, s); cr.rotation.x = Math.PI;
+      cr.position.set(Math.cos(a) * rr, TOP - 0.25 - depth * (0.25 + rnd() * 0.2), Math.sin(a) * rr);
+      isl.add(cr);
+    }
+    return top;
+  }
+
+  // 島緣：路燈（含光池）、大樹、灌木、花
+  function decorateRim(kit, isl, rnd, idx, isHub = false) {
+    const treeKinds = ['round', 'cherry', 'round', 'pine', 'cherry', 'round'];
+    for (let k = 0; k < 6; k++) {
+      const a = Math.PI / 2 + k * Math.PI / 3;
+      const vx = Math.cos(a), vz = -Math.sin(a);
+      const lx = vx * 1.92 * ISLE, lz = vz * 1.92 * ISLE;
+      // 路燈
+      kit.put(null, 'cyl', [lx, TOP + 0.03, lz], [0.09, 0.06, 0.09], 0, TRIM);
+      kit.put(null, 'cyl', [lx, TOP + 0.26, lz], [0.03, 0.46, 0.03], 0, '#3a4250');
+      kit.put(null, 'cyl', [lx, TOP + 0.53, lz], [0.09, 0.03, 0.09], 0, '#3a4250');
+      kit.put(null, 'box', [lx, TOP + 0.46, lz], [0.08, 0.1, 0.08], 0, '', true);
+      nightGlow('#ffc777', 0.36, 0.6, new THREE.Vector3(lx, TOP + 0.46, lz), isl);
+      nightGlow('#ffb45a', 0.9, 0.3, new THREE.Vector3(lx, TOP + 0.012, lz), isl, true);
+      if (k === 3 && !isHub) continue; // 前方頂點留給主機
+      // 每條邊上的植栽
+      const b = a + Math.PI / 6;
+      const ex = Math.cos(b) * 1.68 * ISLE, ez = -Math.sin(b) * 1.68 * ISLE;   // 步道外側、島緣內側
+      if (k % 2 === 0 || isHub) {
+        const tk = treeKinds[(idx + k) % treeKinds.length];
+        const tx = ex, tz = ez, s = 0.62 + rnd() * 0.25;
+        kit.put(null, 'cyl', [tx, TOP + 0.2 * s, tz], [0.07 * s, 0.4 * s, 0.07 * s], 0, '#6e5442');
+        if (tk === 'pine') {
+          for (let l = 0; l < 3; l++) kit.put(null, 'cone', [tx, TOP + (0.42 + l * 0.2) * s, tz], [(0.5 - l * 0.12) * s, 0.4 * s, (0.5 - l * 0.12) * s], 0, '#3f6b45');
+        } else {
+          const cols = tk === 'cherry' ? ['#f5b8cf', '#f2a7c3', '#fbd1df'] : ['#4f8a46', '#5f9a4f', '#447c40'];
+          for (let l = 0; l < 6; l++) {
+            const ox = (rnd() - 0.5) * 0.36 * s, oz = (rnd() - 0.5) * 0.36 * s, oy = 0.5 + rnd() * 0.28;
+            kit.put(null, 'ico', [tx + ox, TOP + oy * s, tz + oz], [0.32 * s, 0.28 * s, 0.32 * s], rnd() * 3, cols[l % 3]);
+          }
+        }
+      } else {
+        for (let l = 0; l < 3; l++) kit.put(null, 'ico', [ex + (rnd() - 0.5) * 0.3, TOP + 0.07, ez + (rnd() - 0.5) * 0.12], [0.18, 0.14, 0.18], rnd() * 3, ['#4f8a46', '#5b944c', '#6aa257'][l]);
+      }
+      // 花
+      for (let f = 0; f < 5; f++) {
+        const fa = b + (rnd() - 0.5) * 0.7, fr = (1.66 + rnd() * 0.05) * ISLE;
+        kit.put(null, 'sphere', [Math.cos(fa) * fr, TOP + 0.04, -Math.sin(fa) * fr], [0.05, 0.05, 0.05], 0, ['#ffffff', '#ffd66b', '#f7a8c4'][f % 3]);
+      }
+    }
+  }
+
+  function buildCity(list) {
+    disposeCity();
+    nightSprites.length = 0; linkMats.length = 0;
+    const groups = groupData(list);
+    const group = new THREE.Group();
+    const islands = new Map();
+    const slotFor = new Map();
+
+    // 第 0 格給能量站，系統島從第 1 格開始
+    const SL = slotList(), PR = plateRadius();
+    groups.slice(0, SL.length - 1).forEach((g, idx) => slotFor.set(g.name, SL[idx + 1]));
+    const centers = [[0, 0], ...slotFor.values()].map(([q, r]) => axialToWorld(q, r));
+    const center = centers.reduce((a, v) => a.add(v), new THREE.Vector3()).multiplyScalar(1 / Math.max(1, centers.length));
+    const radius = Math.max(PR + 1, ...centers.map(c => c.distanceTo(center) + PR + 0.6));
+    const hub = buildHub(group, axialToWorld(0, 0).sub(center));
+
+    groups.slice(0, SL.length - 1).forEach((g, idx) => {
+      const [q, r] = slotFor.get(g.name);
+      const pos = axialToWorld(q, r).sub(center);
+      const rnd = mulberry32(hashStr(g.name));
+      const isl = new THREE.Group();
+      isl.position.copy(pos);
+      group.add(isl);
+      const kit = makeKit(rnd);
+
+      const top = addIslandTop(isl, pos, idx, rnd);
+      top.userData = { type: 'island', sys: g.name };
+      pickables.push(top);
+
+      // 島緣狀態燈帶（貼著草地邊緣，顏色 = 該系統最嚴重的狀態）
+      const band = new THREE.Mesh(SHAPE.type === 'rect' ? new THREE.BoxGeometry(2 * SHAPE.hx + 0.03, 0.05, 2 * SHAPE.hz + 0.03)
+        : new THREE.CylinderGeometry(R + 0.015, R + 0.015, 0.05, 6, 1, true),
+        new THREE.MeshStandardMaterial({ color: STATUS.unknown, emissive: STATUS.unknown, emissiveIntensity: 0.9, roughness: 0.4 }));
+      band.position.y = TOP - 0.15;
+      band.visible = !(SHAPE.type === 'rect' && SCN && SCN.pad && SCN.pad.noBand);
+      isl.add(band);
+
+      decorate(kit, isl, rnd, idx);
+
+      // 系統核心＋狀態水晶
+      const hqBase = new THREE.Matrix4().compose(new THREE.Vector3(0, TOP, -0.58), new THREE.Quaternion(), new THREE.Vector3(0.9, 0.9, 0.9));
+      putCore(kit.put, hqBase);
+      const FL = (SCN && SCN.flag) || {};
+      const flag = new THREE.Mesh(G[FL.geo || 'ico'], new THREE.MeshStandardMaterial({ color: STATUS.unknown, emissive: STATUS.unknown, emissiveIntensity: 1.1, roughness: 0.2, flatShading: true }));
+      flag.scale.set(...(FL.scale || [0.22, 0.34, 0.22]));
+      flag.position.set(0, TOP + (FL.y ?? 1.42), -0.58);
+      isl.add(flag);
+      const hqHit = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.8, 1.0), new THREE.MeshBasicMaterial({ visible: false }));
+      hqHit.position.set(0, TOP + 0.9, -0.58);
+      hqHit.userData = { type: 'island', sys: g.name };
+      isl.add(hqHit);
+      pickables.push(hqHit);
+
+      // API 建物
+      // API 的擺法：預設是島上交錯排列；場景包可自訂（例如夜市的攤位排成兩列面對走道）：layout.cells(n, H) → { size, cells: [[x, z, yaw?]…] }
+      let lay = null;
+      if (SCN && SCN.layout && SCN.layout.cells) { try { lay = SCN.layout.cells(g.apis.length, H); if (!lay || !lay.cells || lay.cells.length < g.apis.length) lay = null; } catch (e) { console.warn('[場景] 排列失敗，改用預設：', e); } }
+      const { size, cells } = lay || layoutCells(g.apis.length);
+      const apis = new Map();
+      g.apis.forEach((m, k) => {
+        const [x, z, cellYaw] = cells[k];
+        const sc = size * 0.92;
+        const yaw = cellYaw != null ? cellYaw : (rnd() - 0.5) * 0.4;
+        const base = new THREE.Matrix4().compose(new THREE.Vector3(x, TOP, z),
+          new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)), new THREE.Vector3(sc, sc, sc));
+        const hArch = putApiBuilding(kit.put, base, m);
+
+        const h = hArch * sc;
+        const BC = (SCN && SCN.beacon) || {};
+        if (!BC.noPost) kit.put(null, 'cyl', [x, TOP + h + 0.04, z], [0.03, 0.08, 0.03], 0, TRIM);
+        const beaconMat = new THREE.MeshStandardMaterial({ color: STATUS.unknown, emissive: STATUS.unknown, emissiveIntensity: 1.2, roughness: 0.3 });
+        const beacon = new THREE.Mesh(G[BC.geo || 'rbox'], beaconMat);
+        beacon.scale.set(...(BC.scale || [0.12, 0.14, 0.12]));
+        beacon.position.set(x, TOP + h + (BC.lift ?? 0.15), z);
+        isl.add(beacon);
+        const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTex, color: STATUS.unknown, transparent: true,
+          blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.7 }));
+        halo.scale.setScalar(0.4);
+        halo.position.copy(beacon.position);
+        isl.add(halo);
+        const ring = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.4, 32).rotateX(-Math.PI / 2),
+          new THREE.MeshBasicMaterial({ color: STATUS.red, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
+        ring.position.set(x, TOP + 0.03, z);
+        ring.visible = false;
+        isl.add(ring);
+        const sel = new THREE.Mesh(new THREE.RingGeometry(size * 0.55, size * 0.62, 40).rotateX(-Math.PI / 2),
+          new THREE.MeshBasicMaterial({ color: '#3ff0d2', transparent: true, opacity: 0.95, depthWrite: false }));
+        sel.position.set(x, TOP + 0.025, z);
+        sel.visible = false;
+        isl.add(sel);
+
+        const hit = new THREE.Mesh(new THREE.BoxGeometry(size * 0.9, h + 0.3, size * 0.9), new THREE.MeshBasicMaterial({ visible: false }));
+        hit.position.set(x, TOP + (h + 0.3) / 2, z);
+        hit.userData = { type: 'api', sys: g.name, id: m.id };
+        isl.add(hit);
+        pickables.push(hit);
+
+        const pinEl = document.createElement('div');
+        pinEl.className = 'isl-pin';
+        pinEl.innerHTML = `<b>${k + 1}</b><span></span>`;
+        pinEl.addEventListener('click', ev => { ev.stopPropagation(); select({ type: 'api', sys: g.name, id: m.id }); });
+        const pin = new CSS2DObject(pinEl);
+        pin.position.set(x, TOP + h + 0.5, z);
+        pin.visible = false;
+        isl.add(pin);
+
+        apis.set(m.id, { beacon, halo, ring, sel, pin, pinEl, pos: new THREE.Vector3(x, TOP + h * 0.5, z).add(pos), level: 'unknown', phase: rnd() * 6 });
+      });
+
+      isl.add(kit.build());
+      life.addIsland({ sys: g.name, idx, group: isl, rnd: mulberry32(hashStr(g.name) + 7) });
+      addFireflies(isl, mulberry32(hashStr(g.name) + 31));
+
+      // 島名標籤（浮在島的上方）
+      const el = document.createElement('div');
+      el.className = 'isl-pill';
+      el.innerHTML = `<span class="no">${String(idx + 1).padStart(2, '0')}</span><span class="dot"></span><span class="name">${esc(g.name)}</span><span class="cnt"></span>`;
+      el.addEventListener('click', ev => { ev.stopPropagation(); select({ type: 'island', sys: g.name }); });
+      const label = new CSS2DObject(el);
+      label.position.set(0, TOP + 2.05, -0.58);
+      isl.add(label);
+
+      islands.set(g.name, { group: isl, pos, band, flag, el, label, apis, idx, axial: [q, r], level: 'unknown', phase: rnd() * 6 });
+    });
+
+    // 場景包的「整體組裝」：所有區域都蓋好之後呼叫一次，可以畫整棟建築的外牆、共用的地基與走廊地板、空房間的擺設等。
+    // ctx = { cells:[{ q, r, x, z, name, hub }], bbox:{ minX, maxX, minZ, maxZ }（所有區域地板的外框）, hx, hz, gap（區域之間的間隔：x 方向／z 方向）, has(q, r), cellAt(q, r), emptyCells:[{ q, r, x, z }]（外框內沒有區域的格子） }
+    // 座標與各區域相同（原點是整座城市的中心）；用 put 畫，會合併成少量繪製呼叫。
+    if (SCN && SCN.assemble && SHAPE.type === 'rect') {
+      try {
+        const cells = [{ q: 0, r: 0, x: hub.pos.x, z: hub.pos.z, name: '', hub: true }];
+        for (const [name, isl] of islands) cells.push({ q: isl.axial[0], r: isl.axial[1], x: isl.pos.x, z: isl.pos.z, name });
+        const { hx, hz, sp } = SHAPE;
+        const qs = cells.map(c => c.q), rs = cells.map(c => c.r);
+        const qa = Math.min(...qs), qb = Math.max(...qs), ra = Math.min(...rs), rb = Math.max(...rs);
+        const key = (q, r) => q + ',' + r, byKey = new Map(cells.map(c => [key(c.q, c.r), c]));
+        const emptyCells = [];
+        for (let q = qa; q <= qb; q++) for (let r = ra; r <= rb; r++) if (!byKey.has(key(q, r))) { const w = axialToWorld(q, r).sub(center); emptyCells.push({ q, r, x: w.x, z: w.z }); }
+        const xs = cells.map(c => c.x), zs = cells.map(c => c.z);
+        const ctx = { cells, emptyCells, hx, hz, gap: [2 * hx * (sp - 1), 2 * hz * (sp - 1)], bbox: { minX: Math.min(...xs) - hx, maxX: Math.max(...xs) + hx, minZ: Math.min(...zs) - hz, maxZ: Math.max(...zs) + hz },
+          has: (q, r) => byKey.has(key(q, r)), cellAt: (q, r) => byKey.get(key(q, r)) || null };
+        const akit = makeKit(mulberry32(777));
+        SCN.assemble(akit.put, ctx, H);
+        const built = akit.build(); built.traverse(o => { if (o.isMesh) o.userData.noInstance = true; });
+        group.add(built);
+      } catch (e) { console.warn('[場景] 整體組裝失敗，略過：', e); }
+    }
+
+    // 所有島都蓋好之後，把重複的靜態裝飾合併成 InstancedMesh（整座城市一起做，
+    // 同一款方塊不管在哪座島上都只畫一次）
+    const instSaved = instanceStatics(group);
+    if (instSaved) console.info(`[監控島] 合併重複裝飾，省下 ${instSaved} 次繪製呼叫`);
+
+    // 光軌：能量站 → 每座系統島（場景包可關掉：區域緊貼成一整片時不需要；或改成串燈、空橋：layout.links = { color, lift, sag, radius }）
+    const links = [];
+    const LK = SCN && SCN.layout && SCN.layout.links;
+    if (LK !== false) for (const isl of islands.values()) {
+      const dir = isl.pos.clone().sub(hub.pos).setY(0).normalize();
+      const from = hub.pos.clone().add(dir.clone().multiplyScalar(1.75 * ISLE)).setY(TOP + 0.08);
+      const to = isl.pos.clone().sub(dir.clone().multiplyScalar(1.75 * ISLE)).setY(TOP + 0.08);
+      const lift = LK && LK.lift != null ? LK.lift : 0.9 + from.distanceTo(to) * 0.08;
+      const L = makeLink(from, to, lift, (LK && LK.color) || '#3ff0d2', (LK && LK.radius) || 0.028);
+      group.add(L.tube);
+      links.push({ ...L, isl });
+    }
+    pickables.push(...life.pickables);
+
+    // 資料封包（發光小方塊）：沿步道繞行，或沿光軌往返
+    const packetCount = islands.size * 4 + links.length * 3;
+    const packetMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+    const packets = new THREE.InstancedMesh(G[(SCN && SCN.packet && SCN.packet.geo) || 'box'], packetMat, Math.max(1, packetCount));
+    packets.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const pk = [];
+    const rndP = mulberry32(4242);
+    islands.forEach(isl => { for (let k = 0; k < 4; k++) pk.push({ kind: 'ring', isl, t: rndP(), speed: 0.035 + rndP() * 0.03, dir: rndP() < 0.5 ? 1 : -1 }); });
+    links.forEach(L => { for (let k = 0; k < 3; k++) pk.push({ kind: 'link', L, t: rndP() * 2, speed: 0.12 + rndP() * 0.08 }); });
+    // 場景包可以宣告 packet: false＝不要資料封包（例如辦公室）：一顆都不放，📦 按鈕也就沒有東西可顯示
+    if (SCN && SCN.packet === false) pk.length = 0;
+    packets.count = pk.length;
+    group.add(packets);
+
+    scene.add(group);
+    city = { group, islands, center, radius, packets, pk, links, hub };
+    life.setHub(hub.group, group);          // AI 員工從能量站出發，飛到對應的系統島
+    terrain.setHole(radius + 0.8);
+    tuneEnv(group);
+
+    // 陰影範圍跟著城市大小
+    const sr = Math.max(10, radius + 2);
+    Object.assign(sun.shadow.camera, { left: -sr, right: sr, top: sr, bottom: -sr });
+    sun.shadow.camera.updateProjectionMatrix();
+    waterU.uCenter.value.set(0, 0);
+    applyTime(); // 新建的燈光依目前時間設定亮度
+  }
+
+  // 訂閱額度（來自網頁版的額度資料）→ 能量槽
+  window.addEventListener('usage-data', e => {
+    usage = Array.isArray(e.detail) ? e.detail : [];
+    if (city && city.hub) { city.hub.setUsage(usage); tuneEnv(city.hub.group); dirty = true; }
+  });
+
+  // 環境反射只給一點點，保留黏土霧面感
+  const tunedMats = new WeakSet();
+  function tuneEnv(root) {
+    root.traverse(o => {
+      const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+      for (const m of ms) {
+        if (!m.isMeshStandardMaterial || tunedMats.has(m)) continue;
+        tunedMats.add(m);
+        m.envMapIntensity = m.map && o.isSkinnedMesh ? 0.55 : 0.3;
+      }
+    });
+  }
+
+  // ---------- 套用即時狀態 ----------
+  const tmpColor = new THREE.Color(), tmpColor2 = new THREE.Color();
+  function applyStatus(list) {
+    if (!city) return;
+    const byId = new Map(list.map(m => [m.id, m]));
+    for (const [sys, isl] of city.islands) {
+      const apis = list.filter(m => sysOf(m) === sys);
+      const lv = worstOf(apis);
+      isl.level = lv;
+      const col = STATUS[lv] || STATUS.unknown;
+      isl.band.material.color.set(col);
+      isl.band.material.emissive.set(col);
+      isl.band.material.emissiveIntensity = lv === 'red' ? 0.6 : 0.25;
+      isl.flag.material.color.set(col);
+      life.setIslandState(sys, apis, lv);
+      const n = l => apis.filter(m => m.level === l).length;
+      isl.el.className = 'isl-pill ' + ({ red: 'r', yellow: 'y', green: 'g' }[lv] || '');
+      isl.el.style.setProperty('--lc', col);
+      isl.el.querySelector('.cnt').textContent = `${apis.length} API · 🟢${n('green')} 🟡${n('yellow')} 🔴${n('red')}`;
+      for (const [id, a] of isl.apis) {
+        const m = byId.get(id);
+        a.level = m ? m.level : 'unknown';
+        const c = STATUS[a.level] || STATUS.unknown;
+        a.beacon.material.color.set(c);
+        a.beacon.material.emissive.set(c);
+        a.halo.material.color.set(c);
+        a.halo.visible = a.level !== 'unknown' && a.level !== 'paused';
+        a.ring.visible = a.level === 'red';
+        a.pinEl.style.setProperty('--lc', c);
+        a.pinEl.querySelector('span').textContent = m ? m.name : '';
+      }
+    }
+    refreshSelectionUI();
+    dirty = true;
+  }
+
+  function update(list) {
+    data = list;
+    const key = JSON.stringify(groupData(list).map(g => [g.name, g.apis.map(m => m.id)]));
+    if (key !== structureKey) {
+      structureKey = key;
+      const keepSel = selected;
+      buildCity(list);
+      if (!camInit) { overview(true); camInit = true; }
+      selected = keepSel && city.islands.has(keepSel.sys) ? keepSel : null;
+    }
+    applyStatus(list);
+    if (!list.length) showEmpty(); else hideEmpty();
+  }
+
+  function showEmpty() {
+    card.hidden = false;
+    card.innerHTML = `<div class="eyebrow">NO SYSTEMS YET</div><h3>還沒有任何島</h3>
+      <p style="font-size:13px;line-height:1.7">在桌面小工具按 🩺 新增 API 監控，並填上「系統別」。每個系統別會長成一座島。</p>`;
+  }
+  function hideEmpty() { if (card.innerHTML.includes('NO SYSTEMS YET')) card.hidden = true; }
+
+  // ---------- 選取、卡片 ----------
+  const fmt = (v, unit = '') => v == null ? '—' : v + unit;
+  function islandCard(sys) {
+    const apis = data.filter(m => sysOf(m) === sys)
+      .sort((a, b) => (ORDER[a.level] ?? 5) - (ORDER[b.level] ?? 5));
+    const isl = city.islands.get(sys);
+    const lv = isl ? isl.level : 'unknown';
+    const n = l => apis.filter(m => m.level === l).length;
+    const fails = apis.reduce((s, m) => s + (m.fails || 0), 0);
+    const ups = apis.filter(m => m.uptime != null);
+    const up = ups.length ? Math.round(ups.reduce((s, m) => s + m.uptime, 0) / ups.length * 10) / 10 : null;
+    return `
+      <button class="close" data-act="close" title="關閉（Esc）">✕</button>
+      <div class="eyebrow">SYSTEM · ${String((isl ? isl.idx : 0) + 1).padStart(2, '0')}</div>
+      <h3><span style="width:14px;height:14px;border-radius:50%;background:${STATUS[lv]};box-shadow:0 0 8px ${STATUS[lv]}"></span>${esc(sys)}</h3>
+      <div style="font-size:12.5px;color:#7a6a61">目前狀態：${LEVEL_TEXT[lv]} · ${apis.length} 支 API</div>
+      <div class="tiles">
+        <div class="tile"><b style="color:${STATUS.red}">${n('red')}</b><span>紅燈</span></div>
+        <div class="tile"><b>${fails}</b><span>1 小時異常</span></div>
+        <div class="tile"><b>${fmt(up, '%')}</b><span>平均可用率</span></div>
+      </div>
+      ${apis.map((m, i) => `
+        <button class="row" data-api="${esc(m.id)}" style="--lc:${STATUS[m.level] || STATUS.unknown}">
+          <span class="lt"></span>
+          <span><b>${esc(m.name)}</b><small>${esc(m.method)} · ${esc(m.host)}</small></span>
+          <span class="f">${m.fails ?? 0}</span>
+        </button>`).join('')}
+      ${agentsSection(sys)}`;
+  }
+
+  function hubCard() {
+    const rows = (usage || []).map(p => {
+      if (!p.ok) return `<div class="row" style="--lc:#94a3b8"><span class="lt"></span><span><b>${esc(p.name)}</b><small>${esc(p.error || '未連線')}</small></span><span class="f">—</span></div>`;
+      const left = Math.min(...p.windows.map(w => Math.max(0, 100 - w.used)));
+      const col = left <= 15 ? STATUS.red : left <= 40 ? STATUS.yellow : STATUS.green;
+      return `<div class="row" style="--lc:${col}"><span class="lt"></span><span><b>${esc(p.name)}</b><small>${p.windows.map(w => `${esc(w.label)} 剩 ${Math.round(100 - w.used)}%`).join('　')}</small></span><span class="f">${Math.round(left)}%</span></div>`;
+    }).join('');
+    return `
+      <button class="close" data-act="close" title="關閉（Esc）">✕</button>
+      <div class="eyebrow">ENERGY HUB</div>
+      <h3>⚡ LLM 能量站</h3>
+      <div style="font-size:12.5px;line-height:1.6" class="muted">每座能量槽是一個訂閱帳號，液面高度 = 最吃緊那個額度的剩餘百分比。</div>
+      <div style="margin-top:10px">${rows || '<div class="said">還沒有訂閱額度資料</div>'}</div>
+      ${agentsSection()}`;
+  }
+  // AI 員工清單（能量站卡片列出全部；島的卡片只列在這座島上的）
+  function agentsSection(sys) {
+    const rows = life.agentsListHtml(sys);
+    const hooks = agentsMeta.hooks;
+    const tip = sys !== undefined ? '' : !rows
+      ? `<div class="said">目前沒有 AI 在工作。開一個 Claude Code 或 Codex 對話，就會有 AI 員工從能量站出發。${hooks && !hooks.installed ? '<br>想看到 Claude Code 即時在改檔案、等你批准：系統匣右鍵 →「Claude Code 即時事件：安裝…」。' : ''}</div>`
+      : '';
+    if (!rows && sys !== undefined) return '';
+    return `<div style="font-size:12px;color:#7a6a61;margin:12px 0 6px">🤖 AI 員工${rows ? `（${life.agentCount()} 位）` : ''}</div>${rows}${tip}`;
+  }
+
+  function apiCard(id) {
+    const m = data.find(x => x.id === id);
+    if (!m) return '';
+    const bars = (m.recent || []).map(r => `<i class="${r.ok ? '' : 'bad'}" style="height:${r.ok ? Math.max(25, Math.min(100, 25 + r.ms / 12)) : 100}%"></i>`).join('');
+    return `
+      <button class="close" data-act="close" title="關閉（Esc）">✕</button>
+      <button class="back" data-sys="${esc(sysOf(m))}">← ${esc(sysOf(m))}</button>
+      <div class="eyebrow">API · ${esc(m.method)}</div>
+      <h3><span style="width:14px;height:14px;border-radius:50%;background:${STATUS[m.level]};box-shadow:0 0 8px ${STATUS[m.level]}"></span>${esc(m.name)}</h3>
+      <div style="font:12px ui-monospace,Consolas,monospace;color:#7a6a61;word-break:break-all">${esc(m.host)}</div>
+      <div class="tiles">
+        <div class="tile"><b style="color:${STATUS[m.level]}">${m.fails ?? 0}</b><span>1 小時異常</span></div>
+        <div class="tile"><b>${fmt(m.uptime, '%')}</b><span>可用率</span></div>
+        <div class="tile"><b>${fmt(m.avgMs)}</b><span>平均 ms</span></div>
+      </div>
+      <div style="font-size:12px;color:#7a6a61">最近 ${(m.recent || []).length} 次檢查</div>
+      <div class="bars">${bars}</div>
+      <div class="kv">
+        <span>狀態</span><b>${LEVEL_TEXT[m.level] || m.level}</b>
+        <span>燈號規則</span><b>🟡 ≥ ${m.yellowFrom} 次　🔴 &gt; ${m.redAbove} 次</b>
+        <span>檢查間隔</span><b>${m.intervalSec || '—'} 秒</b>
+        <span>上次檢查</span><b>${m.last ? new Date(m.last.t).toLocaleTimeString() : '—'}</b>
+      </div>
+      ${m.last && !m.last.ok ? `<div class="err">最近一次：${esc(m.last.err)}</div>` : ''}`;
+  }
+
+  function refreshSelectionUI() {
+    if (!city) return;
+    life.setSelected(selected ? selected.sys : null);
+    // 正在輸入名字時不要重畫卡片
+    if (selected && selected.type === 'crew' && card.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+    for (const [sys, isl] of city.islands) {
+      const isSel = selected && selected.sys === sys;
+      isl.el.classList.toggle('sel', !!isSel);
+      isl.el.classList.toggle('dim', !!selected && !isSel);
+      for (const [id, a] of isl.apis) {
+        a.pin.visible = !!isSel;
+        a.sel.visible = !!(selected && selected.type === 'api' && selected.id === id);
+        a.pinEl.classList.toggle('sel', a.sel.visible);
+      }
+    }
+    if (!selected) { if (!card.innerHTML.includes('NO SYSTEMS YET')) card.hidden = true; return; }
+    const scrollTop = card.scrollTop;
+    if (selected.type === 'agent' && !life.agentCard(selected.id)) { selected = null; card.hidden = true; return; }   // 這位 AI 已經下班
+    card.innerHTML = selected.type === 'api' ? apiCard(selected.id)
+      : selected.type === 'agent' ? life.agentCard(selected.id)
+      : selected.type === 'crew' ? life.crewCard(selected.sys, selected.id)
+      : selected.type === 'server' ? life.serverCard(selected.sys)
+      : selected.type === 'hub' ? hubCard()
+      : islandCard(selected.sys);
+    card.hidden = false;
+    card.scrollTop = scrollTop;
+  }
+
+  function doRename() {
+    const inp = card.querySelector('input[data-rename]');
+    if (!inp) return;
+    const [sys, id] = inp.dataset.rename.split('|');
+    life.rename(sys, id, inp.value);
+    inp.blur();
+    refreshSelectionUI();
+  }
+  card.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('input[data-rename]')) doRename(); e.stopPropagation(); });
+  card.addEventListener('change', e => { if (e.target.matches && e.target.matches('input[data-proj-color]')) life.setProjectColor(e.target.dataset.projColor, e.target.value); });
+  card.addEventListener('click', e => {
+    const t = e.target.closest('[data-act],[data-gender],[data-role],[data-api],[data-sys],[data-agent],[data-open-agent]');
+    if (!t) return;
+    if (t.dataset.act === 'close') return deselect();
+    if (t.dataset.openAgent) {          // 在檔案總管開啟這位 AI 員工的專案資料夾（路徑只在桌面程式裡，這裡只送工作階段代號）
+      fetch('/api/agent-open?id=' + encodeURIComponent(t.dataset.openAgent), { method: 'POST', headers: { 'x-widget-action': 'open-agent' } })
+        .then(r => r.json()).then(r => { if (!r.ok) t.textContent = '⚠ ' + (r.error || '開不了'); })
+        .catch(() => { t.textContent = '⚠ 需要桌面版在執行'; });
+      return;
+    }
+    if (t.dataset.agent) return select({ type: 'agent', id: t.dataset.agent });
+    if (t.dataset.act === 'rename') return doRename();
+    if (t.dataset.act === 'crew-add') {
+      const c = life.addCrew(t.dataset.sys);
+      if (c) select({ type: 'crew', sys: t.dataset.sys, id: c.id });
+      dirty = true;
+      return;
+    }
+    if (t.dataset.act === 'crew-del') {
+      const [sys, id] = t.dataset.crew.split('|');
+      if (life.removeCrew(sys, id)) select({ type: 'island', sys });
+      dirty = true;
+      return;
+    }
+    if (t.dataset.gender) {
+      const [sys, id, gender] = t.dataset.gender.split('|');
+      life.setGender(sys, id, gender);
+      refreshSelectionUI();
+      dirty = true;
+      return;
+    }
+    if (t.dataset.role) {
+      const [sys, id, role] = t.dataset.role.split('|');
+      life.setRole(sys, id, role);
+      refreshSelectionUI();
+      dirty = true;
+      return;
+    }
+    if (t.dataset.api) return select({ type: 'api', sys: sysOf(data.find(m => m.id === t.dataset.api) || {}), id: t.dataset.api });
+    if (t.dataset.sys) return select({ type: 'island', sys: t.dataset.sys });
+  });
+
+  function select(s) {
+    if (s.type === 'hub' && city && city.hub) {
+      selected = s; refreshSelectionUI();
+      flyTo(city.hub.pos.clone().setY(TOP + 0.4), new THREE.Vector3(2.6, 3.8, 5.4).multiplyScalar(ISLE));
+      return;
+    }
+    if (s.type === 'agent' && city) {
+      const p = life.focusPos(s);
+      if (!p) return;
+      const sys = life.agentSys(s.id);
+      selected = { type: 'agent', id: s.id, sys: sys ?? undefined };
+      refreshSelectionUI();
+      flyTo(p, new THREE.Vector3(1.6, 1.9, 2.6));
+      return;
+    }
+    if (!city || !city.islands.has(s.sys)) return;
+    selected = s;
+    refreshSelectionUI();
+    const isl = city.islands.get(s.sys);
+    if (s.type === 'api') {
+      const a = isl.apis.get(s.id);
+      flyTo(a.pos, new THREE.Vector3(2.0, 3.1, 4.0));
+    } else if (s.type === 'crew' || s.type === 'server') {
+      const p = life.focusPos(s);
+      if (p) {
+        // 從島外往內看，避免被島中央的建物擋住
+        const out = p.clone().sub(isl.pos).setY(0);
+        if (out.lengthSq() < 0.01) out.set(0, 0, 1);
+        out.normalize();
+        if (out.z < -0.3) out.z = -0.3; // 不要繞到太後面
+        out.normalize();
+        flyTo(p, out.multiplyScalar(2.4).add(new THREE.Vector3(0, 1.7, 0)));
+      }
+    } else {
+      flyTo(isl.pos.clone().setY(TOP), new THREE.Vector3(2.75, 5.3, 6.2).multiplyScalar(ISLE));
+    }
+  }
+  function deselect() { selected = null; refreshSelectionUI(); dirty = true; }
+
+  // ---------- 相機飛行 ----------
+  let flight = null;
+  let camInit = false;
+  const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  // 卡片在左邊時把目標往左移（越近移越少），讓物件落在畫面右半邊
+  const cardShift = offset => 1.5 * Math.min(1, offset.length() / 7.3);
+  function flyTo(target, offset, instant = false) {
+    const tgt = target.clone();
+    // 桌面版左側有卡片時，目標往左移，讓物件出現在畫面右半邊
+    if (!card.hidden && innerWidth > 800) tgt.x -= cardShift(offset);
+    const pos = tgt.clone().add(offset);
+    controls.minPolarAngle = POLAR_MIN;
+    if (instant || reduceMotion.matches) {
+      camera.position.copy(pos); controls.target.copy(tgt); controls.update(); dirty = true; return;
+    }
+    flight = { t0: performance.now(), p0: camera.position.clone(), t0v: controls.target.clone(), p1: pos, t1: tgt };
+  }
+  function overview(instant = false) {
+    if (!city) return;
+    const aspect = stage.clientWidth / Math.max(1, stage.clientHeight);
+    const fov = THREE.MathUtils.degToRad(camera.fov);
+    let d = (city.radius * 1.05) / Math.tan(fov / 2);
+    if (aspect < 1) d /= Math.max(0.55, aspect);
+    else d *= 0.72;
+    d = THREE.MathUtils.clamp(d, 12, 68);
+    const dir = new THREE.Vector3(0.24, 0.33, 0.87).normalize();
+    selected = null; refreshSelectionUI();
+    controls.minPolarAngle = POLAR_MIN;
+    const tgt = new THREE.Vector3(0, TOP, 0);
+    const pos = tgt.clone().add(dir.multiplyScalar(d));
+    if (instant || reduceMotion.matches) { camera.position.copy(pos); controls.target.copy(tgt); controls.update(); dirty = true; return; }
+    flight = { t0: performance.now(), p0: camera.position.clone(), t0v: controls.target.clone(), p1: pos, t1: tgt };
+  }
+  function birdView() {
+    controls.minPolarAngle = 0;
+    const tgt = controls.target.clone();
+    const pos = tgt.clone().add(new THREE.Vector3(0.01, Math.min(42, (city ? city.radius : 8) * 3.6), 6));
+    if (reduceMotion.matches) { camera.position.copy(pos); controls.update(); dirty = true; return; }
+    flight = { t0: performance.now(), p0: camera.position.clone(), t0v: controls.target.clone(), p1: pos, t1: tgt };
+  }
+
+  // ---------- 100 段縮放 ----------
+  const ZMIN = 3.5, ZMAX = 170, ZSTEPS = 100;
+  const zoomDist = i => ZMIN * Math.pow(ZMAX / ZMIN, i / (ZSTEPS - 1));          // i = 0 最近 … 99 最遠
+  const zoomIndex = d => THREE.MathUtils.clamp(Math.round(Math.log(d / ZMIN) / Math.log(ZMAX / ZMIN) * (ZSTEPS - 1)), 0, ZSTEPS - 1);
+  const zoomLv = document.getElementById('islZoomLv');
+  const zoomBar = document.getElementById('islZoomBar');
+  let zoomTarget = null, lastLv = -1;
+  function updateZoomUI(d) {
+    const lv = ZSTEPS - (zoomTarget ?? zoomIndex(d));    // 1 = 最遠、100 = 最近
+    if (lv === lastLv) return;
+    lastLv = lv;
+    zoomLv.textContent = lv;
+    zoomBar.style.setProperty('--z', (lv - 1) / (ZSTEPS - 1));
+    wrap.querySelector('[data-z="1"]').disabled = lv >= ZSTEPS;
+    wrap.querySelector('[data-z="-1"]').disabled = lv <= 1;
+  }
+  function zoomBy(step, absolute) {
+    const cur = zoomTarget ?? zoomIndex(camera.position.distanceTo(controls.target));
+    const next = THREE.MathUtils.clamp(absolute === undefined ? cur - step : absolute, 0, ZSTEPS - 1);
+    if (next === cur) return;
+    zoomTarget = next;
+    const tgt = controls.target.clone();
+    const dir = camera.position.clone().sub(tgt).normalize();
+    if (zoomDist(next) >= 60) { // 拉很遠時順便抬高視角（用距離判斷，不受段數影響）
+      const flat = new THREE.Vector3(dir.x, 0, dir.z).normalize();
+      const pol = THREE.MathUtils.degToRad(70 - 32 * THREE.MathUtils.smoothstep(zoomDist(next), 32, 170));
+      if (Math.acos(dir.y) > pol) dir.copy(flat.multiplyScalar(Math.sin(pol))).setY(Math.cos(pol));
+    }
+    const pos = tgt.clone().add(dir.multiplyScalar(zoomDist(next)));
+    if (reduceMotion.matches) { camera.position.copy(pos); controls.update(); zoomTarget = null; dirty = true; return; }
+    flight = { t0: performance.now(), p0: camera.position.clone(), t0v: tgt.clone(), p1: pos, t1: tgt, dur: 420, onEnd: () => { zoomTarget = null; } };
+  }
+  // 100 段太細，按一下走一段太慢 —— 按著不放就連續縮放
+  (function zoomButtons() {
+    const box = wrap.querySelector('.isl-zoom');
+    let hold = null, delay = null;
+    const stop = () => { clearTimeout(delay); clearInterval(hold); hold = delay = null; };
+    box.addEventListener('click', e => {
+      const b = e.target.closest('button[data-z]'); if (b) zoomBy(Number(b.dataset.z));
+    });
+    box.addEventListener('pointerdown', e => {
+      const b = e.target.closest('button[data-z]'); if (!b || b.disabled) return;
+      const dir = Number(b.dataset.z);
+      delay = setTimeout(() => { hold = setInterval(() => {
+        if (b.disabled) return stop();
+        zoomBy(dir);
+      }, 80); }, 350);
+    });
+    for (const ev of ['pointerup', 'pointercancel', 'pointerleave', 'blur']) box.addEventListener(ev, stop);
+    window.addEventListener('pointerup', stop);
+
+    // 中間那條長條以前只是顯示用，現在可以直接拖
+    const bar = wrap.querySelector('.isl-zoom-bar');
+    if (bar) {
+      const seek = e => {
+        const r = bar.getBoundingClientRect();
+        const f = 1 - THREE.MathUtils.clamp((e.clientY - r.top) / r.height, 0, 1);  // 底端=最遠、頂端=最近
+        const lv = 1 + Math.round(f * (ZSTEPS - 1));
+        zoomBy(0, ZSTEPS - lv);
+      };
+      bar.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        bar.setPointerCapture(e.pointerId);
+        bar.classList.add('dragging');
+        seek(e);
+        const move = ev => seek(ev);
+        const up = () => {
+          bar.classList.remove('dragging');
+          bar.removeEventListener('pointermove', move);
+          bar.removeEventListener('pointerup', up);
+          bar.removeEventListener('pointercancel', up);
+        };
+        bar.addEventListener('pointermove', move);
+        bar.addEventListener('pointerup', up);
+        bar.addEventListener('pointercancel', up);
+      });
+      bar.addEventListener('keydown', e => {
+        if (e.key === 'ArrowUp') { zoomBy(1); e.preventDefault(); }
+        if (e.key === 'ArrowDown') { zoomBy(-1); e.preventDefault(); }
+      });
+      bar.tabIndex = 0;
+      bar.setAttribute('role', 'slider');
+      bar.setAttribute('aria-label', '畫面縮放');
+    }
+  })();
+
+  // ---------- 時鐘與日夜 ----------
+  let minutes = 1250; // 晚上 20:50 開始（夜色浮島）
+  let clockOn = false; // 預設停在夜晚；按「時鐘」讓時間流動
+  const clockEl = document.getElementById('islClock');
+  const lerpHex = (a, b, t) => tmpColor.set('#' + a).lerp(new THREE.Color('#' + b), t);
+  function applyTime() {
+    const m = ((minutes % 1440) + 1440) % 1440;
+    let i = 0; while (i < KEYS.length - 2 && KEYS[i + 1][0] <= m) i++;
+    const A = KEYS[i], B = KEYS[i + 1];
+    const t = (m - A[0]) / (B[0] - A[0]);
+    const num = k => A[k] + (B[k] - A[k]) * t;
+    skyU.uTop.value.copy(lerpHex(A[1], B[1], t));
+    const hz = lerpHex(A[2], B[2], t).clone();
+    skyU.uHorizon.value.copy(hz);
+    scene.fog.color.copy(hz);
+    sun.color.copy(lerpHex(A[3], B[3], t));
+    skyU.uSun.value.copy(sun.color);
+    sun.intensity = num(4);
+    hemi.color.copy(lerpHex(A[5], B[5], t));
+    hemi.groundColor.copy(lerpHex(A[6], B[6], t));
+    const night = num(8);
+    hemi.intensity = num(7) * (0.85 - night * 0.3); // 有環境反射，半球光調低；夜晚再暗一點
+    terrain.mesh.material.color.setRGB(1 - night * 0.55, 1 - night * 0.5, 1 - night * 0.38);
+    skyU.uNight.value = night;
+    waterU.uNight.value = night;
+    fireflyU.uNight.value = night;
+    fireflyMat.visible = night > 0.02 && !(SCN && SCN.world && SCN.world.noFireflies);          // 白天完全不畫
+    const GR = SCN && SCN.world && SCN.world.ground;
+    if (GR) {   // 場景包的地面顏色（白天→夜晚）
+      waterU.uShallow.value.set(GR.day).lerp(tmpColor2.set(GR.night || GR.day), night);
+      waterU.uDeep.value.set(GR.deepDay || GR.day).lerp(tmpColor2.set(GR.deepNight || GR.night || GR.day), night);
+    } else {
+      waterU.uShallow.value.copy(lerpHex(A[9], B[9], t));
+      waterU.uDeep.value.copy(waterU.uShallow.value).multiplyScalar(0.72);
+    }
+    glowMat.emissiveIntensity = night * 3.2;
+    tealMat.emissiveIntensity = 0.4 + night * 1.15;
+    for (const gm of Object.values(glowMats)) gm.emissiveIntensity = 0.5 + night * 1.5;
+    nightSprites.forEach(n => { n.o.material.opacity = n.base * (n.day + (1 - n.day) * night); });
+    linkMats.forEach(m => { m.uniforms.uNight.value = night; });
+    cloudMat.color.set('#ffffff').lerp(hz, 0.25 + night * 0.4);
+    // 太陽方位（量化到 10 分鐘）
+    const mq = Math.round(m / 10) * 10;
+    const st = THREE.MathUtils.clamp((mq - 360) / 720, 0, 1);
+    const az = Math.PI * (0.15 + 0.7 * st);
+    const el = 0.35 + Math.sin(st * Math.PI) * 0.75;
+    const dir = new THREE.Vector3(Math.cos(az) * Math.cos(el), Math.sin(el), 0.55 * Math.cos(el) + 0.35).normalize();
+    sun.position.copy(dir).multiplyScalar(40);
+    sun.target.position.set(0, 0, 0);
+    skyU.uSunDir.value.copy(dir);
+    const hh = Math.floor(m / 60), mm = Math.floor(m % 60);
+    clockEl.textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    dirty = true;
+  }
+
+  // ---------- 場景切換（浮島、咖啡廳、辦公室、夜市、機場、遊樂園…） ----------
+  const SCENES = window.IslandScenes || {};
+  const SCENE_IDS = ['island', ...Object.keys(SCENES).filter(k => k !== 'island')];
+  const DEFAULT_BRAND = { title: '🏝️ 系統監控島', blurb: '每座島是一個系統別，每棟建物是一支 API。燈號即時反映最近 1 小時的狀況。' };
+  let sceneId = 'island', backdrop = null;
+  function disposeBackdrop() {
+    if (!backdrop) return;
+    backdrop.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+    scene.remove(backdrop); backdrop = null;
+  }
+  function applyScene(id, { rebuild = true } = {}) {
+    SCN = SCENES[id] || SCENES.island || null;     // 'island' 場景包只換機器人，其餘沿用內建的夜色浮島；連它都沒載入就是 null（完全內建）
+    sceneId = SCN ? SCN.id || id : 'island';
+    try { localStorage.setItem('island-scene', sceneId); } catch { /* 忽略 */ }
+    const W = (SCN && SCN.world) || {};
+    // 島面貼圖
+    padTex = { top: grassTex, pave: paveTex, path: pathTex };
+    const T = SCN && SCN.pad && SCN.pad.tex;
+    if (T) {
+      try {
+        const mk = (spec, seed, fallback) => spec ? [].concat(spec.base).map((c, i) => groundTexture(spec.draw ?? 4, c, mulberry32(seed + i))) : fallback;
+        padTex = { top: mk(T.top, 77, grassTex), pave: mk(T.pave, 91, [paveTex])[0], path: mk(T.path, 93, [pathTex])[0] };
+      } catch (e) { console.warn('[場景] 貼圖失敗，改用預設：', e); padTex = { top: grassTex, pave: paveTex, path: pathTex }; }
+    }
+    // 世界：東亞地形與海（浮島）或平坦地面；雲
+    const showSea = !SCN || !!W.terrain;
+    terrain.mesh.visible = showSea; terrain.labels.visible = showSea;
+    terrain.labels.traverse(o => { if (o.isCSS2DObject) o.visible = showSea; });   // CSS2D 標籤不會跟著父層一起隱藏，要逐個關
+    waterU.uFlat.value = showSea ? 0 : 1;
+    // 空間配置：區域之間的距離（layout.spacing，1.0＝緊貼成一整片）、地面高度（layout.groundFlush＝地面和區域齊平，像一整片地板／廣場上的一塊塊區域）
+    const LY = (SCN && SCN.layout) || {};
+    SHAPE = makeShape(LY); life.setShape(SHAPE); H.SHAPE = SHAPE;        // 區域形狀要在建島（buildCity）之前設好
+    SPACING = SHAPE.type === 'hex' && LY.spacing ? R * LY.spacing : SPACING_DEFAULT;
+    const drop = LY.groundDrop != null ? LY.groundDrop : LY.groundFlush ? 0.04 : null;     // groundDrop：地面比區域地板低多少（例如整棟建築的地基）
+    water.position.y = drop != null ? TOP - drop : WATER_Y;
+    if (W.groundTex) {
+      try { waterU.uGTex.value = canvasTex(W.groundTex.draw); waterU.uGScale.value = W.groundTex.scale || 0.12; waterU.uGTexOn.value = 1; }
+      catch (e) { console.warn('[場景] 地面貼圖失敗，略過：', e); waterU.uGTex.value = blankTex; waterU.uGTexOn.value = 0; }
+    } else { waterU.uGTex.value = blankTex; waterU.uGTexOn.value = 0; }
+    clouds.visible = !SCN || W.clouds !== false;
+    scene.fog.near = 42; scene.fog.far = 150;
+    disposeBackdrop();
+    if (SCN && W.backdrop) {
+      try {
+        const rnd = mulberry32(2026), kit = makeKit(rnd);
+        W.backdrop(kit.put, rnd, H);
+        backdrop = kit.build();
+        backdrop.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; } });
+        scene.add(backdrop);
+      } catch (e) { console.warn('[場景] 背景失敗，略過：', e); backdrop = null; }
+    }
+    pkScale = (SCN && SCN.packet && SCN.packet.scale) || [0.075, 0.075, 0.075];
+    life.setScene(SCN, H);
+    // 預設時間
+    minutes = SCN && SCN.minutes != null ? SCN.minutes : 1250;
+    const near = [...wrap.querySelectorAll('.isl-hud button[data-time]')].reduce((a, b) => Math.abs(b.dataset.time - minutes) < Math.abs(a.dataset.time - minutes) ? b : a);
+    wrap.querySelectorAll('.isl-hud button[data-time]').forEach(x => x.classList.toggle('on', x === near));
+    // 介面文字
+    const brand = SCN && SCN.brand || DEFAULT_BRAND;
+    const bt = document.getElementById('islBrandTitle'), bb = document.getElementById('islBrandBlurb');
+    if (bt) bt.textContent = brand.title || DEFAULT_BRAND.title;
+    if (bb) bb.textContent = brand.blurb || DEFAULT_BRAND.blurb;
+    const sb = wrap.querySelector('button[data-act="scene"]');
+    if (sb) { sb.lastElementChild.textContent = SCN && SCN.name || '浮島'; sb.firstElementChild.textContent = SCN && SCN.icon || '🏝️'; }
+    applyTime();
+    if (rebuild) { structureKey = '__scene__'; update(data); }
+    dirty = true;
+  }
+
+  // ---------- 介面按鈕 ----------
+  wrap.querySelector('.isl-tools').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const act = b.dataset.act;
+    if (act === 'scene') applyScene(SCENE_IDS[(SCENE_IDS.indexOf(sceneId) + 1) % SCENE_IDS.length]);
+    if (act === 'overview') overview();
+    if (act === 'bird') birdView();
+    if (act === 'games') { games && games.toggle(); }
+    if (act === 'preset') {
+      const order = ['fast', 'balance', 'pretty'];
+      applyPreset(order[(order.indexOf(presetName) + 1) % order.length]);
+    }
+    if (act === 'perf') {
+      perfOn = !perfOn;
+      b.classList.toggle('on', perfOn);
+      perfEl.hidden = !perfOn;
+      if (perfOn) drawPerf();
+      dirty = true;
+    }
+    if (act === 'packets') { showPackets = !showPackets; b.classList.toggle('on', showPackets); if (city) city.packets.visible = showPackets; dirty = true; }
+    if (act === 'clock') { clockOn = !clockOn; b.classList.toggle('on', clockOn); }
+  });
+  wrap.querySelector('.isl-hud').addEventListener('click', e => {
+    const b = e.target.closest('button[data-time]'); if (!b) return;
+    minutes = Number(b.dataset.time); applyTime();
+    wrap.querySelectorAll('.isl-hud button[data-time]').forEach(x => x.classList.toggle('on', x === b));
+  });
+  addEventListener('keydown', e => {
+    if (!inView) return;
+    if (e.key === 'Escape' && selected) deselect();
+    if ((e.key === '+' || e.key === '=') && document.activeElement === renderer.domElement) zoomBy(1);
+    if ((e.key === '-' || e.key === '_') && document.activeElement === renderer.domElement) zoomBy(-1);
+    const rot = { ArrowLeft: 0.12, ArrowRight: -0.12 }[e.key];
+    if (rot && document.activeElement === renderer.domElement) {
+      const off = camera.position.clone().sub(controls.target).applyAxisAngle(new THREE.Vector3(0, 1, 0), rot);
+      camera.position.copy(controls.target).add(off); dirty = true;
+    }
+  });
+  renderer.domElement.tabIndex = 0;
+  window.addEventListener('island-focus', e => select({ type: 'island', sys: e.detail }));
+
+  // ---------- 點選 ----------
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  let down = null;
+  renderer.domElement.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; flight = null; zoomTarget = null; });
+  renderer.domElement.addEventListener('wheel', () => { flight = null; zoomTarget = null; }, { passive: true });
+  renderer.domElement.addEventListener('pointerup', e => {
+    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) { down = null; return; }
+    down = null;
+    const r = renderer.domElement.getBoundingClientRect();
+    ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const hit = ray.intersectObjects([...life.botPickables, ...pickables], false).find(h => h.object.userData.type);
+    if (!hit) return deselect();
+    const u = hit.object.userData;
+    if (u.type === 'agent') select({ type: 'agent', id: u.id });
+    else if (u.type === 'api') select({ type: 'api', sys: u.sys, id: u.id });
+    else if (u.type === 'crew') select({ type: 'crew', sys: u.sys, id: u.id });
+    else if (u.type === 'server') select({ type: 'server', sys: u.sys });
+    else if (u.type === 'hub') select({ type: 'hub' });
+    else select({ type: 'island', sys: u.sys });
+  });
+  let lastActive = performance.now();
+  controls.addEventListener('change', () => { dirty = true; lastActive = performance.now(); });
+  // 使用者最後一次操作的時間：閒置超過幾秒就把畫面更新降到一半（約 30fps），省下一半的繪製
+  for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart']) wrap.addEventListener(ev, () => { lastActive = performance.now(); }, { passive: true });
+
+  // ---------- 尺寸 ----------
+  let dirty = true;
+  function resize() {
+    const w = stage.clientWidth, h = stage.clientHeight;
+    if (!w || !h) return;
+    renderer.setSize(w, h, false);
+    renderer.domElement.style.width = w + 'px';
+    renderer.domElement.style.height = h + 'px';
+    labelRenderer.setSize(w, h);
+    if (composer) { composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(w, h); }
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    fireflyU.uScale.value = h * renderer.getPixelRatio() * 1.2;   // 光點大小跟著算圖解析度走
+    dirty = true;
+  }
+  new ResizeObserver(resize).observe(stage);
+  resize();
+
+  // ---------- 自動畫質：量實際幀時間，慢了就降解析度、順了就加回去 ----------
+  // 這樣高解析度不會變成「畫面變漂亮但拖動變卡」。
+  // ---------- 畫質預設 ----------
+  // 這個場景每幀約 1300 次繪製呼叫（771 個靜態網格用了 347 個不同材質，無法合併，
+  // 加上角色被材質拆成 9 個蒙皮網格）。要穩 60fps，最快的方式是關掉陰影與光暈。
+  const PRESETS = {
+    fast:    { label: '流暢優先', shadow: false, bloom: false, crewCull: 28, prCap: 1.25 },
+    balance: { label: '平衡',     shadow: true,  bloom: false, crewCull: 46, prCap: 1.5 },
+    pretty:  { label: '畫質優先', shadow: true,  bloom: true,  crewCull: 68, prCap: 2 }
+  };
+  let presetName = (() => {
+    // 沒有選過畫質的人預設「流暢優先」（關陰影、降解析度）；要更漂亮可按 🎚️ 切換，選擇會記住
+    try { return PRESETS[localStorage.getItem('island-preset')] ? localStorage.getItem('island-preset') : 'fast'; }
+    catch { return 'fast'; }
+  })();
+  function applyPreset(name) {
+    const p = PRESETS[name] || PRESETS.balance;
+    presetName = name;
+    try { localStorage.setItem('island-preset', name); } catch { /* 忽略 */ }
+    renderer.shadowMap.enabled = p.shadow;
+    scene.traverse(o => { if (o.isMesh && o.material) o.material.needsUpdate = true; });
+    if (composer && composer.passes[1]) composer.passes[1].enabled = p.bloom;
+    life.setCrewCull && life.setCrewCull(p.crewCull);
+    if (pixelRatio > p.prCap) {
+      pixelRatio = p.prCap;
+      renderer.setPixelRatio(pixelRatio);
+      if (composer) composer.setPixelRatio(pixelRatio);
+      resize();
+    }
+    prCap = p.prCap;
+    const b = wrap.querySelector('button[data-act="preset"]');
+    if (b) b.lastElementChild.textContent = p.label;
+    dirty = true;
+  }
+
+  // 效能狀態（給畫面右下的顯示用，也方便回報真機數字）
+  const perf = { ms: 0, pr: pixelRatio };
+  const perfEl = wrap.querySelector('#islPerf');
+  let perfOn = false;
+  function drawPerf() {
+    if (!perfEl) return;
+    const line1 = perf.ms
+      ? `${Math.round(1000 / perf.ms)} fps　${perf.ms.toFixed(1)} ms/幀`
+      : '測量中…（轉動畫面幾秒）';
+    perfEl.textContent = `${line1}\n算圖解析度 ${perf.pr}×（上限 ${PR_MAX}）`;
+  }
+
+  const autoQuality = (() => {
+    const ALL = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5];
+    const steps = () => ALL.filter(v => v >= PR_MIN && v <= Math.min(PR_MAX, prCap));
+    let i = Math.max(0, steps().findIndex(v => v >= pixelRatio - 1e-6));
+    // WebGL 指令是非同步送出的，量 renderer.render() 的耗時只會量到 CPU 送指令，
+    // 真正該看的是「連續兩次實際畫圖之間隔了多久」。
+    // 畫面閒置時不會重畫，兩次重畫之間可能隔了好幾秒 —— 那是閒置不是卡頓，
+    // 所以只在「這一幀緊接著上一幀」時才採樣，用不著拿時間長短去猜。
+    let acc = 0, n = 0, cooldown = 0, last = 0, lastRaf = -2, good = 0;
+    const apply = k => {
+      const STEPS = steps();
+      if (k < 0 || k >= STEPS.length) return;
+      const v = STEPS[k];
+      if (v === pixelRatio) return;
+      i = k; pixelRatio = v;
+      renderer.setPixelRatio(v);
+      if (composer) composer.setPixelRatio(v);
+      resize();
+      last = 0; acc = 0; n = 0; lastRaf = -2; good = 0;
+      cooldown = 15;                    // 換檔後先穩定一陣子再評估
+    };
+    return raf => {
+      const now = performance.now();
+      const consecutive = raf === lastRaf + 1;
+      const dt = now - last;
+      last = now; lastRaf = raf;
+      if (cooldown > 0) { cooldown--; return; }
+      if (!consecutive) { acc = 0; n = 0; return; }   // 中間停過，重新開始採樣
+      acc += dt; n++;
+      if (n < 10) return;               // 連續 10 幀評估一次
+      const avg = acc / n;              // 平均每幀毫秒
+      acc = 0; n = 0;
+      perf.ms = avg; perf.pr = pixelRatio;
+      // 降檔要敏感（卡了馬上救），升檔要保守（連續三次都很順才加）
+      if (avg > 24) { good = 0; if (i > 0) apply(i - 1); }
+      else if (avg < 10) { if (++good >= 3 && i < steps().length - 1) { good = 0; apply(i + 1); } }
+      else good = 0;
+    };
+  })();
+
+  // 不在畫面上時暫停，省電
+  let inView = true;
+  new IntersectionObserver(es => { inView = es[0].isIntersecting; }, { threshold: 0.02 }).observe(wrap);
+
+  // ---------- 標籤避讓：重疊時先只留號碼 ----------
+  // 標籤避讓。原本在迴圈裡「改 class → 量尺寸 → 再改 class → 再量」，
+  // 每量一次就逼瀏覽器重算一次版面（layout thrashing）。
+  // 改成先一次把尺寸全部量完，再純用數字判斷，最後才一次寫回 class。
+  function declutter() {
+    if (!city) return;
+    const pills = [...city.islands.values()].map(i => i.el).filter(el => el.isConnected)
+      .sort((a, b) => (b.classList.contains('sel') - a.classList.contains('sel')));
+    if (!pills.length) return;
+
+    // 讀取階段：量兩種狀態的寬度各一次就好（同一種 class 的寬度都一樣）
+    const rects = pills.map(el => ({ el, compact: el.classList.contains('compact'), r: el.getBoundingClientRect() }));
+    const sample = rects[0];
+    const fullW = sample.compact ? null : sample.r.width;
+    const compactW = sample.compact ? sample.r.width : null;
+
+    // 計算階段：完全不碰 DOM
+    const boxes = [];
+    const want = [];
+    for (const { el, compact, r } of rects) {
+      // 先用「展開」的寬度估一次；寬度未知時沿用目前量到的
+      const w = compact ? (fullW ?? r.width * 2.2) : r.width;
+      const box = { left: r.left, right: r.left + w, top: r.top, bottom: r.bottom };
+      const hit = boxes.some(b => !(box.right + 8 < b.left || box.left - 8 > b.right
+        || box.bottom + 4 < b.top || box.top - 4 > b.bottom));
+      if (hit) {
+        const cw = compact ? r.width : (compactW ?? r.width * 0.45);
+        boxes.push({ left: r.left, right: r.left + cw, top: r.top, bottom: r.bottom });
+      } else {
+        boxes.push(box);
+      }
+      want.push([el, hit]);
+    }
+
+    // 寫入階段：只在狀態真的改變時動 class
+    for (const [el, compact] of want) {
+      if (el.classList.contains('compact') !== compact) el.classList.toggle('compact', compact);
+    }
+  }
+
+  // ---------- 動畫迴圈 ----------
+  const clock = new THREE.Clock();
+  let time = 0, lastMinuteApplied = -1, frame = 0, rafCount = 0;
+  const m4 = new THREE.Matrix4(), v3 = new THREE.Vector3(), q4 = new THREE.Quaternion(), s3 = new THREE.Vector3();
+  const pkColor = new THREE.Color();
+  const eulerTumble = new THREE.Euler(), eulerFlat = new THREE.Euler();   // 封包的旋轉（原本每顆每幀 new 一個）
+  let pkScale = [0.075, 0.075, 0.075];                                      // 封包大小（場景包可改）
+
+
+  function tick() {
+    requestAnimationFrame(tick);
+    rafCount++;
+    // 沒人操作、沒有鏡頭動畫、沒選取任何東西時，隔一幀才畫一次（動畫時間仍照實際經過的時間推進）
+    if ((rafCount & 1) && !flight && !selected && !perfOn && performance.now() - lastActive > 4000) return;
+    const dt = Math.min(clock.getDelta(), 0.08);
+    if (!inView || document.hidden || gamesOpen || document.body.classList.contains('dashboard-simple') || document.body.classList.contains('no-animation')) return;   // 玩遊戲時整個 3D 停住
+    const moving = !reduceMotion.matches;
+    if (moving) time += dt;
+
+    if (flight) {
+      const k = Math.min(1, (performance.now() - flight.t0) / (flight.dur || 800)), e = ease(k);
+      camera.position.lerpVectors(flight.p0, flight.p1, e);
+      controls.target.lerpVectors(flight.t0v, flight.t1, e);
+      if (k >= 1) { const f = flight; flight = null; if (f.onEnd) f.onEnd(); }
+      dirty = true;
+    }
+    // 選到居民時，鏡頭會跟著他走
+    if (!flight && selected && (selected.type === 'crew' || selected.type === 'agent') && moving) {
+      const p = life.focusPos(selected);
+      if (p) {
+        if (!card.hidden && innerWidth > 800) p.x -= cardShift(new THREE.Vector3(1.3, 1.8, 2.5));
+        const d = p.sub(controls.target).multiplyScalar(Math.min(1, dt * 3));
+        controls.target.add(d); camera.position.add(d);
+      }
+    }
+    controls.update();
+    // 拉遠時視角自動變俯視，才看得到周邊的陸地；霧也跟著距離調整
+    const camDist = camera.position.distanceTo(controls.target);
+    // 拉遠時略為收斂成俯視才看得到周邊陸地，但保留比以前寬的範圍（遠處仍可到 60°）
+    const wantMax = POLAR_MAX - THREE.MathUtils.degToRad(26) * THREE.MathUtils.smoothstep(camDist, 32, 170);
+    if (Math.abs(controls.maxPolarAngle - wantMax) > 1e-4 && controls.minPolarAngle > 0.05) { controls.maxPolarAngle = wantMax; controls.update(); }
+    scene.fog.near = camDist + 18;
+    scene.fog.far = camDist + 190;
+    sky.position.copy(camera.position);
+    updateZoomUI(camDist);
+
+    if (clockOn && moving) {
+      minutes = (minutes + dt * 10) % 1440;
+      const mq = Math.floor(minutes);
+      if (mq !== lastMinuteApplied) { lastMinuteApplied = mq; applyTime(); }
+    }
+
+    if (city) life.tick(dt, time, moving);
+    if (city && moving) {
+      waterU.uTime.value = time;
+      fireflyU.uTime.value = time;
+      clouds.children.forEach(c => { c.position.x += c.userData.speed * dt; if (c.position.x > 90) c.position.x = -90; });
+      // 狀態燈動畫
+      // 浮島輕輕上下漂浮
+      const bob = !(SCN && SCN.world && SCN.world.noBob);      // 落地的場景（有基座）不要上下漂浮
+      city.hub.group.position.y = bob ? Math.sin(time * 0.55 + city.hub.phase) * 0.05 : 0;
+      if (city.hub.rings[0]) { city.hub.rings[0].rotation.z = time * 0.8; city.hub.rings[1].rotation.z = -time * 0.55; }
+      city.hub.coreMat.emissiveIntensity = 1.0 + Math.sin(time * 2.2) * 0.3;
+      city.hub.tankObjs.forEach(o => {
+        o.cur += (o.target - o.cur) * Math.min(1, dt * 2.5);
+        o.liquid.scale.y = Math.max(0.001, o.cur * 0.7);
+        o.liqMat.emissiveIntensity = 0.7 + Math.sin(time * 3 + o.cur * 5) * 0.15;
+      });
+      linkMats.forEach(m => { m.uniforms.uTime.value = time; });
+      for (const isl of city.islands.values()) {
+        isl.group.position.y = bob ? Math.sin(time * 0.55 + isl.phase) * 0.06 : 0;
+        isl.flag.rotation.y = time * 0.9 + isl.idx;
+        isl.flag.position.y = TOP + 1.42 + Math.sin(time * 1.6 + isl.idx) * 0.04;
+        for (const a of isl.apis.values()) {
+          const ph = time + a.phase;
+          let inten = 1.2, hs = 0.4;
+          if (a.level === 'green') { inten = 1.3 + Math.sin(ph * 1.2) * 0.2; hs = 0.4 + Math.sin(ph * 1.2) * 0.03; }
+          if (a.level === 'yellow') { const s = 0.5 + 0.5 * Math.sin(ph * 3); inten = 0.6 + s * 1.6; hs = 0.32 + s * 0.22; }
+          if (a.level === 'red') {
+            const on = Math.sin(ph * 9) > 0; inten = on ? 3.2 : 0.5; hs = on ? 0.7 : 0.36;
+            const f = (time * 0.8 + a.phase) % 1;
+            a.ring.scale.setScalar(1 + f * 1.5);
+            a.ring.material.opacity = (1 - f) * 0.75;
+          }
+          a.beacon.material.emissiveIntensity = inten;
+          a.halo.scale.setScalar(hs);
+        }
+      }
+      // 封包
+      if (showPackets) {
+        city.pk.forEach((p, i) => {
+          let x, y, z, lv;
+          if (p.kind === 'ring') {
+            lv = p.isl.level;
+            p.t += dt * p.speed * p.dir * (lv === 'red' ? 0.45 : 1);
+            const [hx, hz] = life.ringPoint(p.t);       // 沿步道繞行（六角形或矩形，座標已含半徑）
+            x = p.isl.pos.x + hx; z = p.isl.pos.z + hz; y = TOP + 0.09;
+          } else {
+            const L = p.L;
+            lv = L.isl.level;
+            p.t += dt * p.speed * (lv === 'red' ? 0.5 : 1);
+            const u = Math.abs(((p.t % 2) + 2) % 2 - 1); // 來回
+            L.curve.getPointAt(u, v3);
+            x = v3.x; z = v3.z; y = v3.y + 0.04;
+          }
+          const isRed = lv === 'red';
+          const blink = isRed && Math.sin(time * 10 + i) > 0;
+          pkColor.set(isRed ? (blink ? '#ff5252' : '#ffd1d1') : lv === 'yellow' ? '#ffd166' : '#8ffff0');
+          city.packets.setColorAt(i, pkColor);
+          const spin = SCN && SCN.packet && SCN.packet.spin === false;     // 杯子、行李不要翻滾
+          q4.setFromEuler(spin ? eulerFlat.set(0, time + i, 0) : eulerTumble.set(time * 1.5 + i, time + i, 0));
+          m4.compose(v3.set(x, y, z), q4, s3.set(pkScale[0], pkScale[1], pkScale[2]));
+          city.packets.setMatrixAt(i, m4);
+        });
+        city.packets.instanceMatrix.needsUpdate = true;
+        if (city.packets.instanceColor) city.packets.instanceColor.needsUpdate = true;
+      }
+      dirty = true;
+    }
+
+    if (!dirty) return;
+    dirty = false;
+    if (composer) composer.render(); else renderer.render(scene, camera);
+    labelRenderer.render(scene, camera);
+    autoQuality(rafCount);
+    if (++frame % 10 === 0) declutter();
+    if (perfOn && frame % 15 === 0) drawPerf();
+  }
+
+  // 小遊戲：開著的時候暫停島嶼渲染，遊戲自己用 canvas 畫，互不影響效能
+  let gamesOpen = false;
+  const games = window.createIslandGames
+    ? window.createIslandGames({
+      wrap,
+      onOpen: () => { gamesOpen = true; wrap.querySelector('[data-act="games"]').classList.add('on'); },
+      onClose: () => { gamesOpen = false; wrap.querySelector('[data-act="games"]').classList.remove('on'); dirty = true; }
+    })
+    : null;
+
+  applyPreset(presetName);
+  reduceMotion.addEventListener('change', () => { dirty = true; });
+  life.onPick = u => select(u);
+  window.__islandDebug = { camera, controls, life, THREE, renderer, scene, setDirty: () => { dirty = true; } }; // 除錯用
+
+  // ---------- 開始 ----------
+  { let saved = 'island'; try { saved = new URLSearchParams(location.search).get('scene') || localStorage.getItem('island-scene') || 'island'; } catch { /* 忽略 */ } applyScene(saved, { rebuild: false }); }
+  applyTime();
+  const first = window.__monitorsData;
+  update(first ? first.list : []);
+  window.addEventListener('monitors-data', e => update(e.detail.list || []));
+
+  // ---------- AI 員工（web/agents.js 每 5 秒送一次） ----------
+  const agentChip = document.createElement('button');
+  agentChip.className = 'isl-agents';
+  agentChip.title = '正在工作的 Claude Code／Codex 對話與總 PM 派工（點一下看清單）';
+  agentChip.addEventListener('click', e => { e.stopPropagation(); select({ type: 'hub' }); });
+  wrap.appendChild(agentChip);
+  function applyAgents(d) {
+    agentsMeta = d || {};
+    const list = Array.isArray(agentsMeta.agents) ? agentsMeta.agents : [];
+    life.setAgents(list);
+    const busy = list.filter(a => a.state !== 'idle').length, waiting = list.filter(a => a.state === 'waiting').length;
+    agentChip.innerHTML = list.length
+      ? `<span>🤖</span>AI 員工 <b>${list.length}</b>${busy ? ` · ${busy} 位工作中` : ''}${waiting ? ` · <em>🖐️ ${waiting} 位等你批准</em>` : ''}`
+      : '<span>🤖</span>目前沒有 AI 在工作';
+    agentChip.classList.toggle('waiting', waiting > 0);
+    if (selected && (selected.type === 'agent' || selected.type === 'hub' || selected.type === 'island')) refreshSelectionUI();
+    dirty = true;
+  }
+  if (window.__agentsData) applyAgents(window.__agentsData);
+  window.addEventListener('agents-data', e => applyAgents(e.detail));
+  overview(true);
+  camInit = true;
+  tick();
+  loading.classList.add('hide');
+}
+
+})();

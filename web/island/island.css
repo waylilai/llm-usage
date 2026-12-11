@@ -1,0 +1,477 @@
+/* hidden 屬性必須永遠有效。CSS 的 display:flex / grid 會蓋過瀏覽器內建的
+   display:none，這個專案已經因此出過三次「該隱藏的東西蓋住畫面」的 bug，
+   所以在這裡一次擋掉。要讓元素顯示請移除 hidden 屬性，不要靠 CSS 覆蓋。 */
+[hidden] { display: none !important; }
+
+/* =============================================================
+   3D 系統監控島（參考「政策島」的黏土微縮模型城市風格）
+   ============================================================= */
+.island-wrap {
+  --ink: #211d1d; --coral: #db6a41; --cream: #fff8f4; --yellow: #fcea8b;
+  position: relative; height: 720px; margin: 0 0 34px; border-radius: 26px; overflow: hidden;
+  background: radial-gradient(ellipse at 50% 35%, #fffdf9, #edddcf);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .6) inset, 0 18px 50px rgba(60, 30, 10, .22);
+  color: var(--ink);
+  font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+}
+.isl-stage { position: absolute; inset: 0; z-index: 0; }
+.isl-brand, .isl-tools, .isl-hud, .isl-legend, .isl-card, .isl-zoom { z-index: 3; }
+.isl-loading { z-index: 6; }
+.isl-stage canvas { display: block; outline: none; touch-action: none; }
+.isl-labels { position: absolute; inset: 0; pointer-events: none; }
+
+/* 品牌卡 */
+.isl-brand {
+  position: absolute; left: 18px; top: 18px; max-width: 330px; padding: 14px 16px; border-radius: 18px;
+  background: rgba(255, 252, 248, .78); backdrop-filter: blur(12px);
+  box-shadow: 0 2px 8px #4a2a1414, 0 12px 30px #4a2a1418; pointer-events: none;
+}
+.isl-brand .eyebrow { font: 700 10px ui-monospace, Consolas, monospace; letter-spacing: 2px; color: var(--coral); }
+.isl-brand h2 { font-size: 21px; margin: 2px 0 4px; }
+.isl-brand p { font-size: 12.5px; line-height: 1.55; color: #5b4a42; }
+
+/* 右上工具列 */
+.isl-tools { position: absolute; right: 18px; top: 18px; display: flex; gap: 6px; padding: 6px; border-radius: 16px;
+             background: rgba(255, 252, 248, .78); backdrop-filter: blur(12px); box-shadow: 0 2px 8px #4a2a1414; }
+.isl-tools button, .isl-hud button {
+  min-height: 44px; min-width: 52px; border: none; border-radius: 9px; cursor: pointer;
+  background: transparent; color: var(--ink); font: 600 11px "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  transition: background .2s, color .2s;
+}
+.isl-tools button span { font-size: 17px; line-height: 1; }
+.isl-tools button:hover, .isl-hud button:hover { background: var(--yellow); }
+.isl-tools button:active, .isl-hud button:active { background: var(--ink); color: #fff; }
+.isl-tools button:focus-visible, .isl-hud button:focus-visible, .isl-card button:focus-visible { outline: 3px solid var(--coral); outline-offset: 1px; }
+.isl-tools button.on { background: #fff; box-shadow: 0 2px 8px #4a2a1420; }
+.isl-tools button:not(.on)[data-act="packets"], .isl-tools button:not(.on)[data-act="clock"] { opacity: .5; }
+
+/* 下方時段 HUD */
+.isl-hud {
+  position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 4px;
+  padding: 5px 6px 5px 14px; border-radius: 999px; background: rgba(255, 252, 248, .82); backdrop-filter: blur(12px);
+  box-shadow: 0 2px 8px #4a2a1414, 0 10px 26px #4a2a1418;
+}
+.isl-hud button { min-height: 36px; min-width: 50px; border-radius: 999px; font-size: 12px; }
+.isl-clock { font: italic 700 20px Georgia, serif; margin-right: 6px; min-width: 62px; }
+
+/* 圖例 */
+.isl-legend {
+  position: absolute; left: 18px; bottom: 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+  max-width: 300px; padding: 9px 12px; border-radius: 14px; font-size: 12px;
+  background: rgba(255, 252, 248, .78); backdrop-filter: blur(12px); box-shadow: 0 2px 8px #4a2a1414;
+}
+.isl-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.isl-legend i { width: 11px; height: 11px; border-radius: 50%; }
+.isl-legend i.g { background: #22c55e; } .isl-legend i.y { background: #f59e0b; }
+.isl-legend i.r { background: #ef4444; } .isl-legend i.u { background: #a8a29e; }
+.isl-legend em { flex-basis: 100%; font-style: normal; font-size: 11px; color: #7a6a61; }
+
+/* 島名標籤（CSS2D） */
+.isl-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px 5px 9px; border-radius: 999px;
+  background: var(--cream); color: var(--ink); font: 700 12.5px "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  box-shadow: 0 2px 8px #4a2a1426; white-space: nowrap; cursor: pointer; pointer-events: auto;
+  transition: opacity .25s, background .25s, color .25s, transform .2s;
+}
+.isl-pill:hover { transform: translateY(-2px); }
+.isl-pill .no { font: 700 10px ui-monospace, Consolas, monospace; letter-spacing: 1px; color: var(--coral); }
+.isl-pill .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--lc, #a8a29e); box-shadow: 0 0 6px var(--lc, transparent); }
+.isl-pill .cnt { font-weight: 600; font-size: 11px; color: #7a6a61; }
+.isl-pill.r .dot { animation: islBlink .8s steps(2) infinite; }
+.isl-pill.sel { background: var(--ink); color: #fff; }
+.isl-pill.sel .cnt { color: #d6cfc9; }
+.isl-pill.dim { opacity: .45; }
+.isl-pill.compact .cnt, .isl-pill.compact .name { display: none; }
+@keyframes islBlink { 50% { opacity: .25; } }
+
+.isl-pin {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 3px; border-radius: 999px;
+  background: rgba(255, 252, 248, .92); font: 600 11px "Noto Sans TC", "Microsoft JhengHei", sans-serif; color: var(--ink);
+  box-shadow: 0 2px 6px #4a2a1420; white-space: nowrap; cursor: pointer; pointer-events: auto;
+}
+.isl-pin b { display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 50%;
+             background: var(--lc, var(--coral)); color: #fff; font-size: 10px; }
+.isl-pin.sel { background: var(--ink); color: #fff; }
+
+/* 左側詳細卡片 */
+.isl-card {
+  position: absolute; left: 18px; top: 150px; bottom: 92px; width: 340px; overflow-y: auto;
+  padding: 16px; border-radius: 22px; background: rgba(255, 252, 248, .94);
+  box-shadow: 0 2px 6px #4a2a1414, 0 14px 34px #4a2a1420, 0 30px 70px #4a2a1414;
+  animation: islIn .35s cubic-bezier(.2, .8, .2, 1);
+}
+@keyframes islIn { from { opacity: 0; transform: translateX(-14px); } }
+.isl-card .eyebrow { font: 700 10px ui-monospace, Consolas, monospace; letter-spacing: 2px; color: var(--coral); }
+.isl-card h3 { font-size: 20px; margin: 2px 0 8px; display: flex; align-items: center; gap: 8px; }
+.isl-card .close { position: absolute; right: 10px; top: 10px; width: 34px; height: 34px; border: none; border-radius: 9px;
+                   background: transparent; cursor: pointer; font-size: 16px; }
+.isl-card .close:hover { background: var(--yellow); }
+.isl-card .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 12px; }
+.isl-card .tile { padding: 8px; border-radius: 12px; background: #f6ece3; text-align: center; }
+.isl-card .tile b { display: block; font: italic 700 24px Georgia, serif; }
+.isl-card .tile span { font-size: 11px; color: #7a6a61; }
+.isl-card .row {
+  display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; width: 100%;
+  padding: 9px 10px; margin-bottom: 6px; border: none; border-radius: 12px; background: #fff; cursor: pointer;
+  text-align: left; font: inherit; color: inherit; box-shadow: 0 2px 8px #4a2a1410; transition: background .2s;
+}
+.isl-card .row:hover { background: #fff7d6; }
+.isl-card .row .lt { width: 12px; height: 12px; border-radius: 50%; background: var(--lc); box-shadow: 0 0 6px var(--lc); }
+.isl-card .row small { display: block; font-size: 11px; color: #7a6a61; }
+.isl-card .row .f { font: italic 700 18px Georgia, serif; color: var(--lc); }
+.isl-card .err { margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: #fde4dc; color: #9a3412; font-size: 12px; }
+.isl-card .bars { display: flex; align-items: flex-end; gap: 2px; height: 30px; margin: 8px 0; }
+.isl-card .bars i { flex: 1; border-radius: 2px; background: #22c55e; }
+.isl-card .bars i.bad { background: #ef4444; }
+.isl-card .back { border: none; background: #f6ece3; border-radius: 9px; padding: 6px 10px; cursor: pointer; font: inherit; font-size: 12px; margin-bottom: 8px; }
+.isl-card .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; }
+.isl-card .kv span { color: #7a6a61; }
+
+/* 載入／錯誤 */
+.isl-loading {
+  position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 8px;
+  background: radial-gradient(ellipse at 50% 40%, #fffdf9, #edddcf); font-size: 15px; color: #5b4a42;
+  transition: opacity .6s;
+}
+.isl-loading .big { font-size: 46px; animation: islBob 1.6s ease-in-out infinite; }
+.isl-loading.err { color: #9a3412; }
+.isl-loading.hide { opacity: 0; pointer-events: none; }
+@keyframes islBob { 50% { transform: translateY(-8px); } }
+
+/* 右側 20 段縮放 */
+.isl-zoom {
+  position: absolute; right: 18px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column;
+  align-items: center; gap: 6px; padding: 6px; border-radius: 16px;
+  background: rgba(255, 252, 248, .82); backdrop-filter: blur(12px); box-shadow: 0 2px 8px #4a2a1414, 0 10px 26px #4a2a1418;
+}
+.isl-zoom button {
+  width: 44px; height: 44px; border: none; border-radius: 9px; cursor: pointer; background: #fff; color: var(--ink);
+  font: 700 22px/1 "Noto Sans TC", "Microsoft JhengHei", sans-serif; box-shadow: 0 2px 6px #4a2a1414; transition: background .2s, color .2s;
+}
+.isl-zoom button:hover:not(:disabled) { background: var(--yellow); }
+.isl-zoom button:active:not(:disabled) { background: var(--ink); color: #fff; }
+.isl-zoom button:focus-visible { outline: 3px solid var(--coral); outline-offset: 1px; }
+.isl-zoom button:disabled { opacity: .35; cursor: default; }
+.isl-zoom-bar { position: relative; width: 6px; height: 120px; border-radius: 3px; background: #eadfd4;
+                 cursor: ns-resize; touch-action: none; }
+.isl-zoom-bar::before { content: ""; position: absolute; inset: -8px -11px; }  /* 加大可拖曳範圍 */
+.isl-zoom-bar:hover, .isl-zoom-bar:focus-visible { width: 8px; margin: 0 -1px; }
+.isl-zoom-bar.dragging { width: 9px; margin: 0 -1.5px; }
+.isl-zoom-bar:focus-visible { outline: 2px solid rgba(120, 200, 255, .7); outline-offset: 3px; }
+.isl-zoom-bar i { position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--z, .5) * 100%); border-radius: 3px;
+                  background: linear-gradient(var(--coral), #f2a27e); transition: height .25s; pointer-events: none; }
+.isl-zoom-bar.dragging i { transition: none; }
+#islZoomLv { font: italic 700 15px Georgia, serif; min-width: 30px; text-align: center; }
+#islZoomLv::after { content: "/100"; font: 600 9px ui-monospace, Consolas, monospace; color: #9a8b82; margin-left: 1px; }
+
+/* 地名 */
+.isl-geo {
+  font: 700 15px "Noto Sans TC", "Microsoft JhengHei", sans-serif; letter-spacing: 6px; color: #4a3b33;
+  text-shadow: 0 0 6px #fffaf2, 0 0 2px #fffaf2; opacity: .78; pointer-events: none; white-space: nowrap;
+}
+.isl-geo.sea { font-weight: 500; font-style: italic; color: #2f6672; letter-spacing: 8px; opacity: .6; text-shadow: 0 0 6px #e8f6f6; }
+
+/* 居民的對話泡泡與名牌 */
+/* 注意：CSS2D 物件本身的 transform 用來定位，動畫只能放在內層 */
+.isl-emote { font-size: 15px; pointer-events: none; }
+.isl-emote span { display: inline-block; animation: islBob 1.2s ease-in-out infinite; filter: drop-shadow(0 1px 2px #0005); }
+.isl-say {
+  position: relative; max-width: 190px; padding: 6px 10px 7px; border-radius: 14px; pointer-events: none;
+  background: #fffdf8; color: var(--ink); font: 500 12px/1.45 "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  box-shadow: 0 2px 4px #4a2a1418, 0 8px 20px #4a2a1424; opacity: 0; transform: translateY(6px) scale(.9);
+  transition: opacity .25s, transform .25s cubic-bezier(.3, 1.6, .5, 1);
+}
+.isl-say::after {
+  content: ""; position: absolute; left: 50%; bottom: -6px; margin-left: -6px;
+  border: 6px solid transparent; border-bottom: 0; border-top-color: #fffdf8;
+}
+.isl-say b { display: block; font: 700 10px ui-monospace, Consolas, monospace; letter-spacing: 1px; color: var(--rc); }
+.isl-say.show { opacity: 1; transform: none; }
+.isl-say.hot { background: #fff1ec; box-shadow: 0 0 0 2px #ef444455, 0 8px 20px #4a2a1424; }
+.isl-say.hot::after { border-top-color: #fff1ec; }
+.isl-tag {
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px 1px 2px; border-radius: 999px; cursor: pointer;
+  background: rgba(255, 252, 248, .9); color: var(--ink); font: 600 10.5px "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  box-shadow: 0 1px 4px #4a2a1420; white-space: nowrap; pointer-events: auto;
+}
+.isl-tag i { font: 700 9px ui-monospace, Consolas, monospace; font-style: normal; color: #fff; background: var(--rc);
+             border-radius: 999px; padding: 1px 5px; }
+.isl-card .crew-badge { display: inline-block; padding: 2px 8px; border-radius: 8px; color: #fff; font: 700 12px ui-monospace, Consolas, monospace; }
+.isl-card .rename { display: block; margin-top: 12px; font-size: 12px; color: #7a6a61; }
+.isl-card .rename-row { display: flex; gap: 6px; margin-top: 4px; }
+.isl-card .rename input { flex: 1; min-height: 40px; padding: 0 10px; border: 1px solid #e6d8cc; border-radius: 9px; font: inherit; font-size: 14px; color: var(--ink); background: #fff; }
+.isl-card .rename input:focus { outline: 3px solid var(--coral); outline-offset: 0; }
+.isl-card .rename button { min-height: 40px; padding: 0 14px; border: none; border-radius: 9px; background: var(--ink); color: #fff; cursor: pointer; font: inherit; }
+.isl-card .rename button:hover { background: var(--coral); }
+.isl-card .said { padding: 7px 10px; margin-bottom: 6px; border-radius: 12px; background: #fff; font-size: 13px; box-shadow: 0 2px 8px #4a2a1410; }
+.isl-card .said small { display: block; font-size: 10.5px; color: #a0928a; }
+
+@media (max-width: 800px) {
+  .island-wrap { height: 620px; }
+  .isl-brand { max-width: calc(100% - 36px); padding: 10px 12px; }
+  .isl-brand p { display: none; }
+  .isl-tools { top: auto; bottom: 74px; right: 12px; flex-direction: column; }
+  .isl-zoom { top: 84px; transform: none; right: 12px; }
+  .isl-zoom-bar { height: 70px; }
+  .isl-legend { display: none; }
+  .isl-card { left: 10px; right: 10px; top: auto; bottom: 70px; width: auto; max-height: 46%; }
+  .isl-hud { bottom: 12px; }
+  .isl-hud button { min-width: 42px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .isl-loading .big, .isl-pill.r .dot { animation: none; }
+  .isl-say { transition: none; }
+}
+
+/* =============================================================
+   夜色浮島主題（覆蓋上面的淺色樣式）
+   ============================================================= */
+.island-wrap {
+  --night-panel: rgba(10, 20, 38, .74); --night-line: rgba(95, 240, 216, .32); --night-fg: #e8f3f8; --night-muted: #9db4c6;
+  background: radial-gradient(ellipse at 50% 30%, #17305a 0%, #0b1730 55%, #060d1d 100%);
+  color: var(--night-fg);
+  box-shadow: 0 0 0 1px rgba(95, 240, 216, .12) inset, 0 18px 50px rgba(0, 0, 0, .45);
+}
+.island-wrap .isl-brand, .island-wrap .isl-tools, .island-wrap .isl-hud, .island-wrap .isl-legend, .island-wrap .isl-zoom {
+  background: var(--night-panel); border: 1px solid var(--night-line); color: var(--night-fg);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .05);
+}
+.island-wrap .isl-brand p, .island-wrap .isl-legend em { color: var(--night-muted); }
+.island-wrap .isl-brand .eyebrow { color: #5ff0d8; }
+.island-wrap .isl-tools button, .island-wrap .isl-hud button { color: var(--night-fg); }
+.island-wrap .isl-tools button:hover, .island-wrap .isl-hud button:hover { background: rgba(95, 240, 216, .16); color: #fff; }
+.island-wrap .isl-tools button.on { background: rgba(95, 240, 216, .2); box-shadow: inset 0 0 0 1px rgba(95, 240, 216, .55); }
+.island-wrap .isl-tools button:not(.on)[data-act="packets"], .island-wrap .isl-tools button:not(.on)[data-act="clock"] { opacity: .65; }
+.island-wrap .isl-hud button.on { background: rgba(95, 240, 216, .18); box-shadow: inset 0 0 0 1px rgba(95, 240, 216, .5); }
+.island-wrap .isl-clock { color: #c8fff5; }
+.island-wrap .isl-zoom button { background: rgba(255, 255, 255, .06); color: var(--night-fg); box-shadow: inset 0 0 0 1px rgba(95, 240, 216, .3); }
+.island-wrap .isl-zoom button:hover:not(:disabled) { background: rgba(95, 240, 216, .22); color: #fff; }
+.island-wrap .isl-zoom-bar { background: rgba(255, 255, 255, .1); }
+.island-wrap .isl-zoom-bar i { background: linear-gradient(#5ff0d8, #2fb8a6); box-shadow: 0 0 8px #5ff0d888; }
+.island-wrap #islZoomLv::after { color: var(--night-muted); }
+
+/* 島名標籤：深色玻璃＋青綠描邊 */
+.island-wrap .isl-pill {
+  background: rgba(8, 22, 40, .82); color: var(--night-fg); border: 1px solid rgba(95, 240, 216, .55);
+  box-shadow: 0 0 14px rgba(63, 240, 210, .25), 0 4px 12px rgba(0, 0, 0, .35); backdrop-filter: blur(6px);
+}
+.island-wrap .isl-pill .no { color: #5ff0d8; }
+.island-wrap .isl-pill .cnt { color: var(--night-muted); }
+.island-wrap .isl-pill.r { border-color: rgba(239, 68, 68, .8); box-shadow: 0 0 16px rgba(239, 68, 68, .45); }
+.island-wrap .isl-pill.y { border-color: rgba(245, 158, 11, .75); }
+.island-wrap .isl-pill.sel { background: #5ff0d8; color: #062027; }
+.island-wrap .isl-pill.sel .cnt { color: #0d3b40; }
+.island-wrap .isl-pin { background: rgba(8, 22, 40, .85); color: var(--night-fg); border: 1px solid rgba(95, 240, 216, .4); }
+.island-wrap .isl-geo { color: #c9d8e6; text-shadow: 0 0 8px #000a; opacity: .7; }
+.island-wrap .isl-geo.sea { color: #7fd8d0; text-shadow: 0 0 8px #000a; }
+.island-wrap .isl-tag { background: rgba(8, 22, 40, .85); color: var(--night-fg); }
+
+/* 能量站名牌與能量槽 */
+.isl-hub-name {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 14px; border-radius: 10px; white-space: nowrap;
+  background: rgba(6, 30, 34, .86); border: 1px solid rgba(95, 240, 216, .7); color: #e9fffb;
+  font: 800 14px "Noto Sans TC", "Microsoft JhengHei", sans-serif; letter-spacing: 1px;
+  box-shadow: 0 0 18px rgba(63, 240, 210, .45); pointer-events: none;
+}
+.isl-hub-name i { font-style: normal; color: #ffd84a; text-shadow: 0 0 8px #ffb300; }
+.isl-tank-name {
+  padding: 3px 12px; border-radius: 8px; background: rgba(20, 26, 36, .88); color: #fff; white-space: nowrap; pointer-events: none;
+  font: 700 12.5px "Noto Sans TC", "Microsoft JhengHei", sans-serif; border: 1px solid rgba(200, 164, 106, .7);
+}
+.isl-tank-pct {
+  padding: 3px 12px; border-radius: 999px; white-space: nowrap; pointer-events: none;
+  background: rgba(8, 18, 30, .88); color: #e8f3f8; border: 1px solid var(--tc, #5ff0d8);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--tc, #5ff0d8) 55%, transparent);
+  font: 600 12px "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+}
+.isl-tank-pct b { font: italic 800 15px Georgia, serif; color: var(--tc, #5ff0d8); }
+.isl-tank-pct .nm { font-weight: 700; margin-right: 6px; color: #fff; }
+.isl-tank-pct.low { border-color: #ef4444; box-shadow: 0 0 14px rgba(239, 68, 68, .6); }
+.isl-tank-pct.off { opacity: .6; }
+
+/* 詳細卡片：深色 */
+.island-wrap .isl-card { background: rgba(9, 18, 34, .94); color: var(--night-fg); border: 1px solid var(--night-line);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .5), 0 0 0 1px rgba(255, 255, 255, .03) inset; }
+.island-wrap .isl-card .eyebrow { color: #5ff0d8; }
+.island-wrap .isl-card .close:hover, .island-wrap .isl-card .back:hover { background: rgba(95, 240, 216, .18); }
+.island-wrap .isl-card .close { color: var(--night-fg); }
+.island-wrap .isl-card .back { background: rgba(255, 255, 255, .07); color: var(--night-fg); }
+.island-wrap .isl-card .tile { background: rgba(255, 255, 255, .06); }
+.island-wrap .isl-card .tile span, .island-wrap .isl-card .row small, .island-wrap .isl-card .kv span,
+.island-wrap .isl-card .muted, .island-wrap .isl-card [style*="color:#7a6a61"] { color: var(--night-muted) !important; }
+.island-wrap .isl-card .row { background: rgba(255, 255, 255, .05); color: var(--night-fg); box-shadow: none; border: 1px solid rgba(255, 255, 255, .06); }
+.island-wrap .isl-card .row:hover { background: rgba(95, 240, 216, .12); }
+.island-wrap .isl-card .said { background: rgba(255, 255, 255, .05); color: var(--night-fg); box-shadow: none; }
+.island-wrap .isl-card .said small { color: var(--night-muted); }
+.island-wrap .isl-card .rename input { background: rgba(255, 255, 255, .06); color: var(--night-fg); border-color: rgba(95, 240, 216, .3); }
+.island-wrap .isl-card .rename button { background: #2fb8a6; color: #04201f; }
+.island-wrap .isl-card .err { background: rgba(239, 68, 68, .15); color: #fecaca; }
+.island-wrap .isl-loading { background: radial-gradient(ellipse at 50% 40%, #17305a, #060d1d); color: #c8fff5; }
+
+/* 角色卡：男生／女生切換 */
+.isl-card .genderpick { margin-top: 12px; font-size: 12px; color: #7a6a61; }
+.island-wrap .isl-card .genderpick > span { color: var(--night-muted); }
+.isl-card .genderpick .seg { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+/* 職務有 7 種，排成一列會擠爆，改成自動換行的小方塊 */
+.isl-card .genderpick .seg button[data-role] { flex: 0 0 auto; min-width: 48px; padding: 5px 9px; }
+.isl-card .genderpick button {
+  flex: 1; min-height: 40px; border: 1px solid rgba(95, 240, 216, .28); border-radius: 10px; cursor: pointer;
+  background: rgba(255, 255, 255, .06); color: var(--night-fg);
+  font: 600 13px "Noto Sans TC", "Microsoft JhengHei", sans-serif; transition: background .2s, border-color .2s;
+}
+.isl-card .genderpick button:hover { background: rgba(95, 240, 216, .16); }
+.isl-card .genderpick button.on { background: #2fb8a6; border-color: #5ff0d8; color: #04201f; }
+
+/* 島民管理（新增／移除） */
+.isl-card .crewmanage { display: flex; gap: 8px; margin: 10px 0 2px; }
+.isl-card .crewmanage button {
+  flex: 1; padding: 7px 8px; font: inherit; font-size: 12.5px; cursor: pointer;
+  border: 1px solid #e0d4c7; border-radius: 9px; background: #fff; color: var(--ink);
+}
+.isl-card .crewmanage button:hover:not(:disabled) { background: var(--yellow); }
+.isl-card .crewmanage button:disabled { opacity: .4; cursor: default; }
+.island-wrap .isl-card .crewmanage button {
+  background: rgba(255, 255, 255, .06); color: var(--night-fg); border-color: rgba(95, 240, 216, .28);
+}
+.island-wrap .isl-card .crewmanage button:hover:not(:disabled) { background: rgba(95, 240, 216, .2); color: #fff; }
+
+/* 效能顯示（右下角） */
+.island-wrap .isl-perf {
+  position: absolute; right: 12px; bottom: 12px; z-index: 6;
+  padding: 6px 10px; border-radius: 8px; pointer-events: none;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #bdf3e6; background: rgba(8, 20, 28, .72);
+  border: 1px solid rgba(95, 240, 216, .25); white-space: pre;
+}
+
+/* ---------- 小遊戲 ---------- */
+.isl-games {
+  position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
+  background: rgba(4, 12, 18, .78); backdrop-filter: blur(3px); padding: 14px;
+}
+.isl-games .ig-panel {
+  width: min(560px, 100%); max-height: 100%; overflow: auto;
+  background: linear-gradient(180deg, #102a36, #0b1b24);
+  border: 1px solid rgba(95, 240, 216, .22); border-radius: 16px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .5); color: #e8fbf6;
+}
+.isl-games .ig-head {
+  display: flex; align-items: center; gap: 10px; padding: 12px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, .08);
+}
+.isl-games .ig-title { font-size: 15px; }
+.isl-games .ig-sub { font-size: 11.5px; color: #86a8ae; flex: 1; }
+.isl-games .ig-head button {
+  font: inherit; font-size: 12px; cursor: pointer; color: #cdeee6;
+  background: rgba(255, 255, 255, .07); border: 1px solid rgba(95, 240, 216, .22);
+  border-radius: 8px; padding: 5px 10px;
+}
+.isl-games .ig-head button:hover { background: rgba(95, 240, 216, .2); color: #fff; }
+
+.isl-games .ig-menu {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 9px; padding: 12px;
+}
+.isl-games .ig-card {
+  display: grid; grid-template-areas: "e n" "e t" "d d" "r r"; grid-template-columns: 34px 1fr;
+  gap: 2px 9px; text-align: left; cursor: pointer; font: inherit; color: inherit;
+  background: rgba(255, 255, 255, .055); border: 1px solid rgba(255, 255, 255, .09);
+  border-radius: 11px; padding: 10px;
+}
+.isl-games .ig-card:hover { background: rgba(95, 240, 216, .14); border-color: rgba(95, 240, 216, .4); }
+.isl-games .ig-emoji { grid-area: e; font-size: 24px; align-self: center; }
+.isl-games .ig-cname { grid-area: n; font-weight: 700; font-size: 13.5px; }
+.isl-games .ig-tag { grid-area: t; font-size: 10.5px; color: #5ff0d8; }
+.isl-games .ig-desc { grid-area: d; font-size: 11px; line-height: 1.5; color: #9fc0c4; margin-top: 4px; }
+.isl-games .ig-rec { grid-area: r; font-size: 10.5px; color: #ffb45a; margin-top: 3px; }
+
+.isl-games .ig-play { padding: 12px; }
+.isl-games .ig-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 9px; }
+.isl-games .ig-name { font-weight: 700; font-size: 14px; flex: 1; }
+.isl-games .ig-score { font: 700 18px ui-monospace, Consolas, monospace; color: #5ff0d8; }
+.isl-games .ig-best { font-size: 11px; color: #ffb45a; }
+.isl-games .ig-again {
+  font: inherit; font-size: 12px; cursor: pointer; color: #cdeee6;
+  background: rgba(255, 255, 255, .07); border: 1px solid rgba(95, 240, 216, .22);
+  border-radius: 8px; padding: 5px 10px;
+}
+.isl-games .ig-again:hover { background: rgba(95, 240, 216, .2); color: #fff; }
+.isl-games .ig-canvas {
+  display: block; width: 100%; aspect-ratio: 480 / 360; border-radius: 11px;
+  background: #0b1b24; outline: none; touch-action: none; cursor: crosshair;
+}
+.isl-games .ig-canvas:focus-visible { box-shadow: 0 0 0 2px rgba(95, 240, 216, .6); }
+.isl-games .ig-how { margin: 9px 2px 0; font-size: 11.5px; line-height: 1.6; color: #9fc0c4; }
+
+@media (max-width: 560px) {
+  .isl-games .ig-menu { grid-template-columns: 1fr 1fr; }
+}
+
+/* 難度與分類列 */
+.isl-games .ig-filters {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  padding: 10px 12px 0;
+}
+.isl-games .ig-diffs, .isl-games .ig-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.isl-games .ig-diffs { padding-right: 10px; border-right: 1px solid rgba(255, 255, 255, .12); }
+.isl-games .ig-filters button {
+  font: inherit; font-size: 11.5px; cursor: pointer; color: #9fc0c4;
+  background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 999px; padding: 4px 11px;
+}
+.isl-games .ig-filters button:hover { background: rgba(95, 240, 216, .14); color: #e8fbf6; }
+.isl-games .ig-filters button.on {
+  background: rgba(95, 240, 216, .22); border-color: rgba(95, 240, 216, .55); color: #eafffb; font-weight: 700;
+}
+.isl-games .ig-empty { grid-column: 1 / -1; margin: 18px 0; text-align: center; color: #86a8ae; font-size: 12.5px; }
+
+/* 畫面四周輕微壓暗，把視線收向中間的島（不擋滑鼠、也不增加 3D 的繪製負擔） */
+.island-wrap::after {
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; border-radius: inherit;
+  background:
+    radial-gradient(ellipse 78% 72% at 50% 46%, transparent 58%, rgba(3, 8, 20, .34) 100%),
+    linear-gradient(to bottom, rgba(3, 8, 20, .16), transparent 16%, transparent 84%, rgba(3, 8, 20, .22));
+}
+
+/* ---------- AI 員工（Claude Code／Codex 對話、總 PM 派工）---------- */
+.isl-agents {
+  position: absolute; right: 18px; top: 82px; display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px;
+  border: none; border-radius: 999px; cursor: pointer; color: var(--ink);
+  background: rgba(255, 252, 248, .82); backdrop-filter: blur(12px); box-shadow: 0 2px 8px #4a2a1414;
+  font: 600 12px "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+}
+.isl-agents:empty { display: none; }
+.isl-agents b { font-size: 13px; }
+.isl-agents em { font-style: normal; color: #b45309; }
+.isl-agents.waiting { background: #f59e0b; color: #1f1300; font-size: 14px; padding: 9px 16px; box-shadow: 0 0 0 3px #f59e0b88, 0 4px 16px #f59e0b99; animation: islAgentPulse 1.1s ease-in-out infinite; }
+.isl-agents.waiting em { color: #1f1300; font-weight: 800; }
+@keyframes islAgentPulse { 50% { box-shadow: 0 0 0 5px #f59e0b33, 0 2px 8px #4a2a1414; } }
+.isl-bot {
+  display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 5px; max-width: 200px;
+  padding: 3px 9px 3px 4px; border-radius: 12px; cursor: pointer; pointer-events: auto; white-space: nowrap;
+  background: rgba(20, 24, 34, .86); color: #f3f6ff; border: 1px solid var(--pc);
+  font: 600 10.5px "Noto Sans TC", "Microsoft JhengHei", sans-serif; box-shadow: 0 0 10px #0004;
+}
+.isl-bot .ic { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--pc); font-size: 11px; }
+.isl-bot .ic { box-shadow: 0 0 0 2px var(--tc, transparent); }               /* 工作中：外圈顏色＝正在用的工具類別 */
+.isl-bot .pj::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--proj, #8a93a6); margin-right: 5px; vertical-align: middle; }   /* 專案代表色 */
+.isl-bot b { color: #fff; }
+.isl-bot .pj { max-width: 96px; overflow: hidden; text-overflow: ellipsis; color: #e6ebf5; }
+.isl-bot small { display: none; flex-basis: 100%; text-align: center; font: 500 10px "Noto Sans TC", "Microsoft JhengHei", sans-serif; color: #aeb8cc; white-space: normal; }
+.isl-bot:hover, .isl-bot.waiting { z-index: 2; }
+.isl-bot:hover small, .isl-bot.waiting small { display: block; }
+.isl-bot.waiting { border-color: #f59e0b; box-shadow: 0 0 0 2px #f59e0b66, 0 0 14px #f59e0b88; animation: islBotWait 1s ease-in-out infinite; }
+.isl-bot .st { flex-basis: 100%; text-align: center; padding: 1px 8px; margin: -1px -5px 1px -0px; border-radius: 9px; font-weight: 800; font-size: 11px; letter-spacing: .5px; }
+.isl-bot .st.busy { background: #16a34a; color: #fff; }
+.isl-bot .st.idle { background: #64748b; color: #e2e8f0; font-weight: 600; }
+.isl-bot .st.gone { background: #475569; color: #cbd5e1; }
+.isl-bot .st.waiting { background: #f59e0b; color: #1f1300; font-size: 13px; padding: 2px 10px; animation: islStBlink .9s ease-in-out infinite; }
+.isl-bot.waiting { transform-origin: bottom center; scale: 1.25; background: rgba(60, 38, 4, .94); border-width: 2px; }
+.isl-bot.waiting .pj { color: #fff; font-size: 12px; max-width: 130px; }
+.isl-bot.idle { opacity: .6; filter: saturate(.5); }
+@keyframes islStBlink { 50% { background: #fde047; box-shadow: 0 0 10px #fde047; } }
+.isl-bot.gone { opacity: .4; }
+@keyframes islBotWait { 50% { transform: translateY(-3px); } }
+.isl-bot-say { max-width: 210px; }
+@media (prefers-reduced-motion: reduce) { .isl-agents.waiting, .isl-bot.waiting { animation: none; } }

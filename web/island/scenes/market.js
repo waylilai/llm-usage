@@ -1,0 +1,438 @@
+// =============================================================
+//  場景包：🏮 夜市（台灣夜市）
+//  介面說明請見 cafe.js 開頭。每個「區」＝一個攤位區，每支 API＝一個攤位，
+//  攤位招牌與燈籠就是氣氛；頂上的綠／黃／紅燈是程式自動加的狀態燈。
+// =============================================================
+(window.IslandScenes ||= {}).market = (() => {
+  const RED = '#c8281e', RED_D = '#8e1a17', CREAM = '#f6ead2', DARK = '#2a1f22', STEEL = '#c9ced6', STEEL_D = '#7d858f',
+    GOLD = '#e8b84a', BAMBOO = '#d9b46a', BLUE = '#2f6fcf', BRICK = '#8a4a3a';
+
+  // ---------- 地板貼圖 ----------
+  const asphalt = (g, rnd) => {                          // 深色濕潤柏油＋白線
+    for (let i = 0; i < 700; i++) {
+      const l = rnd() > 0.5;
+      g.fillStyle = l ? `rgba(255,190,140,${rnd() * 0.08})` : `rgba(0,0,0,${rnd() * 0.18})`;
+      g.fillRect(rnd() * 256, rnd() * 256, 1 + rnd() * 3, 1 + rnd() * 3);
+    }
+    for (let i = 0; i < 4; i++) {                        // 積水反光
+      g.fillStyle = 'rgba(255,170,120,.07)';
+      g.beginPath(); g.ellipse(rnd() * 256, rnd() * 256, 18 + rnd() * 24, 6 + rnd() * 8, rnd() * 3, 0, 7); g.fill();
+    }
+    g.strokeStyle = 'rgba(245,240,225,.55)'; g.lineWidth = 3; g.setLineDash([22, 14]);
+    g.beginPath(); g.moveTo(0, 6); g.lineTo(256, 6); g.moveTo(0, 250); g.lineTo(256, 250); g.stroke();
+    g.setLineDash([]);
+  };
+  const roadTex = (g) => {                               // 世界地面：深色柏油、接縫、停車格線、積水（128 灰＝不變）
+    const R = Math.random;
+    g.fillStyle = 'rgb(128,128,128)'; g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(${R() > 0.5 ? '190,190,190' : '60,60,60'},${R() * 0.14})`; g.fillRect(R() * 256, R() * 256, 1 + R() * 3, 1 + R() * 3); }
+    for (let i = 0; i < 3; i++) { g.fillStyle = 'rgba(230,200,170,.12)'; g.beginPath(); g.ellipse(R() * 256, R() * 256, 20 + R() * 30, 6 + R() * 9, R() * 3, 0, 7); g.fill(); }
+    g.strokeStyle = 'rgba(40,40,40,.5)'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, 128); g.lineTo(256, 128); g.moveTo(128, 0); g.lineTo(128, 256); g.stroke();
+    g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 4;
+    for (let i = 0; i < 4; i++) { g.beginPath(); g.moveTo(16 + i * 24, 200); g.lineTo(16 + i * 24, 246); g.stroke(); }
+    g.strokeStyle = 'rgba(255,205,60,.8)'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, 60); g.lineTo(256, 60); g.stroke();
+  };
+  const parquet = (g, rnd) => {                          // 廣場：拼花磚
+    for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+      const cx = x * 64 + 32, cy = y * 64 + 32;
+      g.fillStyle = `rgba(${200 + rnd() * 20},${150 + rnd() * 20},${100 + rnd() * 15},.55)`;
+      g.fillRect(x * 64, y * 64, 64, 64);
+      g.fillStyle = 'rgba(160,40,30,.7)';
+      g.beginPath(); g.moveTo(cx, cy - 26); g.lineTo(cx + 26, cy); g.lineTo(cx, cy + 26); g.lineTo(cx - 26, cy); g.fill();
+      g.fillStyle = 'rgba(246,234,210,.8)';
+      g.beginPath(); g.moveTo(cx, cy - 11); g.lineTo(cx + 11, cy); g.lineTo(cx, cy + 11); g.lineTo(cx - 11, cy); g.fill();
+    }
+    g.strokeStyle = 'rgba(50,25,20,.5)'; g.lineWidth = 2;
+    for (let i = 0; i <= 256; i += 64) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 256); g.moveTo(0, i); g.lineTo(256, i); g.stroke(); }
+  };
+  const smallTile = (g, rnd) => {                        // 步道：紅磚小方磚
+    for (let y = 0; y < 256; y += 16) for (let x = 0; x < 256; x += 16) {
+      g.fillStyle = `rgba(${140 + rnd() * 50},${70 + rnd() * 25},${50 + rnd() * 20},.5)`;
+      g.fillRect(x + 1, y + 1, 14, 14);
+    }
+    g.strokeStyle = 'rgba(30,15,10,.4)'; g.lineWidth = 1;
+    for (let i = 0; i <= 256; i += 16) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 256); g.moveTo(0, i); g.lineTo(256, i); g.stroke(); }
+  };
+
+  // ---------- 攤位共用：四根柱子、條紋雨遮、招牌、燈籠 ----------
+  const stripes = (P, B, ca, cb, y, depth) => {
+    for (let i = 0; i < 6; i++) {
+      const c = i % 2 ? cb : ca, x = -0.4 + i * 0.16;
+      P(B, 'box', [x, y, 0.02], [0.16, 0.05, depth], 0, c);
+      P(B, 'box', [x, y - 0.06, depth / 2 + 0.01], [0.16, 0.09, 0.02], 0, c);          // 前緣垂下的布簾
+    }
+  };
+  const frame = (P, B, counterC) => {
+    P(B, 'rbox', [0, 0.14, 0.04], [0.94, 0.28, 0.62], 0, counterC);                    // 櫃台
+    P(B, 'box', [0, 0.29, 0.04], [0.98, 0.03, 0.66], 0, CREAM);                         // 檯面
+    for (const x of [-0.44, 0.44]) for (const z of [-0.27, 0.33]) P(B, 'cyl', [x, 0.55, z], [0.035, 0.54, 0.035], 0, STEEL_D);
+    P(B, 'box', [0, 0.5, -0.29], [0.9, 0.42, 0.03], 0, '#3a2a2c');                      // 後牆
+  };
+  const lanterns = (P, B, glow) => {
+    for (const x of [-0.44, 0.44]) {
+      P(B, 'sphere', [x, 0.7, 0.36], [0.1, 0.12, 0.1], 0, '', glow);
+      P(B, 'cyl', [x, 0.78, 0.36], [0.05, 0.02, 0.05], 0, GOLD);
+    }
+  };
+
+  const ARCH = [
+    // 0 小吃攤：紅白條紋雨遮、蒸籠、粉紅招牌
+    (P, B) => {
+      frame(P, B, RED_D);
+      stripes(P, B, RED, '#f6f0e4', 0.84, 0.74);
+      P(B, 'box', [0, 0.96, 0.33], [0.72, 0.15, 0.04], 0, '', 'pink');                   // 招牌
+      P(B, 'box', [0, 0.96, 0.31], [0.78, 0.19, 0.02], 0, DARK);
+      for (let i = 0; i < 3; i++) P(B, 'cyl', [0.26, 0.34 + i * 0.1, 0.0], [0.24, 0.09, 0.24], 0, i % 2 ? '#c99a4a' : BAMBOO); // 蒸籠
+      P(B, 'dome', [0.26, 0.62, 0.0], [0.26, 0.1, 0.26], 0, '#b88a40');
+      for (const x of [-0.3, -0.12]) P(B, 'cyl', [x, 0.34, 0.18], [0.12, 0.06, 0.12], 0, '#f8f4ec');  // 碗
+      P(B, 'box', [-0.2, 0.48, -0.1], [0.5, 0.14, 0.02], 0, '', 'orange');               // 後牆價目燈
+      lanterns(P, B, 'red');
+      return 1.04;
+    },
+    // 1 飲料攤：藍白雨遮、杯子、冰桶
+    (P, B) => {
+      frame(P, B, '#2a4c8c');
+      stripes(P, B, BLUE, '#f6f0e4', 0.84, 0.74);
+      P(B, 'box', [0, 0.96, 0.33], [0.72, 0.15, 0.04], 0, '', 'cyan');
+      P(B, 'box', [0, 0.96, 0.31], [0.78, 0.19, 0.02], 0, DARK);
+      for (let i = 0; i < 4; i++) {                                                         // 一排手搖杯
+        const c = ['#f2b5c6', '#a8d5ba', '#f6d98a', '#c9b5e8'][i];
+        P(B, 'cyl', [-0.36 + i * 0.12, 0.38, 0.22], [0.09, 0.14, 0.09], 0, c);
+        P(B, 'cyl', [-0.36 + i * 0.12, 0.49, 0.22], [0.012, 0.1, 0.012], 0, '#e5463f');
+      }
+      P(B, 'cyl', [0.28, 0.4, -0.08], [0.3, 0.24, 0.3], 0, BLUE);                           // 大飲料桶
+      P(B, 'cyl', [0.28, 0.5, -0.08], [0.32, 0.05, 0.32], 0, '', 'cyan');
+      P(B, 'cyl', [0.28, 0.54, -0.08], [0.2, 0.04, 0.2], 0, '#f8f4ec');
+      P(B, 'box', [-0.2, 0.52, -0.26], [0.4, 0.12, 0.02], 0, '', 'yellow');
+      lanterns(P, B, 'cyan');
+      return 1.04;
+    },
+    // 2 烤物／鹽酥雞攤：烤架、煙囪、紅招牌
+    (P, B) => {
+      frame(P, B, '#4a2a26');
+      stripes(P, B, RED_D, '#e9d6b0', 0.84, 0.74);
+      P(B, 'box', [0, 0.96, 0.33], [0.72, 0.15, 0.04], 0, '', 'red');
+      P(B, 'box', [0, 0.96, 0.31], [0.78, 0.19, 0.02], 0, '#1a1214');
+      P(B, 'box', [-0.12, 0.34, 0.1], [0.6, 0.06, 0.32], 0, '#1c1719');                     // 烤架
+      P(B, 'box', [-0.12, 0.375, 0.1], [0.54, 0.02, 0.26], 0, '', 'orange');
+      for (let i = 0; i < 5; i++) P(B, 'box', [-0.34 + i * 0.1, 0.4, 0.1], [0.025, 0.03, 0.26], 0, '#a5622f');   // 串燒
+      P(B, 'box', [0.33, 0.4, 0.05], [0.2, 0.2, 0.3], 0, STEEL);                            // 炸鍋
+      P(B, 'box', [0.33, 0.51, 0.05], [0.16, 0.02, 0.26], 0, '', 'amber');
+      P(B, 'cyl', [0.3, 0.78, -0.24], [0.1, 0.46, 0.1], 0, STEEL_D);                        // 煙囪
+      P(B, 'cyl', [0.3, 1.03, -0.24], [0.14, 0.05, 0.14], 0, DARK);
+      lanterns(P, B, 'orange');
+      return 1.08;
+    },
+    // 3 遊戲攤：氣球靶、獎品架
+    (P, B) => {
+      frame(P, B, '#6a3a82');
+      stripes(P, B, '#f2c230', '#e0489a', 0.84, 0.74);
+      P(B, 'box', [0, 0.96, 0.33], [0.72, 0.15, 0.04], 0, '', 'yellow');
+      P(B, 'box', [0, 0.96, 0.31], [0.78, 0.19, 0.02], 0, DARK);
+      const cols = ['#e5463f', '#f2c230', '#3aa0e8', '#4cc16f', '#e0489a'];
+      for (let i = 0; i < 6; i++) P(B, 'sphere', [-0.34 + i * 0.136, 0.5 + (i % 2) * 0.13, -0.24], [0.14, 0.16, 0.14], 0, cols[i % 5], i % 3 === 0 ? 'white' : false);
+      P(B, 'box', [0.3, 0.4, 0.12], [0.3, 0.04, 0.26], 0, '#fff0d0');                       // 獎品架
+      for (let i = 0; i < 3; i++) P(B, 'sphere', [0.2 + i * 0.1, 0.46, 0.12], [0.09, 0.09, 0.09], 0, ['#f2b5c6', '#a8d5ba', '#f6d98a'][i]);
+      for (let i = 0; i < 5; i++) P(B, 'sphere', [-0.36 + i * 0.18, 0.79, 0.37], [0.045, 0.045, 0.045], 0, '', 'white');   // 燈泡串
+      lanterns(P, B, 'pink');
+      return 1.04;
+    }
+  ];
+
+  // ---------- 區域中央：牌樓小亭＋燈籠串 ----------
+  const core = (P, B) => {
+    P(B, 'cyl', [0, 0.05, 0], [1.15, 0.1, 1.15], 0, BRICK);
+    P(B, 'cyl', [0, 0.03, 0], [1.2, 0.05, 1.2], 0, '', 'amber');
+    for (const x of [-0.42, 0.42]) {
+      P(B, 'cyl', [x, 0.52, 0.1], [0.11, 0.84, 0.11], 0, RED);                              // 紅柱
+      P(B, 'cyl', [x, 0.12, 0.1], [0.17, 0.08, 0.17], 0, GOLD);
+    }
+    P(B, 'box', [0, 0.92, 0.1], [1.04, 0.1, 0.16], 0, RED_D);                               // 橫樑
+    P(B, 'box', [0, 0.82, 0.1], [0.9, 0.05, 0.12], 0, GOLD);
+    P(B, 'hip', [0, 1.08, 0.1], [1.2, 0.2, 0.5], 0, '#2f7d5b');                             // 琉璃瓦屋頂
+    P(B, 'box', [0, 1.19, 0.1], [0.5, 0.04, 0.08], 0, GOLD);
+    P(B, 'box', [0, 0.7, 0.17], [0.54, 0.16, 0.03], 0, '', 'yellow');                       // 牌匾
+    P(B, 'box', [0, 0.7, 0.155], [0.6, 0.2, 0.02], 0, DARK);
+    for (let i = 0; i < 4; i++) P(B, 'sphere', [-0.36 + i * 0.24, 0.6, 0.2], [0.11, 0.13, 0.11], 0, '', i % 2 ? 'orange' : 'red');   // 燈籠串
+    P(B, 'cyl', [0, 0.36, -0.15], [0.07, 0.5, 0.07], 0, DARK);                              // 後方的大燈籠柱
+    P(B, 'sphere', [0, 0.72, -0.15], [0.3, 0.34, 0.3], 0, '', 'red');
+    P(B, 'cyl', [0, 0.9, -0.15], [0.14, 0.04, 0.14], 0, GOLD);
+  };
+
+  // ---------- 島緣裝飾：燈籠柱、塑膠桌椅、冰桶 ----------
+  const decorate = (P, isl, rnd, idx, isHub, H) => {
+    const { TOP } = H, S = H.SHAPE, hx = S.hx, hz = S.hz, rx = S.rx;
+    const lamp = (lx, lz, c, glowSmall) => {                                                       // 紅燈籠柱
+      P(null, 'cyl', [lx, TOP + 0.03, lz], [0.1, 0.06, 0.1], 0, DARK);
+      P(null, 'cyl', [lx, TOP + 0.3, lz], [0.035, 0.56, 0.035], 0, DARK);
+      P(null, 'sphere', [lx, TOP + 0.62, lz], [0.17, 0.2, 0.17], 0, '', c);
+      P(null, 'cyl', [lx, TOP + 0.74, lz], [0.07, 0.03, 0.07], 0, GOLD);
+      H.nightGlow('#ff5a30', 0.4, 0.3, new H.THREE.Vector3(lx, TOP + 0.62, lz), isl);
+      if (glowSmall) H.nightGlow('#ff7a3a', 0.7, 0.14, new H.THREE.Vector3(lx, TOP + 0.012, lz), isl, true);
+    };
+    let n = 0;
+    for (const sx of [-1, 1]) for (let z = -hz + 0.35; z <= hz - 0.3; z += 0.95, n++) lamp(sx * (hx - 0.2), z, n % 2 ? 'orange' : 'red', n % 2 === 0);   // 沿兩側邊
+    for (const sz of [-1, 1]) for (const sx of [-1, 1]) {                                          // 前後兩端的牌樓小柱
+      const px = sx * 0.95, pz = sz * (hz - 0.22);
+      P(null, 'cyl', [px, TOP + 0.4, pz], [0.1, 0.8, 0.1], 0, RED);
+      P(null, 'cyl', [px, TOP + 0.04, pz], [0.16, 0.08, 0.16], 0, GOLD);
+      P(null, 'sphere', [px, TOP + 0.9, pz], [0.14, 0.16, 0.14], 0, '', 'red');
+    }
+    for (const sz of [-1]) {                                                                       // 只有後方有橫樑，前方不擋視線
+      const pz = sz * (hz - 0.22);
+      P(null, 'box', [0, TOP + 0.82, pz], [2.0, 0.08, 0.12], 0, RED_D);
+      P(null, 'box', [0, TOP + 0.9, pz + sz * 0.01], [0.9, 0.12, 0.04], 0, '', 'yellow');
+    }
+    for (let k = 0; k < 4; k++) {                                                                  // 步道外側：桌椅與冰桶（在攤位與步道之間）
+      const ex = [1.4, -1.1, -1.45, -1.0][k], ez = Math.max(-hz + 0.55, Math.min(hz - 0.55, [-2.15, 1.95, -0.35, -2.3][k]));                // 避開各角色的工作站
+      if (k % 2 === 0 || isHub) {
+        const rot = Math.PI / 2;
+        P(null, 'cyl', [ex, TOP + 0.17, ez], [0.05, 0.34, 0.05], 0, DARK);
+        P(null, 'cyl', [ex, TOP + 0.35, ez], [0.36, 0.04, 0.36], 0, '#e5463f');
+        for (const s of [-1, 1]) P(null, 'cyl', [ex, TOP + 0.1, ez + s * 0.32], [0.17, 0.2, 0.17], 0, ['#3a78d8', '#e5463f', '#f2c230'][(idx + k + (s > 0 ? 1 : 0)) % 3]);
+        P(null, 'cyl', [ex + 0.04, TOP + 0.4, ez - 0.03], [0.08, 0.08, 0.08], 0, '#f8f4ec');
+      } else {
+        P(null, 'cyl', [ex, TOP + 0.14, ez], [0.3, 0.28, 0.3], 0, '#3a78d8');                     // 冰桶
+        P(null, 'cyl', [ex, TOP + 0.29, ez], [0.32, 0.04, 0.32], 0, '#f8f4ec');
+        P(null, 'box', [ex, TOP + 0.4, ez], [0.2, 0.14, 0.02], 0, '', k === 1 ? 'cyan' : 'pink');
+      }
+    }
+    // ---- 各角色工作站的家具（位置要和 crew.stations 對得上）----
+    const sx = rx - 0.18, fx = rx + 0.15, zf = S.rz - 0.36, zb = -(S.rz - 0.21);
+    // PM 公告板（左側，面向 -x）
+    for (const dz of [-0.24, 0.24]) P(null, 'cyl', [-fx - 0.02, TOP + 0.3, 0.95 + dz], [0.04, 0.6, 0.04], 0, DARK);
+    P(null, 'box', [-fx - 0.02, TOP + 0.5, 0.95], [0.05, 0.42, 0.6], 0, '#f0e2c0');
+    P(null, 'box', [-fx + 0.01, TOP + 0.55, 0.95], [0.02, 0.1, 0.46], 0, '', 'yellow');
+    P(null, 'cone', [-fx - 0.05, TOP + 0.14, 0.62], [0.12, 0.28, 0.12], 0, '#ff7a1a');                   // 三角錐
+    // SA 記帳小桌＋算盤＋錢箱（右側，面向 +x）
+    P(null, 'rbox', [fx, TOP + 0.16, -1.1], [0.4, 0.32, 0.6], 0, '#7a4a2a');
+    P(null, 'box', [fx, TOP + 0.34, -1.1], [0.46, 0.04, 0.66], 0, CREAM);
+    P(null, 'box', [fx - 0.06, TOP + 0.39, -1.0], [0.14, 0.04, 0.26], 0, '#5a3a22');                    // 算盤
+    for (let i = 0; i < 3; i++) P(null, 'sphere', [fx - 0.06, TOP + 0.43, -1.08 + i * 0.08], [0.04, 0.04, 0.04], 0, '#e5463f');
+    P(null, 'box', [fx + 0.06, TOP + 0.4, -1.28], [0.16, 0.1, 0.18], 0, '#2f7a4a');                     // 錢箱
+    P(null, 'box', [fx + 0.06, TOP + 0.46, -1.28], [0.1, 0.02, 0.12], 0, '', 'green');
+    // RD 炸鍋（前端）
+    P(null, 'box', [-0.55, TOP + 0.17, zf + 0.35], [0.56, 0.34, 0.34], 0, STEEL);
+    for (const dx of [-0.13, 0.13]) {
+      P(null, 'cyl', [-0.55 + dx, TOP + 0.37, zf + 0.35], [0.2, 0.08, 0.2], 0, DARK);
+      P(null, 'cyl', [-0.55 + dx, TOP + 0.415, zf + 0.35], [0.16, 0.01, 0.16], 0, '', 'amber');
+    }
+    P(null, 'box', [-0.55, TOP + 0.5, zf + 0.5], [0.5, 0.2, 0.04], 0, RED_D);
+    // UX 街口看板（後端招牌下）
+    P(null, 'box', [0, TOP + 0.3, zb - 0.28], [0.56, 0.6, 0.05], 0, DARK);
+    P(null, 'box', [0, TOP + 0.32, zb - 0.25], [0.46, 0.46, 0.02], 0, '', 'pink');
+    P(null, 'cyl', [0.4, TOP + 0.2, zb - 0.15], [0.16, 0.4, 0.16], 0, '#3a3a40');                        // 擴音器
+    P(null, 'cone', [0.4, TOP + 0.46, zb - 0.15], [0.2, 0.14, 0.2], 0, '#e5463f');
+    // UI 畫架＋顏料桶（左側）
+    for (const dz of [-0.17, 0.17]) P(null, 'cyl', [-fx - 0.02, TOP + 0.3, -1.85 + dz], [0.03, 0.6, 0.03], 0, '#8b5e3c');
+    P(null, 'box', [-fx - 0.03, TOP + 0.45, -1.85], [0.04, 0.42, 0.42], 0, '#f6ead2');
+    P(null, 'box', [-fx, TOP + 0.45, -1.85], [0.02, 0.2, 0.26], 0, '', 'cyan');
+    for (const [c, dz] of [['#e5463f', 0.3], ['#f2c230', 0.5]]) P(null, 'cyl', [-fx + 0.02, TOP + 0.08, -1.85 + dz], [0.13, 0.16, 0.13], 0, c);
+    // WM 配電箱＋延長線（右側）
+    P(null, 'box', [fx, TOP + 0.28, 0.9], [0.2, 0.56, 0.36], 0, '#7d858f');
+    P(null, 'box', [fx - 0.11, TOP + 0.4, 0.9], [0.02, 0.08, 0.08], 0, '', 'red');
+    P(null, 'box', [fx - 0.35, TOP + 0.01, 0.9], [0.5, 0.015, 0.04], 0, '#e8a020');
+    P(null, 'box', [fx - 0.2, TOP + 0.03, 0.7], [0.18, 0.04, 0.06], 0, '#f6ead2');
+    // MKT 直播腳架＋手機＋補光環（前端右側，面向 -z 的人）
+    P(null, 'cyl', [sx, TOP + 0.3, zf + 0.35], [0.03, 0.6, 0.03], 0, DARK);
+    P(null, 'cyl', [sx, TOP + 0.03, zf + 0.35], [0.26, 0.04, 0.26], 0, DARK);
+    P(null, 'box', [sx, TOP + 0.66, zf + 0.35], [0.1, 0.18, 0.02], 0, '', 'white');
+    P(null, 'torus', [sx, TOP + 0.66, zf + 0.33], [0.26, 0.26, 0.08], Math.PI, '', 'pink');
+  };
+
+  // ---------- 城市外圍：台灣街屋、霓虹招牌、燈籠串與電線桿 ----------
+  const backdrop = (P, rnd, H) => {
+    const { THREE } = H, M = (x, y, z, rot) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rot, 0)), new THREE.Vector3(1, 1, 1));
+    const WALL = ['#b9b3a4', '#9fa8a0', '#c7b79a', '#8f9aa3', '#a8a090', '#b8a08c'];
+    const NEON = ['pink', 'cyan', 'yellow', 'pink', 'orange'];
+    const N = 20;
+    for (let i = 0; i < N; i++) {
+      const a = i / N * Math.PI * 2 + (rnd() - 0.5) * 0.05, r = 56 + rnd() * 9;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r, face = Math.atan2(-x, -z);
+      const w = 9 + rnd() * 3, d = 8, F = 3 + Math.floor(rnd() * 3), h = 3.4 + F * 3, B = M(x, 0, z, face), zf = d / 2;
+      P(B, 'box', [0, h / 2, 0], [w, h, d], 0, WALL[i % WALL.length]);
+      P(B, 'box', [0, h + 0.25, 0], [w + 0.3, 0.5, d + 0.3], 0, '#7a7570');                  // 女兒牆
+      P(B, 'box', [0, 1.7, zf + 0.06], [w * 0.92, 3.1, 0.12], 0, '#231c20');                 // 一樓店面
+      P(B, 'box', [0, 3.1, zf + 0.14], [w * 0.8, 0.35, 0.1], 0, '', rnd() < 0.5 ? 'amber' : 'yellow');
+      const cols = w > 10.5 ? 3 : 2;
+      for (let f = 0; f < F; f++) {
+        const y = 3.4 + (f + 0.5) * 3;
+        P(B, 'box', [0, y, zf + 0.05], [w * 0.92, 1.5, 0.1], 0, '#2b2d33');                  // 鐵窗帶
+        P(B, 'box', [0, y - 0.8, zf + 0.2], [w * 0.95, 0.12, 0.4], 0, '#9a9690');            // 陽台邊
+        for (let c = 0; c < cols; c++) {
+          if (rnd() < 0.3) continue;
+          P(B, 'box', [(c + 0.5) / cols * w * 0.8 - w * 0.4, y, zf + 0.12], [w * 0.8 / cols * 0.6, 1.0, 0.08], 0, '', rnd() < 0.7 ? 'amber' : 'yellow');
+        }
+      }
+      for (let k = 0; k < 2; k++) P(B, 'box', [(rnd() - 0.5) * w * 0.7, 3.4 + (1 + Math.floor(rnd() * Math.max(1, F - 1))) * 3 - 0.9, zf + 0.5], [1.2, 0.75, 0.7], 0, '#d8d8d4');   // 冷氣機箱
+      P(B, 'box', [w / 2 - 0.5, 6 + rnd() * 2, zf + 0.9], [0.5, 3.4, 0.3], 0, '', NEON[i % NEON.length]);  // 直立霓虹招牌
+      P(B, 'box', [0, 3.9, zf + 0.5], [w * 0.5, 0.8, 0.2], 0, '', NEON[(i + 2) % NEON.length]);          // 橫式招牌
+      P(B, 'cyl', [w * 0.22, h + 1.5, 0], [1.8, 2.0, 1.8], 0, '#7d8790');                    // 頂樓水塔
+      P(B, 'box', [w * 0.22, h + 0.7, 0], [1.4, 0.8, 1.4], 0, '#3a3a40');
+    }
+    for (let i = 0; i < 8; i++) {                                                            // 燈籠串與電線桿
+      const a = i / 8 * Math.PI * 2 + 0.2, r = 48, a2 = (i + 1) / 8 * Math.PI * 2 + 0.2;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      P(null, 'cyl', [x, 3.6, z], [0.28, 7.2, 0.28], 0, '#5a5a5e');
+      P(null, 'box', [x, 6.6, z], [0.2, 0.2, 1.8], 0, '#4a4a4e', false);
+      P(null, 'cyl', [x + 0.5, 5.5, z], [0.7, 0.9, 0.7], 0, '#7d858f');
+      for (let k = 1; k <= 5; k++) {
+        const t = k / 6, aa = a + (a2 - a) * t, sag = Math.sin(t * Math.PI) * 1.4;
+        P(null, 'sphere', [Math.cos(aa) * r, 6.2 - sag, Math.sin(aa) * r], [0.7, 0.9, 0.7], 0, '', k % 2 ? 'red' : 'orange');
+      }
+    }
+  };
+
+  // ---------- 主機：炸物油炸鍋（黃燈冒煙、紅燈著火） ----------
+  const server = (rack, h) => {
+    const { THREE, mat, mesh, BOX, CYL, SPH_LO } = h;
+    rack.add(mesh(BOX, mat(DARK), [0, 0.03, 0], [0.5, 0.06, 0.38]));
+    rack.add(mesh(BOX, mat(STEEL, { metalness: 0.5, roughness: 0.4 }), [0, 0.22, 0], [0.44, 0.3, 0.32]));        // 不鏽鋼櫃身
+    rack.add(mesh(BOX, mat(STEEL_D, { metalness: 0.5 }), [0, 0.38, 0], [0.46, 0.04, 0.34]));
+    for (const x of [-0.1, 0.1]) {
+      rack.add(mesh(CYL, mat('#2a2022'), [x, 0.43, 0.02], [0.17, 0.07, 0.17]));                                   // 油鍋
+      rack.add(mesh(CYL, new THREE.MeshBasicMaterial({ color: '#ffb23a' }), [x, 0.468, 0.02], [0.14, 0.008, 0.14], [0, 0, 0], false));   // 熱油面
+      rack.add(mesh(BOX, mat('#1a1416'), [x, 0.5, 0.15], [0.02, 0.02, 0.1], [0, 0, 0], false));                     // 油炸籃握把
+    }
+    rack.add(mesh(BOX, mat(RED_D), [0, 0.6, -0.12], [0.44, 0.1, 0.08]));                                           // 抽油煙機罩
+    rack.add(mesh(CYL, mat(STEEL, { metalness: 0.3 }), [0, 0.75, -0.12], [0.07, 0.24, 0.07]));
+    const leds = [];
+    for (let k = 0; k < 3; k++) { const led = mesh(BOX, h.ledMat, [-0.12 + k * 0.12, 0.2, 0.162], [0.05, 0.035, 0.01], [0, 0, 0], false); rack.add(led); leds.push(led); }
+    const tip = mesh(SPH_LO, h.ledMat, [0, 0.89, -0.12], [0.025, 0.025, 0.025], [0, 0, 0], false);
+    rack.add(tip);
+    return { leds, tip, fan: null, smokeY: 0.9, fireY: 0.5 };
+  };
+
+  // ---------- AI 員工：紙燈籠無人機 ----------
+  const bot = (a, pl, h) => {
+    const { THREE, mat, mesh, geo, BOX, CYL, SPH, SPH_LO } = h;
+    const body = new THREE.Group(), rig = new THREE.Group(); body.add(rig);
+    const cone = geo('market-cone', () => new THREE.ConeGeometry(1, 1, 12));
+    const paper = mat('#d92b1f', { roughness: 0.5, emissive: '#ff2a10', emissiveIntensity: 0.35 });
+    const gold = mat(GOLD, { metalness: 0.5, roughness: 0.35 }), dark = mat('#2a1f22', { roughness: 0.6 });
+    rig.position.y = 0.02;
+    rig.add(mesh(SPH, paper, [0, 0.25, 0], [0.17, 0.14, 0.17]));                                              // 燈籠肚子
+    rig.add(mesh(CYL, gold, [0, 0.325, 0], [0.085, 0.03, 0.085]));                                            // 上蓋
+    rig.add(mesh(CYL, gold, [0, 0.175, 0], [0.085, 0.03, 0.085]));                                            // 下蓋
+    rig.add(mesh(CYL, mat(pl.color, { roughness: 0.4 }), [0, 0.215, 0], [0.13, 0.012, 0.13], [0, 0, 0], false));   // 平台色帶
+    rig.add(mesh(CYL, mat(GOLD), [0, 0.14, 0], [0.008, 0.05, 0.008], [0, 0, 0], false));                      // 流蘇
+    rig.add(mesh(cone, mat('#f2c230'), [0, 0.09, 0], [0.04, 0.07, 0.04], [Math.PI, 0, 0], false));
+    const faceMat = new THREE.MeshBasicMaterial({ map: h.faceTexture('#220b0a', pl.eye, 'idle', 'arc') });   // 螢幕臉
+    rig.add(mesh(BOX, faceMat, [0, 0.255, 0.076], [0.09, 0.055, 0.006], [0, 0, 0], false));
+    for (const r of [Math.PI / 4, -Math.PI / 4]) rig.add(mesh(BOX, dark, [0, 0.352, 0], [0.34, 0.012, 0.02], [0, r, 0], false));   // 兩支十字臂
+    const props = [];
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      rig.add(mesh(CYL, gold, [sx * 0.12, 0.36, sz * 0.12], [0.03, 0.025, 0.03], [0, 0, 0], false));
+      const p = mesh(BOX, mat('#f6ead2', { roughness: 0.5 }), [sx * 0.12, 0.385, sz * 0.12], [0.14, 0.004, 0.02], [0, sx * sz, 0], false);
+      rig.add(p); props.push(p);
+    }
+    const tip = mesh(SPH_LO, mat(pl.eye, { emissive: pl.eye, emissiveIntensity: 1.5 }), [0, 0.375, 0], [0.016, 0.016, 0.016], [0, 0, 0], false);
+    rig.add(tip);
+    return {
+      body, tip,
+      setFace(state) { faceMat.map = h.faceTexture('#220b0a', pl.eye, state, state === 'working' || state === 'thinking' ? 'round' : 'arc'); faceMat.needsUpdate = true; },
+      update(time, st, busy) {
+        const waiting = st.state === 'waiting';
+        props.forEach((p, i) => { p.rotation.y = time * (busy ? 40 : 22) * (i % 3 ? 1 : -1); });          // 螺旋槳
+        rig.position.y = 0.02 + (busy ? Math.sin(time * 5) * 0.012 : Math.sin(time * 2) * 0.005);          // 工作中輕輕上下晃
+        rig.rotation.z = waiting ? Math.sin(time * 6) * 0.16 : 0;                                          // 等批准時搖擺
+        paper.emissiveIntensity = waiting ? 0.9 + Math.sin(time * 6) * 0.4 : busy ? 0.55 : 0.3;            // 並且燈籠變亮
+      }
+    };
+  };
+
+  const L = (calm, warn, smoke, fire) => ({ calm, warn, smoke, fire });
+  return {
+    id: 'market', name: '夜市', icon: '🏮',
+    brand: { title: '🏮 夜市監控', blurb: '每個區域是一整排攤位，每個攤位是一支 API。攤位頂上的燈號反映最近 1 小時的狀況，油炸鍋冒煙就是出事了。' },
+    terms: { system: '區', hub: 'LLM 夜市廣場' },
+    minutes: 1260,
+    world: {
+      terrain: false, noFireflies: false, noBob: true,
+      ground: { day: '#6a6468', night: '#4a3a42', deepDay: '#55505a', deepNight: '#2a2028' },
+      groundTex: { scale: 0.12, draw: roadTex },
+      backdrop
+    },
+    pad: {
+      tex: { top: { base: ['#3a3338', '#37313a', '#3d363a', '#352f35'], draw: asphalt }, pave: { base: '#8a5d4a', draw: parquet }, path: { base: '#a07a5a', draw: smallTile } },
+      lip: '#2a1a1c', plazaEdge: GOLD, glow: '#ff6a3a', roughness: 0.7,
+      underside: { type: 'none' }
+    },
+    layout: {
+      spacing: 1.16, links: { color: '#ffb454', lift: 0.35, radius: 0.018 }, groundFlush: true,
+      shape: 'rect', plate: { w: 3.2, d: 4.4 },
+      cells(n, H) {                                                                                // 攤位沿矩形兩側排成兩列，面向中間走道
+        const S = (H && H.SHAPE && H.SHAPE.type === 'rect') ? H.SHAPE : { rx: 1.63, rz: 2.41 };
+        const x = S.rx - 0.75, zs = [];
+        for (let z = -S.rz + 0.4; z <= S.rz - 1.0 + 1e-6; z += 0.55) zs.push(z);
+        zs.reverse();                                                                              // 由前（+z）往後排
+        const cells = [];
+        for (const z of zs) { cells.push([-x, z, Math.PI / 2]); cells.push([x, z, -Math.PI / 2]); }
+        for (const z of zs) { if (cells.length >= n) break; cells.push([-(x + 0.55), z + 0.27, Math.PI / 2]); cells.push([x + 0.55, z + 0.27, -Math.PI / 2]); }
+        return { size: 0.48, cells };
+      }
+    },
+    apiArch: ARCH, core, decorate,
+    flag: { geo: 'sphere', scale: [0.2, 0.2, 0.2], y: 1.62 },
+    beacon: { geo: 'sphere', scale: [0.11, 0.11, 0.11], lift: 0.14 },
+    hub: {
+      name: '<i>🏮</i>LLM 夜市廣場', coreGeo: 'sphere', coreScale: [0.3, 0.34, 0.3], coreY: 2.2, coreColor: '#ff7a5a', coreEmissive: '#ff3a1a', rings: false, glass: false, glow: '#ff6a3a',
+      tank: { cap: GOLD, base: '#6a1a18', metal: 0.4 },
+      body(P, B) {                                                                                 // 廟口式牌樓＋燈籠塔
+        P(B, 'cyl', [0, 0.06, 0], [1.5, 0.12, 1.5], 0, BRICK);
+        P(B, 'cyl', [0, 0.03, 0], [1.58, 0.05, 1.58], 0, '', 'amber');
+        for (const x of [-0.4, 0.4]) for (const z of [-0.4, 0.4]) {
+          P(B, 'cyl', [x, 0.56, z], [0.1, 0.84, 0.1], 0, RED);
+          P(B, 'cyl', [x, 0.17, z], [0.16, 0.08, 0.16], 0, GOLD);
+        }
+        P(B, 'box', [0, 0.98, 0], [1.0, 0.08, 1.0], 0, RED_D);
+        P(B, 'box', [0, 0.92, 0.42], [0.86, 0.05, 0.1], 0, GOLD);
+        P(B, 'hip', [0, 1.17, 0], [1.12, 0.3, 1.12], 0, '#2f7d5b');                                  // 琉璃瓦屋頂
+        P(B, 'box', [0, 1.34, 0], [0.4, 0.05, 0.1], 0, GOLD);
+        P(B, 'box', [0, 0.78, 0.43], [0.6, 0.15, 0.03], 0, '', 'yellow');                            // 牌匾
+        P(B, 'box', [0, 0.78, 0.415], [0.66, 0.19, 0.02], 0, DARK);
+        P(B, 'sphere', [0, 0.5, 0], [0.26, 0.3, 0.26], 0, '', 'orange');                             // 亭內大燈籠
+        for (const x of [-0.4, 0.4]) for (const z of [-0.4, 0.4]) P(B, 'sphere', [x * 1.05, 0.84, z * 1.05], [0.13, 0.15, 0.13], 0, '', 'red');
+        P(B, 'cyl', [0, 1.65, 0], [0.06, 0.6, 0.06], 0, DARK);                                        // 燈籠塔
+        for (let i = 0; i < 3; i++) {
+          const s = 0.4 - i * 0.07, y = 1.55 + i * 0.26;
+          P(B, 'sphere', [0, y, 0], [s, s * 0.9, s], 0, '', 'red');
+          P(B, 'cyl', [0, y + s * 0.45, 0], [s * 0.45, 0.03, s * 0.45], 0, GOLD);
+        }
+      }
+    },
+    server, bot,
+    packet: { geo: 'box', scale: [0.1, 0.02, 0.07], spin: true },
+    crew: {
+      stations: (H) => {
+        const S = H.SHAPE, sx = S.rx - 0.18, zf = S.rz - 0.36, zb = -(S.rz - 0.21);
+        return {
+          PM: [{ x: -sx, z: 0.95, yaw: -Math.PI / 2, act: '📢', label: '公告板', sway: 'look', say: ['今晚的攤位費都收齊了喔', '大家不要把椅子擺出紅線', '公告貼好了，沒看到不要怪我', '人潮來了，維持秩序！'] }],
+          SA: [{ x: sx, z: -1.1, yaw: Math.PI / 2, act: '🧮', label: '記帳小桌', sway: 'type', say: ['這筆算你一百二，不囉嗦', '零錢先找你，慢走喔', '算盤一撥，帳目清清楚楚', '客人，發票要不要？'] }],
+          RD: [{ x: -0.55, z: zf, yaw: 0, act: '🍗', label: '炸雞鍋', sway: 'stir', say: ['油溫一百八，剛剛好', '要加辣嗎？不辣小辣中辣', '九層塔下鍋，香啊！', '炸好囉，趁熱吃'] }],
+          UX: [{ x: 0, z: zb, yaw: Math.PI, act: '🗣️', label: '街口招牌', sway: 'bob', say: ['來喔來喔，看一下免費試吃', '老闆娘人美，買三送一', '最後十份，賣完就沒有囉', '帥哥美女，這邊請'] }],
+          UI: [{ x: -sx, z: -1.85, yaw: -Math.PI / 2, act: '🎨', label: '招牌畫架', sway: 'type', say: ['這個紅色再亮一點', '霓虹字要閃才有氣氛', '招牌的字歪了，重畫', '顏料桶別踢翻啊'] }],
+          WM: [{ x: sx, z: 0.9, yaw: Math.PI / 2, act: '⚡', label: '配電箱', sway: 'look', say: ['延長線不要再串了啦', '電表轉很快，大家省著點', '跳電了？我去看看', '冷凍庫的電別拔'] }],
+          MKT: [{ x: sx, z: zf, yaw: 0, act: '📱', label: '直播腳架', sway: 'wave', say: ['家人們看這邊，蚵仔煎超大份', '幫我點個愛心，謝謝', '今天觀看人數破千囉', '鏡頭來，老闆笑一個'] }]
+        };
+      },
+      titles: { PM: '夜市主委', SA: '記帳老闆娘', RD: '炸雞師傅', UX: '吆喝店員', UI: '招牌設計', WM: '電線與冷凍庫管理', MKT: '直播網紅' },
+      lines: {
+        PM: L(['今天人潮破表，大家加油', '攤位費收齊了沒？', '誰又把椅子擺到馬路上了', '排隊的人龍繞三圈了'], ['{api} 攤位好像怪怪的，誰去看看？', '{sys} 區開始大排長龍，撐得住嗎'], ['{api} 冒煙了！先請客人往後退', '我去跟客人道歉，送他們一人一杯'], ['🔥 攤位著火！全部收攤！', '{sys} 區先暫停營業！']),
+        SA: L(['今天的營業額還不錯', '這個找零我數了三次…', '發票還沒開完', '老客人又要賒帳了'], ['{api} 的點單量怪怪的', '零錢快不夠找了'], ['{api} 停擺了，今天的帳要怎麼算？', '我去翻一下點單紀錄'], ['🔥 帳本！先救帳本！', '{sys} 區這個月的帳全泡湯了…']),
+        RD: L(['這鍋油溫剛剛好', '鹽酥雞要加辣嗎？不辣、小辣、中辣？', '九層塔下鍋，香！', '炸得金黃酥脆，完美'], ['{api} 油溫有點飄', '火是不是開太大了？'], ['{api} 冒煙了！我去關火', '油炸鍋排煙怪怪的'], ['🔥 油鍋起火！快拿滅火毯！', '我只是多加了一把辣粉啊…']),
+        UX: L(['來喔來喔，大家看一下', '客人找不到廁所在哪', '隊伍動線要再順一點', '老闆，這個可以算便宜一點嗎？'], ['{api} 讓客人等太久了', '出餐速度變慢了'], ['{api} 壞了，客人只能乾等', '先跟客人說抱歉，送點小菜'], ['🔥 客人全部疏散！', '至少先發個優惠券安撫一下']),
+        UI: L(['這塊霓虹招牌超好看', '招牌的字再放大一點！', '燈管閃一下才有氣氛', '菜單的字體怎麼這麼醜…'], ['{api} 的招牌閃得怪怪的', '字有一邊不亮了'], ['{api} 招牌整個黑掉', '先貼張手寫紙條撐著'], ['🔥 招牌被煙燻黑了…', '我來畫一張「暫停營業」的牌子']),
+        WM: L(['電線整理好了，不會亂拉', '冷凍庫溫度正常', '發電機油加滿了', '延長線不要再串太多台啦'], ['{api} 附近的插座有點燙', '冷凍庫的聲音怪怪的'], ['{api} 冒煙，我去拉電閘', '先把周圍的瓦斯桶搬走'], ['🔥 停電！全部跳電了！', '{sys} 區全部斷電，大家退後！']),
+        MKT: L(['直播開始囉，家人們看這邊', '這份蚵仔煎超上相', '來幫攤位打卡', '今天觀看人數破千了'], ['{api} 要是壞了會影響直播嗎', '週末的活動撐得住嗎？'], ['{api} 停擺，先轉去直播別區', '留言已經有人在問了'], ['🔥 快拍！這是今晚頭條！', '我來擬一份道歉聲明']),
+      }
+    }
+  };
+})();
+
+
+
+
+
+

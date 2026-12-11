@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>LLM 能量站 — 告警與通知</title>
+  <link rel="stylesheet" href="accounts.css">
+  <link rel="stylesheet" href="settings.css">
+<link rel="stylesheet" href="enhance.css"></head>
+<body>
+  <header class="top">
+    <div>
+      <h1>🔔 告警與通知</h1>
+      <p>決定什麼時候提醒你、用什麼方式提醒。所有提醒都會留在下方的事件紀錄裡。</p>
+    </div>
+    <button id="btnSave" class="primary">儲存</button>
+  </header>
+
+  <main>
+    <p id="msg" class="msg" hidden></p>
+
+    <section class="card" id="appTools"><h2>資料、備份與維護</h2><p id="healthState"></p><label class="field"><span>額度抓取間隔（30–3600 秒）</span><input type="number" id="fUsageRefresh" min="30" max="3600" value="60"></label><p id="thresholdPreview"></p><div class="row"><button id="configExport">匯出設定（不含憑證）</button><button id="configImport">預覽匯入設定</button></div><div class="row"><button id="snooze">暫停通知 30 分鐘</button><button id="maintenance">維護模式 1 小時</button><button id="resumeAlerts">恢復通知</button></div><p id="configResult" role="status"></p></section><section class="card">
+      <h2>額度告警</h2>
+      <label class="field"><span>剩餘百分比低於這些值時各提醒一次（用逗號分開，由高到低）</span>
+        <input id="fThresholds" placeholder="20, 5" inputmode="numeric">
+      </label>
+      <label class="check"><input type="checkbox" id="fPredict">
+        <span>照目前速度會在重置前用完時，提前一小時提醒</span></label>
+      <p class="hint">預測需要累積至少 10 分鐘的資料，剛啟動的前幾分鐘不會有結果。</p>
+    </section>
+
+    <section class="card">
+      <h2>AI 花費預算與員工提醒</h2>
+      <label class="check"><input type="checkbox" id="fCostOn"><span>AI 花費（依本機 token 用量與公開單價換算的估算值）到達預算的 80%、100% 時各提醒一次</span></label>
+      <div class="grid2">
+        <label class="field"><span>每日預算（美元，0＝不限）</span><input type="number" id="fCostDay" min="0" step="0.5" value="0"></label>
+        <label class="field"><span>每月預算（美元，0＝不限）</span><input type="number" id="fCostMonth" min="0" step="1" value="0"></label>
+      </div>
+      <p class="hint">這是估算：訂閱方案（Claude Pro／Max、ChatGPT Plus）實際不是照 token 計費，這裡只是讓你知道用量大約值多少。不認得的模型不計價；單價可在 settings.json 的 prices 欄位覆寫。</p>
+      <label class="check"><input type="checkbox" id="fAgentWait"><span>AI 員工（Claude Code）進入「等你批准」時通知（需安裝 Claude Code 即時事件）</span></label>
+    </section>
+
+    <section class="card">
+      <h2>安靜時段</h2>
+      <label class="check"><input type="checkbox" id="fQuietOn">
+        <span>這段時間內不彈通知、不發 Teams（事件仍會記錄）</span></label>
+      <div class="grid2">
+        <label class="field"><span>開始</span><input id="fQuietFrom" type="time"></label>
+        <label class="field"><span>結束</span><input id="fQuietTo" type="time"></label>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Microsoft Teams</h2>
+      <label class="check"><input type="checkbox" id="fTeamsOn"><span>把提醒同步發到 Teams 頻道</span></label>
+      <label class="field"><span>Webhook 網址 <em id="urlState"></em></span>
+        <input id="fTeamsUrl" type="password" autocomplete="off" spellcheck="false"
+               placeholder="https://…（貼上後按儲存；留空＝不變）">
+      </label>
+      <label class="check"><input type="checkbox" id="fTeamsTemp"><span>新填入的 Webhook 僅本次使用，重啟需重填</span></label><div class="row">
+        <label class="check"><input type="checkbox" id="fTeamsUsage"><span>額度告警</span></label>
+        <label class="check"><input type="checkbox" id="fTeamsApi"><span>API 異常／恢復</span></label>
+        <label class="check"><input type="checkbox" id="fTeamsDaily"><span>每日摘要</span></label>
+        <label class="check"><input type="checkbox" id="teamsPm" data-teams="pm"><span>總 PM 提醒、晨報與催辦（手機也收得到）</span></label>
+      </div>
+      <div class="row">
+        <button id="btnTest">發一則測試訊息</button>
+        <button id="btnClearUrl" class="ghost">清除網址</button>
+      </div>
+      <details class="hint">
+        <summary>怎麼取得 Webhook 網址？</summary>
+        <ol>
+          <li>在 Teams 要接收通知的頻道，點頻道名稱旁的「⋯」→「工作流程」</li>
+          <li>選「收到 Webhook 要求時張貼到頻道」這個範本，照步驟建立</li>
+          <li>完成後會給一串 https 網址，複製貼到上面的欄位</li>
+        </ol>
+        <p>網址本身就是金鑰，拿到的人就能往頻道發訊息。它會加密存在這台電腦上，不會顯示在任何畫面或網頁版。</p>
+      </details>
+    </section>
+
+    <section class="card">
+      <h2>每日摘要</h2>
+      <label class="check"><input type="checkbox" id="fDailyOn"><span>每天固定時間整理過去 24 小時的用量高點與異常次數</span></label>
+      <label class="field narrow"><span>時間</span><input id="fDailyTime" type="time"></label>
+    </section>
+
+    <section class="card">
+      <h2>全域快捷鍵</h2>
+      <label class="check"><input type="checkbox" id="fScOn"><span>在任何程式裡按下快捷鍵就顯示／隱藏小工具</span></label>
+      <label class="field narrow"><span>按鍵組合</span><input id="fScKey" placeholder="Control+Alt+L" spellcheck="false"></label>
+      <p class="hint">寫法範例：Control+Alt+L、Alt+Shift+E、F9。已被其他程式占用的組合會註冊失敗。</p>
+    </section>
+
+    <section class="card">
+      <div class="head">
+        <h2>事件紀錄</h2>
+        <button id="btnCsv">匯出 CSV</button>
+      </div>
+      <div id="events" class="events"></div>
+    </section>
+  </main>
+
+  <script src="../web/workspaces.js"></script><script src="workspace-settings.js"></script><script src="settings.js"></script>
+<script src="enhance.js"></script></body>
+</html>

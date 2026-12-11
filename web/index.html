@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LLM 能量站</title>
+  
+  
+  
+  <link rel="stylesheet" href="pm.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="dashboard.css">
+  <link rel="stylesheet" href="insights.css">
+  <link rel="stylesheet" href="api-side.css">
+  <link rel="stylesheet" href="themes/miner.css">
+  <link rel="stylesheet" href="themes/canal.css">
+  <link rel="stylesheet" href="themes/rocket.css">
+  <link rel="stylesheet" href="island/island.css">
+  <!-- 3D 監控島用的 Three.js（固定 0.160.0） -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body class="theme-miner">
+  <div class="backdrop" aria-hidden="true"></div>
+
+  <!-- 人物圖案共用的漸層（三種風格都會用到） -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <defs>
+      <linearGradient id="gHelmet" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe680"/><stop offset=".55" stop-color="#fbbf24"/><stop offset="1" stop-color="#d99a06"/></linearGradient>
+      <radialGradient id="gSkin" cx=".4" cy=".35" r=".75"><stop offset="0" stop-color="#ffe0bd"/><stop offset="1" stop-color="#e9ae7c"/></radialGradient>
+      <linearGradient id="gVest" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fdba74"/><stop offset="1" stop-color="#ea580c"/></linearGradient>
+      <linearGradient id="gMetal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f8fafc"/><stop offset="1" stop-color="#8b98ab"/></linearGradient>
+      <linearGradient id="gWood" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b07a45"/><stop offset="1" stop-color="#7a4a22"/></linearGradient>
+      <linearGradient id="gBeam" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="rgba(255,244,170,.55)"/><stop offset="1" stop-color="rgba(255,244,170,0)"/></linearGradient>
+      <radialGradient id="gGlow"><stop offset="0" stop-color="rgba(255,248,200,1)"/><stop offset="1" stop-color="rgba(255,248,200,0)"/></radialGradient>
+      <linearGradient id="gCart" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#94a3b8"/><stop offset="1" stop-color="#475569"/></linearGradient>
+      <linearGradient id="gHull" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f87171"/><stop offset="1" stop-color="#b91c1c"/></linearGradient>
+      <linearGradient id="gCabin" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dbe3ee"/></linearGradient>
+      <linearGradient id="gGlass" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#bae6fd"/><stop offset="1" stop-color="#38bdf8"/></linearGradient>
+      <linearGradient id="gRocket" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#cbd5e1"/><stop offset=".35" stop-color="#ffffff"/><stop offset=".7" stop-color="#e2e8f0"/><stop offset="1" stop-color="#94a3b8"/></linearGradient>
+      <linearGradient id="gRed" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fca5a5"/><stop offset=".4" stop-color="#ef4444"/><stop offset="1" stop-color="#991b1b"/></linearGradient>
+      <radialGradient id="gPort" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#1e3a8a"/><stop offset="1" stop-color="#0b1440"/></radialGradient>
+      <linearGradient id="gNozzle" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#475569"/><stop offset=".5" stop-color="#94a3b8"/><stop offset="1" stop-color="#334155"/></linearGradient>
+    </defs>
+  </svg>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">⚡</span>
+      <div>
+        <h1>LLM 能量站</h1>
+        <p id="status">連線中…</p>
+      </div>
+    </div>
+    <nav class="switcher" id="switcher" aria-label="切換風格"></nav>
+    <button id="btnRefresh" class="icon-btn" title="立即重新整理">⟳</button>
+  </header>
+
+  <div class="layout">
+    <!-- 左側：3D 監控島 ＋ 下方 API 監控燈號 -->
+    <div class="left-col">
+      <!-- 上方：3D 系統監控島 -->
+      <section class="island-wrap" id="islandWrap" aria-label="3D 系統監控島">
+      <div class="isl-stage" id="islStage"></div>
+
+      <div class="isl-brand">
+        <div class="eyebrow">LIVE · SYSTEM ISLANDS</div>
+        <h2 id="islBrandTitle">🏝️ 系統監控島</h2>
+        <p id="islBrandBlurb">每座島是一個系統別，每棟建物是一支 API。燈號即時反映最近 1 小時的狀況。</p>
+      </div>
+
+      <div class="isl-tools">
+        <button data-act="scene" title="切換場景：浮島／咖啡廳／辦公室／夜市／機場／遊樂園（會記住）"><span>🏝️</span>浮島</button>
+        <button data-act="overview" title="回到全景"><span>🗺️</span>全景</button>
+        <button data-act="bird" title="從正上方看"><span>🛰️</span>鳥瞰</button>
+        <button data-act="packets" class="on" title="顯示資料封包"><span>📦</span>封包</button>
+        <button data-act="clock" title="讓時間自動流動（預設停在夜晚）"><span>⏯️</span>時鐘</button>
+        <button data-act="games" title="打開小遊戲（玩的時候島嶼會暫停，省效能）"><span>🎮</span>小遊戲</button>
+        <button data-act="preset" title="切換畫質：流暢優先 / 平衡 / 畫質優先"><span>🎚️</span>平衡</button>
+        <button data-act="perf" title="顯示幀率與目前算圖解析度"><span>📊</span>效能</button>
+      </div>
+      <div class="isl-perf" id="islPerf" hidden></div>
+
+      <div class="isl-hud">
+        <span class="isl-clock" id="islClock">10:00</span>
+        <button data-time="360">清晨</button>
+        <button data-time="720">白天</button>
+        <button data-time="1080">黃昏</button>
+        <button data-time="1260" class="on">夜晚</button>
+      </div>
+
+      <aside class="isl-card" id="islCard" hidden></aside>
+
+      <div class="isl-zoom" aria-label="縮放">
+        <button data-z="1" title="放大（+）">＋</button>
+        <div class="isl-zoom-bar" id="islZoomBar"><i></i></div>
+        <span id="islZoomLv">10</span>
+        <button data-z="-1" title="縮小（−）">－</button>
+      </div>
+
+      <div class="isl-legend">
+        <span><i class="g"></i>正常</span><span><i class="y"></i>注意</span><span><i class="r"></i>異常</span><span><i class="u"></i>等待／暫停</span>
+        <em>拖曳旋轉 · 滾輪縮放 · 點島或建物看細節 · Esc 關閉</em>
+      </div>
+
+      <div class="isl-loading" id="islLoading">
+        <div class="big">🏝️</div>
+        <div>正在組合系統監控島…</div>
+      </div>
+      </section>
+    <!-- 監控島下方：API 監控燈號 -->
+    <section class="api-side" id="apiSide" aria-label="API 監控">
+      <div class="side-head">
+        <h2>🩺 API 監控</h2>
+        <div class="side-rule">🟢 正常　🟡 1 小時內有異常　🔴 異常太多</div>
+        <div class="side-count" id="sideCount"></div>
+      </div>
+      <div id="apiList"></div>
+    </section>
+    </div>
+
+    <!-- 可拖拉的分隔線：調整左右兩欄寬度 -->
+    <div class="splitter" id="splitter" role="separator" aria-orientation="vertical"
+         tabindex="0" aria-label="拖拉調整使用量區寬度（方向鍵也可以調，雙擊還原）"
+         title="拖拉調整寬度，雙擊還原預設"><span></span></div>
+
+    <!-- 右側：訂閱額度（寬度可拖拉） -->
+    <div class="content">
+      <main id="scene"></main>
+      <footer class="legend" id="legend"></footer>
+      <!-- 趨勢與預測、事件紀錄（資料由桌面版記錄，見 insights.js） -->
+      <section class="insights" id="insights" aria-label="趨勢與預測"></section>
+    </div>
+
+  </div>
+
+  <!-- 載入順序：設定 → 共用工具 → 三種風格 → 主程式 -->
+  <script src="config.js"></script>
+  <script src="common.js"></script><script src="workspaces.js"></script><script src="workspace-ui.js"></script>
+  <script src="api-side.js"></script>
+  <script src="themes/miner.js"></script>
+  <script src="themes/canal.js"></script>
+  <script src="themes/rocket.js"></script>
+  <script src="app.js"></script>
+  <script src="insights.js"></script>
+  <script src="tokens.js"></script>
+  <script src="agents.js"></script>
+  <script src="island/crew-model.js"></script>
+  <script src="island/crew-model-f.js"></script>
+  <script src="island/crew.js"></script>
+  <script src="island/games.js"></script>
+  <script src="island/geo.js"></script>
+  <!-- 場景包（外觀換皮）：每個檔案向 window.IslandScenes 註冊；少一個檔案只是少一個選項 -->
+  <script src="island/scenes/island.js"></script>
+  <script src="island/scenes/cafe.js"></script>
+  <script src="island/scenes/office.js"></script>
+  <script src="island/scenes/market.js"></script>
+  <script src="island/scenes/airport.js"></script>
+  <script src="island/scenes/park.js"></script>
+  <script src="dashboard.js"></script><script src="pm-language.js"></script><script src="pm-ui.js"></script>
+</body>
+</html>

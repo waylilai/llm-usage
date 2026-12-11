@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>LLM 能量站 — API 監控</title>
+  <link rel="stylesheet" href="accounts.css">
+  <link rel="stylesheet" href="monitors.css">
+<link rel="stylesheet" href="enhance.css"></head>
+<body>
+  <header class="top">
+    <div>
+      <h1>🩺 API 監控</h1>
+      <p>統計每個 API「最近 1 小時」的異常次數：沒有異常亮綠燈，達到黃燈門檻亮黃燈，超過紅燈門檻亮紅燈。</p>
+    </div>
+    <button id="btnAdd" class="primary">＋ 新增監控</button>
+  </header>
+
+  <main>
+    <section id="list" class="list"></section>
+
+    <section id="editor" class="editor" hidden>
+      <h2 id="edTitle">新增監控</h2>
+
+      <label class="field"><span>系統別（同一個系統的 API 會分在同一組，也是 3D 監控島上的同一座島）</span>
+        <input id="fSystem" list="systemList" maxlength="30" placeholder="例如：OneCMS（留空 = 未分類）">
+        <datalist id="systemList"></datalist>
+      </label>
+      <div class="grid2">
+        <label class="field"><span>名稱</span><input id="fName" maxlength="40" placeholder="例如：公司 RAG API"></label>
+        <label class="field"><span>方法</span>
+          <select id="fMethod"><option>GET</option><option>POST</option><option>HEAD</option><option>PUT</option></select>
+        </label>
+      </div>
+      <label class="field"><span>網址 *</span><input id="fUrl" placeholder="https://api.example.com/health"></label>
+
+      <details class="adv">
+        <summary>標頭與內容（選填）</summary>
+        <label class="field"><span>標頭（一行一個，例如 Authorization: Bearer xxx）— 會加密存檔</span>
+          <div class="sub">
+            <textarea id="fHeaders" rows="3" spellcheck="false"></textarea>
+            <button type="button" class="ghost" id="clearHeaders" hidden>清除</button>
+          </div>
+        </label>
+        <label class="field"><span>請求內容（POST／PUT 用）</span>
+          <textarea id="fBody" rows="3" spellcheck="false" placeholder='{"ping": true}'></textarea>
+        </label>
+      </details>
+
+      <h3 class="sec">什麼算「異常」</h3>
+      <div class="grid2">
+        <label class="field"><span>預期狀態碼</span><input id="fExpect" placeholder="200-399"></label>
+        <label class="field"><span>逾時（秒）</span><input id="fTimeout" type="number" min="1" placeholder="10"></label>
+        <label class="field"><span>回應要包含的文字（選填）</span><input id="fText" placeholder="例如 &quot;status&quot;:&quot;ok&quot;"></label>
+        <label class="field"><span>超過幾毫秒算太慢（0 = 不檢查）</span><input id="fSlow" type="number" min="0" placeholder="0"></label>
+      </div>
+
+      <h3 class="sec">目前故障判定</h3><div class="grid2"><label class="field"><span>連續失敗幾次通知</span><input id="fFailStreak" type="number" min="1" max="20" value="2"></label><label class="field"><span>連續成功幾次通知恢復</span><input id="fRecoverStreak" type="number" min="1" max="20" value="2"></label></div><label><input type="checkbox" id="fSessionOnly"> 本次使用：不儲存此監控與標頭，關閉程式後消失</label><label><input type="checkbox" id="fFavorite"> 收藏</label><label><input type="checkbox" id="fEnabled"> 儲存後啟用定期檢查</label><p id="requestPreview" class="note"></p><button type="button" id="healthTemplate">套用 HEAD 健康檢查範本</button><h3 class="sec">燈號與頻率</h3>
+      <div class="grid3">
+        <label class="field"><span>每幾秒檢查一次</span><input id="fInterval" type="number" min="10" placeholder="60"></label>
+        <label class="field"><span>🟡 異常達幾次亮黃燈</span><input id="fYellow" type="number" min="1" placeholder="1"></label>
+        <label class="field"><span>🔴 異常超過幾次亮紅燈</span><input id="fRed" type="number" min="0" placeholder="5"></label>
+      </div>
+      <p class="note" id="lightHint"></p>
+
+      <div id="testResult" class="test" hidden></div>
+      <div class="row-end">
+        <button id="edTest" class="ghost">⚡ 測試連線</button>
+        <span class="spacer"></span>
+        <button id="edCancel" class="ghost">取消</button>
+        <button id="edSave" class="primary">儲存</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="hint">檢查由桌面程式在背景執行；網頁版左側會即時顯示燈號。轉成紅燈和恢復綠燈時會跳出 Windows 通知。</footer>
+
+  <script src="monitors.js"></script>
+<script src="enhance.js"></script></body>
+</html>

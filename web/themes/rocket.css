@@ -1,0 +1,111 @@
+/* =============================================================
+   風格 3：火箭升空
+   ============================================================= */
+body.theme-rocket { background: #2a2f6b; --text: #eef2ff; --muted: rgba(238, 242, 255, .66);
+                    --glass: rgba(30, 36, 80, .55); --glass-border: rgba(160, 175, 255, .2); color: #eef2ff; }
+body.theme-rocket .backdrop {
+  background:
+    radial-gradient(circle at 80% 14%, rgba(255, 255, 255, .9) 0 26px, rgba(200, 210, 255, .15) 27px 70px, transparent 71px),
+    radial-gradient(ellipse at 20% 110%, rgba(124, 92, 255, .45), transparent 55%),
+    linear-gradient(#070b1f, #141c46 60%, #2a2f6b);
+}
+body.theme-rocket .backdrop::before, body.theme-rocket .backdrop::after { /* 星星 */
+  content: ""; position: absolute; inset: 0;
+  background-image:
+    radial-gradient(1.5px 1.5px at 10% 20%, #fff, transparent),
+    radial-gradient(1px 1px at 25% 65%, #fff, transparent),
+    radial-gradient(2px 2px at 40% 30%, #fff, transparent),
+    radial-gradient(1px 1px at 55% 80%, #fff, transparent),
+    radial-gradient(1.5px 1.5px at 68% 45%, #fff, transparent),
+    radial-gradient(1px 1px at 88% 70%, #fff, transparent),
+    radial-gradient(2px 2px at 93% 35%, #fff, transparent),
+    radial-gradient(1px 1px at 5% 85%, #fff, transparent);
+  background-size: 420px 320px;
+  animation: twinkleSky 4s ease-in-out infinite;
+}
+body.theme-rocket .backdrop::after { background-size: 300px 260px; background-position: 120px 60px; animation-delay: -2s; }
+@keyframes twinkleSky { 50% { opacity: .35; } }
+body.theme-rocket .switcher { background: rgba(255, 255, 255, .08); }
+body.theme-rocket .switcher button.on { background: #ff7a45; color: #fff; }
+body.theme-rocket .icon-btn { background: #ff7a45; }
+body.theme-rocket .panels { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+
+.rk-pad {
+  padding: 12px; border-radius: 20px; background: var(--glass); border: 1px solid var(--glass-border);
+  backdrop-filter: blur(10px); box-shadow: 0 12px 30px rgba(0, 0, 0, .35);
+  animation: rise .6s cubic-bezier(.2, .8, .2, 1) both;
+}
+.rk-head { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 0 2px 10px; }
+.rk-tag { padding: 2px 9px; border-radius: 8px; font-size: 12px; font-weight: 700;
+          background: rgba(255, 122, 69, .2); color: #ffb08a; border: 1px solid rgba(255, 122, 69, .35); }
+
+.rk-sky {
+  --alt: calc(var(--left, 0) * (100% - 160px));
+  position: relative; height: 380px; border-radius: 14px; overflow: hidden;
+  background: linear-gradient(rgba(10, 14, 40, .6), rgba(60, 50, 120, .4));
+}
+.rk-alt { position: absolute; left: 6px; top: 34px; bottom: 44px; display: flex; flex-direction: column;
+          justify-content: space-between; font-size: 10px; color: rgba(238, 242, 255, .4); }
+
+.rk-tower { position: absolute; left: calc(50% - 60px); bottom: 26px; width: 16px; height: 150px;
+  border-left: 2px solid #7c86b8; border-right: 2px solid #7c86b8;
+  background: repeating-linear-gradient(45deg, transparent 0 9px, #7c86b8 9px 11px),
+              repeating-linear-gradient(-45deg, transparent 0 9px, #7c86b8 9px 11px); opacity: .8; }
+
+.rk-rocket {
+  position: absolute; left: 50%; width: 58px; margin-left: -29px; z-index: 2;
+  bottom: calc(30px + var(--alt));
+  transition: bottom 2.2s cubic-bezier(.3, 1.15, .4, 1);
+}
+.rk-ship { width: 58px; height: 116px; overflow: visible; animation: hover 1.8s ease-in-out infinite;
+           filter: drop-shadow(0 4px 6px rgba(0, 0, 0, .35)); }
+.rk-astro-eye { transform-box: fill-box; transform-origin: center; animation: astroBlink 5s infinite; }
+@keyframes astroBlink { 0%, 95%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.1); } }
+.rk-light { animation: rkLight 1.4s steps(2) infinite; }
+@keyframes rkLight { 50% { fill: #7f1d1d; } }
+@keyframes hover { 50% { transform: translateY(-5px) rotate(1.5deg); } }
+.rk-fuel { fill: var(--c, #4ade80); transform-box: fill-box; transform-origin: 50% 100%;
+           transform: scaleY(var(--left, 0)); transition: transform 2s ease, fill .6s; }
+
+.rk-flame {
+  position: absolute; left: 50%; top: 100%; width: 24px; margin-left: -12px; margin-top: -8px;
+  height: calc(14px + var(--left, 0) * 56px); transform-origin: 50% 0;
+  transition: height 2s ease;
+  animation: flame .12s ease-in-out infinite alternate;
+}
+.rk-flame, .rk-flame i { border-radius: 50% 50% 50% 50% / 30% 30% 70% 70%; }
+.rk-flame { background: linear-gradient(#fff7c2, #fbbf24 35%, #f97316 70%, rgba(239, 68, 68, 0)); filter: blur(.4px); }
+.rk-flame i { position: absolute; left: 25%; top: 0; width: 50%; height: 55%; background: #fff; opacity: .8; }
+@keyframes flame { to { transform: scaleY(.85) scaleX(1.08); } }
+
+.rk-smoke { position: absolute; left: 50%; bottom: 22px; width: 0; z-index: 1; opacity: 0; transition: opacity 1s; }
+.rk-smoke i { position: absolute; bottom: 0; width: 26px; height: 26px; border-radius: 50%;
+              background: rgba(200, 205, 225, .6); animation: puff 3s ease-out infinite; }
+.rk-smoke i:nth-child(1) { left: -40px; } .rk-smoke i:nth-child(2) { left: -13px; animation-delay: 1s; }
+.rk-smoke i:nth-child(3) { left: 14px; animation-delay: 2s; }
+@keyframes puff { from { transform: scale(.4); opacity: .9; } to { transform: translateY(-50px) scale(1.8); opacity: 0; } }
+
+.rk-ground { position: absolute; left: 0; right: 0; bottom: 0; height: 26px; z-index: 3;
+             background: linear-gradient(#3b3f63, #23264a); }
+.rk-base { position: absolute; left: 50%; top: -6px; width: 84px; margin-left: -42px; height: 8px; border-radius: 3px;
+           background: repeating-linear-gradient(90deg, #fbbf24 0 10px, #1f2937 10px 20px); }
+
+.rk-gauge { height: 10px; margin-top: 10px; border-radius: 999px; background: rgba(255, 255, 255, .1); overflow: hidden; }
+.rk-gauge-fill { height: 100%; width: calc(var(--left, 0) * 100%); border-radius: inherit;
+                 background: linear-gradient(90deg, #f87171, var(--c, #4ade80)); transition: width 2s ease; }
+.rk-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+           margin-top: 8px; font-size: 13px; }
+.rk-foot .pill { background: rgba(255, 255, 255, .14); }
+
+/* 燃料告急：火箭搖晃 */
+.rk-pad[data-level=danger] .rk-ship { animation: wobble .35s ease-in-out infinite; }
+@keyframes wobble { 25% { transform: rotate(-3deg); } 75% { transform: rotate(3deg); } }
+/* 燃料耗盡：停在發射台、沒有火、冒煙 */
+.rk-pad[data-level=empty] .rk-flame { display: none; }
+.rk-pad[data-level=empty] .rk-ship { animation: none; filter: brightness(.75); }
+.rk-pad[data-level=empty] .rk-smoke { opacity: 1; }
+
+.rk-arm { position: absolute; left: calc(50% - 44px); bottom: 150px; width: 18px; height: 4px; border-radius: 2px;
+          background: #7c86b8; z-index: 1; transition: transform 1s; transform-origin: 0 50%; }
+.rk-pad:not([data-level=empty]) .rk-arm { transform: rotate(-35deg); }
+.rk-pad[data-level=empty] .rk-ship { filter: brightness(.75) drop-shadow(0 4px 6px rgba(0, 0, 0, .35)); }

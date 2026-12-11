@@ -1,0 +1,80 @@
+{
+  "name": "llm-usage-widget",
+  "productName": "LLM 能量站",
+  "version": "1.42.3",
+  "description": "監控 Claude 與 Codex（ChatGPT Plus）訂閱額度的桌面小工具 + 網頁版",
+  "main": "main.js",
+  "author": "Wen",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "node vendor-assets.js && electron-builder --win nsis portable",
+    "test": "node test-providers.js && node test-api-mode.js && node test-autoquality.js && node test-insights.js && node test-games.js && node test-reliability.js && node test-connections.js && node test-main.js && node test-workspaces.js && node test-workspace-display.js && node test-pm.js && node test-pm-http.js && node test-pm-models.js && node test-pm-delegation.js && node test-pm-sessions.js && node test-pm-ui-state.js && node test-pm-login.js && node test-pm-auto.js && node test-v137.js && node test-v138.js && node test-v139.js && node test-v140.js && node test-v141.js && node test-v142.js && node test-v143.js && node test-v144.js",
+    "vendor": "node vendor-assets.js",
+    "postinstall": "node vendor-assets.js",
+    "test:ui": "electron test-ui.js"
+  },
+  "devDependencies": {
+    "electron": "^45.2.3",
+    "electron-builder": "^26.0.0",
+    "three": "0.160.0"
+  },
+  "build": {
+    "appId": "local.wen.llm-usage-widget",
+    "productName": "LLM 能量站",
+    "electronLanguages": ["zh-TW", "en-US"],
+    "compression": "maximum",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "providers.js",
+      "monitors.js",
+      "insights.js",
+      "web/**",
+      "widget/**",
+      "assets/**",
+      "!assets/model/**",
+      "!web/vendor/three/build/three.cjs",
+      "!web/vendor/three/build/three.js",
+      "!web/vendor/three/build/three.min.js",
+      "!web/vendor/three/build/three.module.min.js",
+      "!web/vendor/three/examples/jsm/libs/**",
+      "storage.js",
+      "vendor-assets.js",
+      "privacy.js",
+      "widget-dock.js",
+      "pm.js",
+      "pm-http.js",
+      "pm-models.js",
+      "pm-delegation.js",
+      "pm-sessions.js",
+      "pm-smart.js",
+      "agents.js",
+      "token-usage.js",
+      "cost.js",
+      "agent-log.js",
+      "report.js",
+      "hooks-installer.js",
+      "hooks/**"
+    ],
+    "win": {
+      "icon": "assets/icon.png",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "LLM 能量站",
+      "artifactName": "LLM-Energy-Station-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "LLM-Energy-Station-Portable-${version}.${ext}"
+    }
+  }
+}

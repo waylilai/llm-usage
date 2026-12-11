@@ -1,0 +1,371 @@
+// =============================================================
+//  API 監控：定時檢查每個 API，統計「最近 1 小時」的異常次數
+//    綠燈：1 小時內沒有異常
+//    黃燈：異常次數 ≥ 黃燈門檻（預設 1 次）
+//    紅燈：異常次數 > 紅燈門檻（預設超過 5 次）
+//  「異常」= 連不上、逾時、狀態碼不在預期範圍、回應缺少指定文字、回應太慢
+// =============================================================
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const storage = require('./storage');
+
+const HOUR = 3600e3;
+const KEEP_MS = 30 * 24 * HOUR;          // 檢查紀錄保留 30 天
+const SAVE_EVERY_MS = 5 * 60e3;    // 紀錄多久寫回硬碟一次（結束程式時一定會補寫）
+const RAW_KEEP_MS = 24 * HOUR;     // 逐筆紀錄只留 24 小時，更早的合併成每小時統計
+
+const UNGROUPED = '未分類';
+
+const DEFAULTS = {
+  method: 'GET', intervalSec: 60, timeoutSec: 10, expectStatus: '200-399',
+  expectText: '', slowMs: 0, yellowFrom: 1, redAbove: 5, enabled: true
+};
+
+module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, onChange }) {
+  const dir = () => app.getPath('userData');
+  const listFile = () => path.join(dir(), 'monitors.json');
+  const histFile = () => path.join(dir(), 'monitor-history.json');
+
+  let list = [];
+  let history = {};      // id -> [{ t, ok, ms, status, err }]
+  const timers = {};
+  const lastLevel = {};
+  const incidents = {};
+  const inFlight = new Map();
+  let dirty = false;
+
+  // ---------- 存取 ----------
+  function load() {
+    list = storage.read(listFile(), [], Array.isArray);
+    if (!Array.isArray(list)) list = [];
+    history = storage.read(histFile(), {}, x => x && typeof x === 'object' && !Array.isArray(x));
+    list = list.map(m => ({ ...m, url: m.urlEnc ? decrypt(m.urlEnc) : m.url, body: m.bodyEnc ? decrypt(m.bodyEnc) : m.body || '' }));
+    trim();
+  }
+  const serialize = entries => entries.filter(m => !m.sessionOnly).map(m => {
+    const { url, body, ...rest } = m;
+    m.urlEnc = m.urlEnc && decrypt(m.urlEnc) === url ? m.urlEnc : encrypt(url);
+    m.bodyEnc = body ? m.bodyEnc && decrypt(m.bodyEnc) === body ? m.bodyEnc : encrypt(body) : undefined;
+    return { ...rest, urlEnc: m.urlEnc, bodyEnc: m.bodyEnc };
+  });
+  const saveList = () => storage.write(listFile(), serialize(list));
+  function saveHistory() {
+    if (!dirty) return;
+    storage.write(histFile(), history, { compact: true });   // 歷史檔很大，不縮排
+    dirty = false;
+  }
+  let lastTrim = 0;
+  // 每次檢查都掃全部歷史很浪費：最多每分鐘整理一次（check 內用 trimSoon）
+  function trimSoon() { if (Date.now() - lastTrim >= 60e3) trim(); }
+  function trim() {
+    lastTrim = Date.now();
+    const since = Date.now() - KEEP_MS;
+    for (const id of Object.keys(history)) {
+      if (!list.find(m => m.id === id)) { delete history[id]; continue; }
+      history[id] = compact(history[id].filter(r => r.t >= since), Date.now());
+    }
+  }
+
+  // 超過 RAW_KEEP_MS 的逐筆紀錄，合併成「每小時一筆」的統計：{ t: 該小時起點, agg: 1, n: 次數, g: 成功次數, lat: 成功延遲的分位數樣本 }
+  // 近 24 小時維持逐筆（燈號、連續失敗、最近紀錄都靠它）；1／7／30 天的成功率與 P95 由逐筆＋統計一起算
+  // 以「整點」為單位一次合併，不會把同一小時反覆重新取樣
+  const LAT_KEEP = 20;
+  function compact(arr, t) {
+    const cut = Math.floor((t - RAW_KEEP_MS) / HOUR) * HOUR;
+    let i = 0;
+    while (i < arr.length && arr[i].t < cut) i++;
+    if (i === 0 || (i === 1 && arr[0].agg)) return arr;
+    const buckets = new Map(), out = [];
+    for (let k = 0; k < i; k++) {
+      const r = arr[k], hr = Math.floor(r.t / HOUR) * HOUR;
+      let b = buckets.get(hr);
+      if (!b) { b = { t: hr, agg: 1, n: 0, g: 0, lat: [] }; buckets.set(hr, b); out.push(b); }
+      if (r.agg) { b.n += r.n; b.g += r.g; for (const v of r.lat) b.lat.push(v); }
+      else { b.n++; if (r.ok) { b.g++; b.lat.push(r.ms); } }
+    }
+    for (const b of out) {
+      if (b.lat.length > LAT_KEEP) {
+        const s = b.lat.sort((x, y) => x - y), L = s.length;
+        // 每個樣本代表等量的資料（取各等分區間的中點分位數），不會讓極端值的權重被放大
+        b.lat = Array.from({ length: LAT_KEEP }, (_, j) => s[Math.min(L - 1, Math.floor((j + .5) * L / LAT_KEEP))]);
+      }
+    }
+    return out.concat(arr.slice(i));
+  }
+  // 加權百分位數：逐筆成功的延遲權重 1；統計裡每個樣本的權重 = 該小時成功次數 / 樣本數
+  function weightedP95(items) {
+    if (!items.length) return null;
+    items.sort((a, b) => a.v - b.v);
+    const total = items.reduce((s, x) => s + x.w, 0), need = total * .95 - 1e-9;
+    let cum = 0;
+    for (const x of items) { cum += x.w; if (cum >= need) return x.v; }
+    return items[items.length - 1].v;
+  }
+
+  // ---------- 判斷 ----------
+  // 「200-299」「200,204」「200-299,304」都可以
+  function statusOk(spec, status) {
+    const parts = String(spec || DEFAULTS.expectStatus).split(',').map(s => s.trim()).filter(Boolean);
+    return parts.some(p => {
+      const [a, b] = p.split('-').map(Number);
+      return b ? status >= a && status <= b : status === a;
+    });
+  }
+
+  function parseHeaders(text) {
+    const h = {};
+    String(text || '').split(/\r?\n/).forEach(line => {
+      const i = line.indexOf(':');
+      if (i > 0) h[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+    });
+    return h;
+  }
+
+  // 網址可能帶金鑰（?key=...），對外只顯示主機和路徑
+  function safeUrl(u) {
+    try { const x = new URL(u); return x.host + (x.pathname === '/' ? '' : x.pathname); } catch { return '無效網址'; }
+  }
+
+  async function runCheck(m, headersText) {
+    const started = Date.now();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), (Number(m.timeoutSec) || DEFAULTS.timeoutSec) * 1000);
+    const method = (m.method || 'GET').toUpperCase();
+    try {
+      const r = await net.fetch(m.url, {
+        method,
+        headers: parseHeaders(headersText),
+        body: ['GET', 'HEAD'].includes(method) || !m.body ? undefined : m.body,
+        signal: ctrl.signal,
+        cache: 'no-store',
+        redirect: 'follow'
+      });
+      let ok = statusOk(m.expectStatus, r.status);
+      let err = ok ? '' : `狀態碼 ${r.status}`;
+      // 不需要比對內容、也沒設「太慢」門檻時，拿到標頭就取消下載 body，不用每分鐘把整頁載完
+      // （此時量到的是「收到回應標頭」的時間；有設 expectText 或 slowMs 的監控仍維持完整下載）
+      let text = '';
+      if (m.expectText) text = await r.text();
+      else if (Number(m.slowMs) > 0) await r.arrayBuffer();
+      else { try { await r.body?.cancel(); } catch { /* 已讀完或不可取消 */ } }
+      const ms = Date.now() - started;
+      if (ok && m.expectText && !text.includes(m.expectText)) { ok = false; err = '回應缺少指定文字'; }
+      if (ok && Number(m.slowMs) > 0 && ms > Number(m.slowMs)) { ok = false; err = `回應太慢（${ms} ms）`; }
+      return { t: started, ok, ms, status: r.status, err };
+    } catch (e) {
+      const aborted = e && (e.name === 'AbortError' || /abort/i.test(e.message));
+      return {
+        t: started, ok: false, ms: Date.now() - started, status: 0,
+        err: aborted ? '逾時' : '無法連線' + (e && e.message ? '（請檢查網路、DNS 或憑證）' : '')
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function summary(m) {
+    const all = history[m.id] || [];
+    let firstRaw = 0;                                   // 統計（agg）都排在最前面；其餘判斷只看逐筆紀錄
+    while (firstRaw < all.length && all[firstRaw].agg) firstRaw++;
+    const h = firstRaw ? all.slice(firstRaw) : all;
+    const since = Date.now() - HOUR;
+    const hour = h.filter(r => r.t >= since);
+    const fails = hour.filter(r => !r.ok).length;
+    const okOnes = hour.filter(r => r.ok);
+    let level = 'unknown';
+    if (!m.enabled) level = 'paused';
+    else if (hour.length) {
+      level = fails > Number(m.redAbove ?? DEFAULTS.redAbove) ? 'red'
+        : fails >= Number(m.yellowFrom ?? DEFAULTS.yellowFrom) ? 'yellow'
+        : 'green';
+    }
+    const last = h[h.length - 1] || null;
+    const stale = !last || Date.now() - last.t > Math.max(120000, (m.intervalSec + m.timeoutSec) * 2000);
+    let streak = 0;
+    for (let i = h.length - 1; i >= 0 && last && h[i].ok === last.ok; i--) streak++;
+    const current = !m.enabled ? 'paused' : stale ? 'unknown' : last.ok ? 'green' : streak >= (m.failStreak || 2) ? 'red' : 'yellow';
+    const sorted = okOnes.map(r => r.ms).sort((a,b) => a-b);
+    const periods = [1,7,30].map(days => {
+      const from = Date.now() - days * 86400e3;
+      const rows = h.filter(r => r.t >= from), good = rows.filter(r => r.ok);
+      let samples = rows.length, goodCount = good.length;
+      const items = good.map(r => ({ v: r.ms, w: 1 }));
+      for (let i = 0; i < firstRaw; i++) {              // 逐筆紀錄之前的每小時統計
+        const a = all[i];
+        if (a.t + HOUR <= from) continue;               // 整個小時都在期間之外
+        samples += a.n; goodCount += a.g;
+        for (const v of a.lat) items.push({ v, w: a.g / a.lat.length });
+      }
+      return { days, samples, successRate: samples ? Math.round(goodCount / samples * 1000) / 10 : null, p95: weightedP95(items) };
+    });
+    return {
+      id: m.id, name: m.name, system: m.system || UNGROUPED, host: safeUrl(m.url), method: m.method || 'GET',
+      enabled: !!m.enabled, level, current, stale, streak, periods, favorite: !!m.favorite, p95Ms: sorted.length ? sorted[Math.ceil(sorted.length * .95)-1] : null, timeline: h.slice(-200).filter(r => !r.ok).map(r => ({ t: r.t, err: r.err })), fails, checks: hour.length,
+      yellowFrom: Number(m.yellowFrom ?? DEFAULTS.yellowFrom),
+      redAbove: Number(m.redAbove ?? DEFAULTS.redAbove),
+      intervalSec: Number(m.intervalSec) || DEFAULTS.intervalSec,
+      uptime: hour.length ? Math.round(okOnes.length / hour.length * 1000) / 10 : null,
+      avgMs: okOnes.length ? Math.round(okOnes.reduce((s, r) => s + r.ms, 0) / okOnes.length) : null,
+      last,
+      recent: h.slice(-30).map(r => ({ ok: r.ok, ms: r.ms, t: r.t, err: r.err }))
+    };
+  }
+
+  const summaries = () => list.map(summary);
+
+  function check(m) {
+    if (inFlight.has(m.id)) return inFlight.get(m.id);
+    const task = (async () => {
+      const rec = await runCheck(m, decrypt(m.headersEnc));
+      if (!list.includes(m)) return rec;
+      (history[m.id] = history[m.id] || []).push(rec);
+      dirty = true; trimSoon();
+      const s = summary(m);
+      if (s.current === 'red' && !incidents[m.id]) {
+        incidents[m.id] = true;
+        notify('🔴 API 異常', `${m.system || UNGROUPED} / ${m.name}：連續異常 ${s.streak} 次（${rec.err}）`, m.system || UNGROUPED);
+      }
+      if (incidents[m.id] && rec.ok && s.streak >= (m.recoverStreak || 2)) {
+        incidents[m.id] = false;
+        notify('🟢 API 恢復正常', `${m.system || UNGROUPED} / ${m.name}：連續成功 ${s.streak} 次`, m.system || UNGROUPED);
+      }
+      lastLevel[m.id] = s.level;
+      onChange(summaries()); return rec;
+    })().finally(() => inFlight.delete(m.id));
+    inFlight.set(m.id, task); return task;
+  }
+
+  // ---------- 排程 ----------
+  function schedule(m, delay = 0) {
+    clearTimeout(timers[m.id]);
+    if (!m.enabled) return;
+    timers[m.id] = setTimeout(async function tick() {
+      const cur = list.find(x => x.id === m.id);
+      if (!cur || !cur.enabled) return;
+      try { await check(cur); } catch (e) { console.error(e); }
+      if (list.find(x => x.id === m.id) === cur && cur.enabled) {
+        timers[m.id] = setTimeout(tick, Math.max(10, Number(cur.intervalSec) || DEFAULTS.intervalSec) * 1000);
+      }
+    }, delay);
+  }
+
+  function start() {
+    load();
+    list.forEach((m, i) => schedule(m, 800 + i * 400)); // 錯開，避免一次全部打出去
+    setInterval(() => { try { saveHistory(); } catch (e) { console.error(e.message); } }, SAVE_EVERY_MS);
+    app.on('before-quit', saveHistory);
+  }
+
+  // ---------- 給設定視窗 ----------
+  const publicMonitor = m => ({
+    id: m.id, name: m.name, system: m.system || UNGROUPED, url: m.url, method: m.method || 'GET', body: m.body || '',
+    intervalSec: m.intervalSec, timeoutSec: m.timeoutSec, expectStatus: m.expectStatus,
+    expectText: m.expectText || '', slowMs: m.slowMs || 0,
+    yellowFrom: m.yellowFrom, redAbove: m.redAbove, enabled: !!m.enabled,
+    sessionOnly: !!m.sessionOnly, favorite: !!m.favorite, failStreak: m.failStreak || 2, recoverStreak: m.recoverStreak || 2, headersSet: !!m.headersEnc
+  });
+
+  function clean(input, old = {}) {
+    const n = (v, d, min = 0) => { const x = Number(v); return Number.isFinite(x) && x >= min ? x : d; };
+    let url = String(input.url || '').trim();
+    if (/^[a-z][a-z\d+.-]*:/i.test(url) && !/^https?:\/\//i.test(url)) throw new Error('只接受 HTTP / HTTPS 網址');
+    if (url && !/^https?:\/\//i.test(url)) url = 'https://' + url;
+    try { if (!['http:', 'https:'].includes(new URL(url).protocol)) throw new Error(); } catch { throw new Error('網址格式不正確，只接受 HTTP / HTTPS'); }
+    if (input.expectStatus && !/^\d{3}(-\d{3})?(\s*,\s*\d{3}(-\d{3})?)*$/.test(String(input.expectStatus))) throw new Error('狀態碼格式不正確');
+    if (Number(input.yellowFrom) > Number(input.redAbove) && Number(input.redAbove) > 0) throw new Error('黃燈門檻不可大於紅燈門檻');
+    const m = {
+      ...old,
+      name: String(input.name || '').trim().slice(0, 40) || safeUrl(url),
+      system: String(input.system || '').trim().slice(0, 30) || UNGROUPED,
+      url,
+      method: ['GET', 'POST', 'HEAD', 'PUT'].includes(String(input.method).toUpperCase()) ? String(input.method).toUpperCase() : 'GET',
+      body: String(input.body || ''),
+      intervalSec: n(input.intervalSec, DEFAULTS.intervalSec, 10),
+      timeoutSec: n(input.timeoutSec, DEFAULTS.timeoutSec, 1),
+      expectStatus: String(input.expectStatus || DEFAULTS.expectStatus).trim(),
+      expectText: String(input.expectText || ''),
+      slowMs: n(input.slowMs, 0),
+      yellowFrom: n(input.yellowFrom, DEFAULTS.yellowFrom, 1),
+      redAbove: n(input.redAbove, DEFAULTS.redAbove, 0),
+      sessionOnly: input.sessionOnly === undefined ? !!old.sessionOnly : !!input.sessionOnly,
+      favorite: input.favorite === undefined ? !!old.favorite : !!input.favorite,
+      failStreak: Math.max(1, Math.min(20, Math.round(Number(input.failStreak) || 2))), recoverStreak: Math.max(1, Math.min(20, Math.round(Number(input.recoverStreak) || 2))),
+      enabled: input.enabled === undefined ? old.enabled !== false : !!input.enabled
+    };
+    // 標頭可能含 Token：null = 不變、'' = 清除
+    if (input.headers === '') delete m.headersEnc;
+    else if (typeof input.headers === 'string') m.headersEnc = encrypt(input.headers, m.sessionOnly);
+    return m;
+  }
+
+  function registerIpc(ipcMain) {
+    const original = ipcMain;
+    ipcMain = { handle(name, fn) {
+      original.handle(name, (...args) => {
+        if (!['monitors:save','monitors:remove','monitors:toggle','monitors:move'].includes(name)) return fn(...args);
+        const before = structuredClone(list), beforeHistory = { ...history };
+        try { return fn(...args); }
+        catch (e) { list = before; history = beforeHistory; list.forEach(m => schedule(m, 1000)); throw e; }
+      });
+    } };
+    ipcMain.handle('monitors:get', () => ({ monitors: list.map(publicMonitor), summaries: summaries() }));
+
+    ipcMain.handle('monitors:save', (_, input) => {
+      const i = list.findIndex(m => m.id === input.id);
+      const m = clean(input, i >= 0 ? list[i] : { id: crypto.randomUUID().slice(0, 8) });
+      if (i >= 0) {
+        if (list[i].url !== m.url || list[i].method !== m.method) delete history[m.id]; // 換了目標就重新統計
+        list[i] = m;
+      } else {
+        list.push(m);
+      }
+      saveList();
+      schedule(m, 300);
+      onChange(summaries());
+      return publicMonitor(m);
+    });
+
+    ipcMain.handle('monitors:remove', (_, id) => {
+      list = list.filter(m => m.id !== id);
+      clearTimeout(timers[id]); delete timers[id]; delete history[id]; delete lastLevel[id];
+      dirty = true; saveList(); onChange(summaries());
+      return true;
+    });
+
+    ipcMain.handle('monitors:toggle', (_, id) => {
+      const m = list.find(x => x.id === id);
+      if (!m) return false;
+      m.enabled = !m.enabled;
+      saveList(); schedule(m, 300); onChange(summaries());
+      return m.enabled;
+    });
+
+    ipcMain.handle('monitors:move', (_, id, dir) => {
+      const i = list.findIndex(x => x.id === id), j = i + (dir < 0 ? -1 : 1);
+      if (i < 0 || j < 0 || j >= list.length) return false;
+      [list[i], list[j]] = [list[j], list[i]];
+      saveList(); onChange(summaries());
+      return true;
+    });
+
+    // 立即檢查一個已存在的項目（會計入統計）
+    ipcMain.handle('monitors:checkNow', async (_, id) => {
+      const m = list.find(x => x.id === id);
+      return m ? check(m) : null;
+    });
+
+    // 測試尚未儲存的設定（不計入統計）
+    ipcMain.handle('monitors:test', async (_, input) => {
+      const old = list.find(m => m.id === input.id);
+      const m = clean(input, old || {});
+      const headers = typeof input.headers === 'string' ? input.headers : decrypt(m.headersEnc);
+      return runCheck(m, headers);
+    });
+  }
+
+  return { exportConfig: () => list.map(m => ({ ...publicMonitor(m), url: new URL(m.url).origin + new URL(m.url).pathname, body: '', headersSet: false, enabled: false, sessionOnly: false })),
+    prepareImport: entries => serialize([...list, ...entries.map(input => clean({ ...input, enabled: false, sessionOnly: false, headers: '', body: '' }, { id: crypto.randomUUID().slice(0,8) }))]),
+    reload: () => { Object.values(timers).forEach(clearTimeout); load(); list.forEach((m,i) => schedule(m, 800+i*400)); onChange(summaries()); },
+    start, summaries, registerIpc, statusOk, parseHeaders, safeUrl, _check: check, _list: () => list };
+};
