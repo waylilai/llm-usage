@@ -30,6 +30,12 @@ async function scenario({fail=false,search='',protocol='http:',usage=[]}={}){
     assert.equal(out[6].level,'paused');assert.equal(out[7].level,'red');                            // 暫停、資料過期（unknown）：原樣
     assert.equal(input[0].level,'red');assert.equal(C.settleLevels(null).length,0);                  // 不改動原始資料；壞資料不丟錯
     console.log('✓ settleLevels: an API that succeeded twice in a row returns to green; everything else keeps its hourly level');
+    // 每個顯示「1 小時燈號」的地方都要走同一個判斷；dashboard 要看原始的 1 小時燈號，不能用
+    const read=f=>fs.readFileSync(require.resolve('./'+f),'utf8');
+    for(const f of ['web/api-side.js','web/island/island.js','widget/monitors.js','widget/widget.js'])assert(read(f).includes('settleLevels'),f+' 要用 settleLevels');
+    assert(!read('web/dashboard.js').includes('settleLevels'),'dashboard 要看原始的 1 小時燈號');
+    const html=read('widget/monitors.html');assert(html.indexOf('../web/common.js')>0&&html.indexOf('../web/config.js')<html.indexOf('../web/common.js')&&html.indexOf('../web/common.js')<html.indexOf('monitors.js"'),'監控視窗要先載入 config.js、common.js');
+    console.log('✓ every hourly-level light (web cards, 3D island, desktop monitor window, widget filter) uses settleLevels; the dashboard keeps raw levels');
   }
   console.log('Connection checks passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

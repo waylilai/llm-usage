@@ -236,6 +236,7 @@
     strip.hidden = false;
     strip.onclick = () => api.openMonitors();
     renderMonitors = list => {
+      list = C.settleLevels(list);        // 已恢復的 API（連續成功 2 次）不算異常，「只看異常」也不再列出它
       if(currentProfile?.system) list = list.filter(m => String(m.system).toLowerCase() === currentProfile.system.toLowerCase());
       if(currentProfile?.filter === 'favorite') list = list.filter(m => m.favorite);
       if(currentProfile?.filter === 'bad') list = list.filter(m => ['red','yellow'].includes(m.current || m.level) || ['red','yellow'].includes(m.level));

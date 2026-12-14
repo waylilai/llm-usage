@@ -30,9 +30,13 @@
     return s < 60 ? `${s} 秒前` : s < 3600 ? `${Math.round(s / 60)} 分鐘前` : `${Math.round(s / 3600)} 小時前`;
   };
 
+  // 燈點和群組計數用「恢復後」的燈號：API 連續成功 2 次就回到綠燈，不用等 1 小時（判斷在 web/common.js，網頁版也用同一個）
+  // 原本的 1 小時燈號留在 hourLevel，下面「一小時健康度」那行照實顯示
+  const settle = list => (window.UsageCommon && window.UsageCommon.settleLevels ? window.UsageCommon.settleLevels(list) : list);
+
   async function load() {
     const r = await M.get();
-    monitors = r.monitors; summaries = r.summaries;
+    monitors = r.monitors; summaries = settle(r.summaries);
     render();
   }
 
@@ -67,7 +71,7 @@
         `<i class="${r.ok ? '' : 'bad'}" style="height:${r.ok ? Math.max(4, Math.min(16, 4 + r.ms / 80)) : 16}px" title="${esc(r.ok ? r.ms + ' ms' : r.err)}"></i>`).join('');
       return `
         <div class="acct" data-id="${m.id}">
-          <span class="light ${s.level || 'unknown'}" title="${LEVEL_TEXT[s.level] || ''}"></span>
+          <span class="light ${s.level || 'unknown'}" title="${LEVEL_TEXT[s.level] || ''}${s.hourLevel ? '（已恢復）' : ''}"></span>
           <div>
             <div class="name">${esc(m.name)}<span class="badge">${esc(m.method)}</span></div>
             <div class="meta">${esc(s.host || m.url)}</div>
@@ -78,7 +82,7 @@
               <span>上次檢查 <b>${ago(s.last && s.last.t)}</b></span>
             </div>
             ${s.last && !s.last.ok ? `<div class="err">最近一次：${esc(s.last.err)}</div>` : ''}
-            <div>目前：${LEVEL_TEXT[s.current] || '等待'} · 一小時健康度：${LEVEL_TEXT[s.level] || '等待'}${s.stale ? ' · 資料過期' : ''}</div><details><summary>長期統計與故障時間軸</summary>${(s.periods || []).map(p => `<p>${p.days} 天：${p.samples} 次，成功 ${p.successRate ?? '—'}%，P95 ${p.p95 ?? '—'} ms</p>`).join('')}<p>統計為有執行檢查期間的樣本，程式關閉期間不計入。</p>${(s.timeline || []).slice(-20).reverse().map(r => `<div>${new Date(r.t).toLocaleString()} ${esc(r.err)}</div>`).join('')}</details><div class="bars">${bars}</div>
+            <div>目前：${LEVEL_TEXT[s.current] || '等待'} · 一小時健康度：${LEVEL_TEXT[s.hourLevel || s.level] || '等待'}${s.hourLevel ? '（已恢復）' : ''}${s.stale ? ' · 資料過期' : ''}</div><details><summary>長期統計與故障時間軸</summary>${(s.periods || []).map(p => `<p>${p.days} 天：${p.samples} 次，成功 ${p.successRate ?? '—'}%，P95 ${p.p95 ?? '—'} ms</p>`).join('')}<p>統計為有執行檢查期間的樣本，程式關閉期間不計入。</p>${(s.timeline || []).slice(-20).reverse().map(r => `<div>${new Date(r.t).toLocaleString()} ${esc(r.err)}</div>`).join('')}</details><div class="bars">${bars}</div>
           </div>
           <div class="btns">
             <button class="primary" data-act="check">立即檢查</button>
@@ -210,7 +214,7 @@
   $('#btnAdd').onclick = () => openEditor(null);
 
   // ---------- 即時更新 ----------
-  U.onMonitors(list => { summaries = list; if (monitors.length === list.length) render(); else load(); });
+  U.onMonitors(list => { summaries = settle(list); if (monitors.length === list.length) render(); else load(); });
   window.addEventListener('monitors-config-changed', load);
   setInterval(render, 15000); // 讓「幾秒前」保持正確
   M.onFocus(id => {
