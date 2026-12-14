@@ -1338,7 +1338,16 @@ async function main() {
     dirty = true;
   }
 
+  // 3D 島用的燈號。monitors 的 level 是「最近 1 小時的失敗次數」算的：API 已經恢復，舊的失敗還要等滑出 1 小時才會消失，
+  // 主機會一直冒煙、著火，居民一直驚慌。所以 API 連續成功 RECOVER_STREAK 次（和「恢復正常」通知同一個標準）就當作正常。
+  // current／streak 看的是最新幾次檢查，沒有這兩個欄位（示範資料）就維持原本的 level。
+  // 1 小時異常次數（fails）照舊顯示在卡片上；api-side 的燈號不受影響。
+  const RECOVER_STREAK = 2;
+  const recovered = m => (m.level === 'red' || m.level === 'yellow') && m.current === 'green' && (m.streak || 0) >= RECOVER_STREAK;
+  const withAnimLevel = list => list.map(m => recovered(m) ? { ...m, level: 'green', hourLevel: m.level } : m);
+
   function update(list) {
+    list = withAnimLevel(list);
     data = list;
     const key = JSON.stringify(groupData(list).map(g => [g.name, g.apis.map(m => m.id)]));
     if (key !== structureKey) {

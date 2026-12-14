@@ -1335,13 +1335,16 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
   };
   // 等你回應時頭上的圓形徽章：等你批准＝琥珀色「!」、等你回答＝粉紅色「?」（所有機器人共用兩張貼圖）
   function waitBadge(color, ch) {
-    const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    const cv = document.createElement('canvas'); cv.width = cv.height = 128;           // 解析度加倍：放大後邊緣仍然清楚
     const g = cv.getContext('2d');
-    g.fillStyle = color; g.beginPath(); g.arc(32, 32, 29, 0, 7); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 4; g.stroke();
-    g.fillStyle = '#fff'; g.font = '800 42px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(ch, 32, 35);
+    g.shadowColor = color; g.shadowBlur = 14;                                           // 外圈發光
+    g.fillStyle = color; g.beginPath(); g.arc(64, 64, 52, 0, 7); g.fill();
+    g.shadowBlur = 0; g.strokeStyle = '#fff'; g.lineWidth = 8; g.stroke();
+    g.fillStyle = '#fff'; g.font = '900 78px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(ch, 64, 70);
     return new THREE.CanvasTexture(cv);
   }
   const BADGE_APPROVE = waitBadge('#f59e0b', '!'), BADGE_ANSWER = waitBadge('#ec4899', '?');
+  const BANG_SIZE = 0.56, BANG_Y = 1.2;      // 等你回應的徽章：大小與高度（以前 0.34、1.05）
   // 每個專案一個代表色（標籤上的小圓點）：預設由名稱算出來，可在 AI 員工卡片上自己改，存在這個瀏覽器
   const PROJ_KEY = 'llm-proj-colors';
   const projStore = () => { try { return JSON.parse(localStorage.getItem(PROJ_KEY) || '{}') || {}; } catch { return {}; } };
@@ -1439,16 +1442,17 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     sayEl.style.setProperty('--rc', pl.color);
     sayEl.innerHTML = '<b></b><span></span>';
     const sayObj = new CSS2DObject(sayEl);
-    sayObj.position.set(0, 0.86, 0);
+    sayObj.position.set(0, 1.62, 0);                 // 在徽章上方，不蓋住徽章
     sayObj.visible = false;
     root.add(sayObj);
     // 等你回應的信標：一道由下往上的琥珀色光柱＋懸浮驚嘆號，遠處也一眼看到哪台在等
     const beacon = new THREE.Group();
-    const beamMat = new THREE.MeshBasicMaterial({ color: '#fbbf24', transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending });
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.16, 2.6, 14, 1, true), beamMat);
-    beam.position.y = 1.3; beacon.add(beam);
+    // 一般混合（不是加亮混合）：加亮混合疊在白天的亮色地面上幾乎看不出來
+    const beamMat = new THREE.MeshBasicMaterial({ color: '#fbbf24', transparent: true, opacity: 0.4, depthWrite: false });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.24, 3.4, 16, 1, true), beamMat);   // 比以前更粗更高
+    beam.position.y = 1.7; beacon.add(beam);
     const bangMat = new THREE.SpriteMaterial({ map: BADGE_APPROVE, transparent: true, depthTest: false });
-    const bangSp = new THREE.Sprite(bangMat); bangSp.scale.set(0.34, 0.34, 1); bangSp.position.y = 1.05; bangSp.renderOrder = 20; beacon.add(bangSp);
+    const bangSp = new THREE.Sprite(bangMat); bangSp.scale.set(BANG_SIZE, BANG_SIZE, 1); bangSp.position.y = BANG_Y; bangSp.renderOrder = 20; beacon.add(bangSp);
     beacon.visible = false; root.add(beacon);
     // 舉起來的手：等你回應時出現在機器人側邊，往上舉並左右揮動。場景機器人自己有手會舉（raisesHand）就不加
     let hand = null;
@@ -1485,11 +1489,14 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
   }
   const hubDoor = out => out.set(hubGroup.position.x, TOP + HOVER, hubGroup.position.z + 0.95);
 
-  function botSay(b, text, time) {
+  // 機器人自己的提醒氣泡（只有「等你回應」會用）：進入等待時顯示 10 秒，還在等就每 30 秒再提醒一次（6 秒）
+  const waitText = a => a.wait === 'answer' ? `「${a.project}」有問題要問你，請回答 🙋` : `「${a.project}」在等你批准 🖐️`;
+  function botSay(b, text, time, answer = false, dur = 10) {
     b.sayEl.querySelector('b').textContent = b.pl.name;
     b.sayEl.querySelector('span').textContent = text;
+    b.sayEl.classList.toggle('answer', !!answer);
     b.sayEl.classList.remove('show'); void b.sayEl.offsetWidth; b.sayEl.classList.add('show');
-    b.sayUntil = time + 4.5;
+    b.sayUntil = time + dur;
   }
 
   function removeBot(b) {
@@ -1594,7 +1601,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     const isl = b.sys && islands.get(b.sys);
     const settled = performance.now() - b.born > 3000;
     const ask = a.wait === 'answer';
-    if (st === 'waiting') botSay(b, ask ? `「${a.project}」有問題要問你，請回答 🙋` : `「${a.project}」在等你批准 🖐️`, time);
+    if (st === 'waiting') { botSay(b, waitText(a), time, ask); b.nextRemind = time + 30; }
     if (!isl || !settled) return;
     const pick = role => isl.chars.find(c => c.role === role && !c.duty) || isl.chars.find(c => !c.duty) || isl.chars[0];
     if (prev == null) { const c = pick('PM'); if (c) say(c, isl, `歡迎 ${b.pl.name}！來幫「${a.project}」嗎？`, time); }
@@ -1630,8 +1637,9 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
       if (moving) {
         b.body.position.y = Math.sin(time * 2.6 + b.phase) * 0.025 + (a.state === 'waiting' ? Math.abs(Math.sin(time * 7)) * 0.05 : 0);
         b.body.rotation.z = busy ? Math.sin(time * 9 + b.phase) * 0.06 : 0;
-        b.ring.scale.setScalar(1 + Math.sin(time * 6 + b.phase) * 0.12);
-        b.ringMat.opacity = a.state === 'idle' ? 0.25 : 0.75;
+        // 等你回應：腳下光環放大、全亮、跳動（顏色在下面跟著「批准／回答」換）
+        b.ring.scale.setScalar(a.state === 'waiting' ? 1.7 + Math.abs(Math.sin(time * 4 + b.phase)) * 0.5 : 1 + Math.sin(time * 6 + b.phase) * 0.12);
+        b.ringMat.opacity = a.state === 'idle' ? 0.25 : a.state === 'waiting' ? 1 : 0.75;
         const tc = a.state === 'working' && !b.leaving ? (TOOL_COLOR[a.kind] || '') : '';
         if (tc !== (b.toolColor || '')) {          // 換工具類別才動材質，不是每幀
           b.toolColor = tc; b.ringMat.color.set(tc || b.pl.eye);
@@ -1664,19 +1672,24 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
         if (b.hand.visible !== isWait) b.hand.visible = isWait;
         if (isWait && moving) b.hand.rotation.z = -0.2 + Math.sin(time * 9 + b.phase) * 0.4;
       }
-      if (isWait && b.waitKind !== stKey) {           // 光柱與驚嘆號換成這種等待的顏色
+      if (isWait && b.waitKind !== stKey) {           // 光柱、驚嘆號、腳下光環換成這種等待的顏色
         b.waitKind = stKey;
         b.beamMat.color.set(answer ? '#f472b6' : '#fbbf24');
+        b.ringMat.color.set(answer ? '#f472b6' : '#fbbf24');
         b.bangMat.map = answer ? BADGE_ANSWER : BADGE_APPROVE; b.bangMat.needsUpdate = true;
+      } else if (!isWait && b.waitKind) {             // 不等了：光環顏色還原，提醒計時清掉
+        b.waitKind = null; b.nextRemind = null;
+        b.ringMat.color.set(b.toolColor || b.pl.eye);
       }
+      if (isWait && moving && b.nextRemind != null && time > b.nextRemind) { botSay(b, waitText(a), time, answer, 6); b.nextRemind = time + 30; }
       if (isWait) {
         const s = 1 + Math.sin(time * 6) * 0.18;
-        b.bangSp.position.y = 1.05 + Math.abs(Math.sin(time * 4)) * 0.12;
-        b.bangSp.scale.set(0.34 * s, 0.34 * s, 1);
-        b.beamMat.opacity = 0.26 + Math.sin(time * 5) * 0.1;
+        b.bangSp.position.y = BANG_Y + Math.abs(Math.sin(time * 4)) * 0.14;
+        b.bangSp.scale.set(BANG_SIZE * s, BANG_SIZE * s, 1);
+        b.beamMat.opacity = 0.4 + Math.sin(time * 5) * 0.12;
         b.beacon.scale.setScalar(THREE.MathUtils.clamp(dist / 20, 1, 1.7) > 1 ? 1 / Math.min(1.7, Math.max(1, dist / 20)) : 1);   // root 會依距離放大，信標抵銷以免過粗
       }
-      const showing = time < b.sayUntil && dist < 60;
+      const showing = time < b.sayUntil && (dist < 60 || isWait);       // 等你回應的提醒，遠處也看得到
       if (!showing && b.sayEl.classList.contains('show')) b.sayEl.classList.remove('show');
       b.sayObj.visible = showing;
       reactions(b, time);
