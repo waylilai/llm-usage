@@ -53,7 +53,7 @@
           <span data-ago="${m.last ? m.last.t : ''}">${ago(m.last && m.last.t)}</span>
         </div>
         ${showErr ? `<div class="api-err">最近一次：${C.esc(m.last.err)}</div>` : ''}
-        <div class="api-rule">目前：${(LEVEL[m.current] || LEVEL.unknown).text}${m.stale ? "（資料過期）" : ""} · P95 ${m.p95Ms ?? "—"} ms<br>🟡 ≥ ${m.yellowFrom} 次　🔴 &gt; ${m.redAbove} 次</div>
+        <div class="api-rule">目前：${(LEVEL[m.current] || LEVEL.unknown).text}${m.stale ? "（資料過期）" : ""}${m.hourLevel ? "（已恢復，1 小時內曾有異常）" : ""} · P95 ${m.p95Ms ?? "—"} ms<br>🟡 ≥ ${m.yellowFrom} 次　🔴 &gt; ${m.redAbove} 次</div>
       </div>`;
   }
 
@@ -111,9 +111,10 @@
 
   C.connectMonitors((list, m) => {
     mode = m;
-    data = Array.isArray(list) ? list : [];
+    const raw = Array.isArray(list) ? list : [];
+    data = C.settleLevels(raw);            // 這裡的燈號用「恢復後」的：API 連續成功 2 次就回到綠燈，不用等 1 小時
     render();
-    window.__monitorsData = { list: data, mode };
+    window.__monitorsData = { list: raw, mode };   // 事件給 dashboard（要看 1 小時燈號）和 3D 島（自己再套同一個判斷）用原始資料
     window.dispatchEvent(new CustomEvent('monitors-data', { detail: window.__monitorsData }));
   });
 })();

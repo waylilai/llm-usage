@@ -160,8 +160,18 @@
     onData(cfg.demoMonitors ? cfg.demoMonitors() : [], 'demo');
   }
 
+  // ---------- API 恢復後的燈號 ----------
+  // monitors 的 level 是「最近 1 小時的失敗次數」算的：API 已經恢復，舊的失敗還要等滑出 1 小時才會消失，
+  // 燈號和 3D 島的動畫（冒煙、著火、居民驚慌）會一直停在異常。所以 API 連續成功 RECOVER_STREAK 次
+  // （和「恢復正常」通知同一個標準）就當作正常：level 改成 green，原本的燈號留在 hourLevel。
+  // current／streak 看的是最新幾次檢查；沒有這兩個欄位（示範資料）就維持原本的 level。
+  // 1 小時異常次數（fails）、成功率等統計不變。要看「1 小時燈號」的地方（dashboard）請用原始資料。
+  const RECOVER_STREAK = 2;
+  const recovered = m => !!m && (m.level === 'red' || m.level === 'yellow') && m.current === 'green' && (m.streak || 0) >= RECOVER_STREAK;
+  const settleLevels = list => (Array.isArray(list) ? list : []).map(m => recovered(m) ? { ...m, level: 'green', hourLevel: m.level } : m);
+
   window.UsageCommon = {
-    connectMonitors, connections, applySettings, fetchJSON,
+    connectMonitors, connections, applySettings, fetchJSON, settleLevels,
     esc, cfg, leftOf, levelOf, colorOf, countdown, startCountdowns, staleLimit,
     animateNumber, bottleneck, connect, refresh,
     getMode: () => mode, modeLabel

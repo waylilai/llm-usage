@@ -16,5 +16,20 @@ async function scenario({fail=false,search='',protocol='http:',usage=[]}={}){
   s.setFail(true);for(const poll of s.callbacks)await poll();assert.equal(s.data.length,1);assert(!s.C.connections.usage.online);console.log('✓ later failures retain cached data and explicitly mark source offline');
   s=await scenario({search:'?demo=1'});assert.equal(s.C.getMode(),'demo');assert(s.data[0][0].demo);assert(s.monitorData[0][0].demo);console.log('✓ explicit demo mode uses demo data for both sources');
   s=await scenario({protocol:'file:'});assert.equal(s.C.getMode(),'demo');console.log('✓ standalone HTML remains an explicit demonstration');
+  {  // API 恢復後的燈號：連續成功 2 次就回綠燈；其他情況維持原本的 level，也不改動傳進來的資料
+    const {C}=await scenario();
+    const mk=o=>({id:'x',level:'red',current:'green',streak:2,fails:3,...o});
+    const input=[mk(),mk({streak:1}),mk({current:'yellow',streak:1}),mk({level:'yellow'}),mk({level:'green'}),mk({current:undefined,streak:undefined}),mk({level:'paused',current:'paused'}),mk({current:'unknown'})];
+    const out=C.settleLevels(input);
+    assert.equal(out[0].level,'green');assert.equal(out[0].hourLevel,'red');assert.equal(out[0].fails,3);
+    assert.equal(out[1].level,'red');assert.equal(out[1].hourLevel,undefined);                       // 只成功 1 次：還不算恢復
+    assert.equal(out[2].level,'red');                                                                // 最新一次失敗：不算恢復
+    assert.equal(out[3].level,'green');assert.equal(out[3].hourLevel,'yellow');                      // 黃燈也一樣
+    assert.equal(out[4].level,'green');assert.equal('hourLevel' in out[4],false);                    // 本來就是綠燈：原樣
+    assert.equal(out[5].level,'red');                                                                // 示範資料沒有 current／streak：原樣
+    assert.equal(out[6].level,'paused');assert.equal(out[7].level,'red');                            // 暫停、資料過期（unknown）：原樣
+    assert.equal(input[0].level,'red');assert.equal(C.settleLevels(null).length,0);                  // 不改動原始資料；壞資料不丟錯
+    console.log('✓ settleLevels: an API that succeeded twice in a row returns to green; everything else keeps its hourly level');
+  }
   console.log('Connection checks passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
