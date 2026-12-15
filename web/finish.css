@@ -2,9 +2,9 @@
 body[class*="theme-"] {
   --text:#eff6f4; --muted:#b2c8c5; --glass:#152c30; --glass-border:#314a4c;
   --edge:clamp(10px,1.5vw,26px); --mint:#91e4cf; --panel:#193438;
-  background:#0c1c20; color:var(--text); font-variant-numeric:tabular-nums;
+  background:#101927; color:var(--text); font-variant-numeric:tabular-nums;
 }
-body[class*="theme-"] .backdrop { background:radial-gradient(ellipse at 20% 0%,#214440,transparent 55%); }
+body[class*="theme-"] .backdrop { background:radial-gradient(ellipse at 20% 0%,#253c56,transparent 68%); }
 body[class*="theme-"] .backdrop::before,body[class*="theme-"] .backdrop::after {display:none}
 body :is(.topbar,.dashboard-tools,.connection-banner,.workspace-control,.layout,.simple-view) {
   width:calc(100% - 2 * var(--edge)); margin:10px auto 0; min-width:0;
@@ -60,7 +60,40 @@ body .api-side,body .insights,body .tokens {padding:16px}
 .api-row .api-name small,.api-row-stat {font-size:12px}
 .api-row .api-name {min-width:0}
 .isle-card .api-goto {font-weight:700;color:var(--mint);padding:7px 12px}
-.ins-card,.tk-tot,.tk-list {border-color:var(--glass-border);background:#11292c}
+/* History and local usage share chart cards. */
+body :is(.insights,.tokens) {
+  --muted:#c4d3e6; --positive:#66e5c1; --warning:#ffd078; --critical:#ff909d;
+  background:#19283c;border-color:#384e68;color:#f5f9ff;
+}
+.ins-head {flex-wrap:wrap;row-gap:8px}
+.ins-charts,.tk-grid {grid-template-columns:repeat(auto-fill,minmax(min(100%,288px),1fr));gap:12px}
+.ins-card,.tk-tot,.tk-list,.ins-ev {background:#101e31;color:#f5f9ff;border-color:#354d69}
+.tk-tot {border-top-color:var(--sc)}
+.ins-card {padding:14px}
+.ins-card header,.ins-ev,.tk-list div {font-size:14px}
+.ins-card header {flex-wrap:wrap}
+.ins-card header span {flex:1 1 76px}
+.ins-card header em {font-size:17px;margin-left:auto}
+.ins-card p,.ins-card header span,.ins-ev time,.ins-ev span,.tk-tot span,.tk-tot small {color:var(--muted)}
+.ins-card p {font-size:14px;line-height:1.65}
+.tk-tot em {color:#f5f9ff}
+.tk-list div {border-color:#354d69}
+.ins-card svg {margin:10px 0}
+.ins-card svg .ax {fill:#c4d3e6;font-size:11px}
+.ins-card svg .grid {stroke:#405675}
+.ins-card svg .th {stroke:var(--warning);opacity:.65}
+.ins-card .ok,.ins-card svg .line.ok {color:var(--positive)}
+.ins-card .warn,.ins-card svg .line.warn,.ins-ev i {color:var(--warning)}
+.ins-card .bad,.ins-card svg .line.bad {color:var(--critical)}
+.ins-card svg path.line:is(.ok,.warn,.bad) {stroke:currentColor;stroke-width:2.4}
+.ins-card svg :is(path.area,circle.dot):is(.ok,.warn,.bad) {fill:currentColor}
+.ins-ev {grid-template-columns:96px minmax(0,1fr);overflow-wrap:anywhere;border-left-color:#8ea7c3}
+.ins-ev.good {border-left-color:var(--positive)}
+.ins-ev.warn {border-left-color:var(--warning)}
+.ins-ev.bad {border-left-color:var(--critical)}
+.ins-ev i {font-size:13px}
+.ins-charts + .ins-head {border-top:1px solid #384e68;padding-top:16px}
+@media(max-width:480px){.ins-ev {grid-template-columns:1fr;gap:3px}}
 .simple-view table {font-size:14px}
 .simple-view th {color:var(--mint);background:#10272a}
 .simple-view tbody tr:hover {background:#244349}
@@ -107,8 +140,9 @@ body .api-side,body .insights,body .tokens {padding:16px}
 .isle-card .api-row {margin:0;border-radius:10px}
 .isle-card .api-goto {margin-top:auto;align-self:flex-end}
 .isle-card.lv-r .isle-stats .num:not(.sm) {color:#ff8b82}
-.ins-range button,.ins-csv {background:#203c40;color:#dcecea;border:1px solid #416064}
-.ins-range button.on {background:#9ee2cf;color:#123834}
+.ins-range button,.ins-csv {background:#233a56;color:#e4eeff;border:1px solid #536e90;font-size:13px;padding:5px 10px}
+.ins-range button.on {background:#9bd6ff;border-color:#9bd6ff;color:#102640}
+.ins-range button:hover:not(.on),.ins-csv:hover {background:#345378;color:white}
 @container (max-width:620px){
   .isl-stage.distant .isl-pill:not(.sel) .name {display:none}
   .isl-stage.distant .isl-hub-name {display:none}
