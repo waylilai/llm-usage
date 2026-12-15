@@ -109,8 +109,8 @@ async function main() {
   // 解析度：低起步，確認這台機器跑得動才往上加（見下方 autoQuality）。
   // v1.18 反過來做——先給高解析度再等它降——結果一開始就卡，而且降檔要連續
   // 十幾幀才會發生，使用者早就感覺到頓了。
-  const PR_MAX = Math.min(devicePixelRatio, isMobile ? 1.5 : 2);
-  const PR_MIN = 1;
+  const PR_MAX = isMobile ? Math.min(1.5, Math.max(1, devicePixelRatio)) : Math.min(2, Math.max(1.5, devicePixelRatio));
+  let PR_MIN = 1;
   let pixelRatio = Math.min(devicePixelRatio, 1.25);
   let prCap = 2;        // 由畫質預設決定的上限
   renderer.setPixelRatio(pixelRatio);
@@ -1474,6 +1474,7 @@ async function main() {
       const n = l => apis.filter(m => m.level === l).length;
       isl.el.className = 'isl-pill ' + ({ red: 'r', yellow: 'y', green: 'g' }[lv] || '');
       isl.el.style.setProperty('--lc', col);
+      isl.el.dataset.extra = isl.hidden > 0 ? '+' + isl.hidden : '';
       isl.el.querySelector('.cnt').textContent = `${apis.length} API · 🟢${n('green')} 🟡${n('yellow')} 🔴${n('red')}${isl.hidden > 0 ? ` · +${isl.hidden} 未畫出` : ''}`;
       for (const [id, a] of isl.apis) {
         const m = byId.get(id);
@@ -1722,7 +1723,7 @@ async function main() {
 
   // ---------- 相機飛行 ----------
   let flight = null;
-  let camInit = false;
+  let camInit = false, overviewDistance = 0;
   const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
   // 卡片在左邊時把目標往左移（越近移越少），讓物件落在畫面右半邊
   const cardShift = offset => 1.5 * Math.min(1, offset.length() / 7.3);
@@ -1745,7 +1746,12 @@ async function main() {
     if (aspect < 1) d /= Math.max(0.55, aspect);
     else d *= 0.72;
     d = THREE.MathUtils.clamp(d, 12, 68);
-    const dir = new THREE.Vector3(0.24, 0.33, 0.87).normalize();
+    // A higher viewpoint separates the front and back rows in rectangular rooms.
+    const rect = SHAPE.type === 'rect';
+    const dir = rect ? new THREE.Vector3(0.21, 0.82, 0.88).normalize()
+                     : new THREE.Vector3(0.24, 0.48, 0.87).normalize();
+    if (rect) d = Math.max(12, d * (aspect > 1.35 ? 0.97 : 1));
+    overviewDistance = d;
     selected = null; refreshSelectionUI();
     controls.minPolarAngle = POLAR_MIN;
     const tgt = new THREE.Vector3(0, TOP, 0);
@@ -2054,7 +2060,10 @@ async function main() {
       // 光暈關閉時不走後製，渲染目標縮到最小，釋放顯示記憶體；開回光暈時再放大
       if (bloomPass && bloomPass.enabled) composer.setSize(w, h); else composer.setSize(1, 1);
     }
+    const refit = camInit && !selected && !flight && Math.abs(camera.aspect - w / h) > 0.001 &&
+      Math.abs(camera.position.distanceTo(controls.target) - overviewDistance) < 0.05;
     camera.aspect = w / h;
+    if (refit) overview(true);
     camera.updateProjectionMatrix();
     fireflyU.uScale.value = h * renderer.getPixelRatio() * 1.2;   // 光點大小跟著算圖解析度走
     dirty = true;
@@ -2068,14 +2077,15 @@ async function main() {
   // 這個場景每幀約 1300 次繪製呼叫（771 個靜態網格用了 347 個不同材質，無法合併，
   // 加上角色被材質拆成 9 個蒙皮網格）。要穩 60fps，最快的方式是關掉陰影與光暈。
   const PRESETS = {
-    fast:    { label: '流暢優先', shadow: false, bloom: false, crewCull: 28, prCap: 1.25 },
+    fast:    { label: '流暢優先', shadow: false, bloom: false, crewCull: 28, prCap: isMobile ? 1.25 : 1 },
     balance: { label: '平衡',     shadow: true,  bloom: false, crewCull: 46, prCap: 1.5 },
     pretty:  { label: '畫質優先', shadow: true,  bloom: true,  crewCull: 68, prCap: 2 }
   };
   let presetName = (() => {
-    // 沒有選過畫質的人預設「流暢優先」（關陰影、降解析度）；要更漂亮可按 🎚️ 切換，選擇會記住
-    try { return PRESETS[localStorage.getItem('island-preset')] ? localStorage.getItem('island-preset') : 'fast'; }
-    catch { return 'fast'; }
+    // Respect saved settings. New desktop sessions start with shadows and adaptive resolution.
+    const initial = isMobile ? 'fast' : 'balance';
+    try { const saved = localStorage.getItem('island-preset'); return Object.hasOwn(PRESETS, saved) ? saved : initial; }
+    catch { return initial; }
   })();
   function applyPreset(name) {
     const p = PRESETS[name] || PRESETS.balance;
@@ -2085,8 +2095,10 @@ async function main() {
     scene.traverse(o => { if (o.isMesh && o.material) o.material.needsUpdate = true; });
     if (composer && composer.passes[1]) composer.passes[1].enabled = p.bloom;
     life.setCrewCull && life.setCrewCull(p.crewCull);
-    if (pixelRatio > p.prCap) {
-      pixelRatio = p.prCap;
+    PR_MIN = name === "pretty" && !isMobile ? 1.25 : 1;
+    const target = Math.min(PR_MAX, p.prCap, name === 'pretty' ? 2 : name === 'balance' ? 1.25 : 1);
+    if (pixelRatio !== target) {
+      pixelRatio = target;
       renderer.setPixelRatio(pixelRatio);
       if (composer) composer.setPixelRatio(pixelRatio);
     }
@@ -2106,7 +2118,7 @@ async function main() {
     const line1 = perf.ms
       ? `${Math.round(1000 / perf.ms)} fps　${perf.ms.toFixed(1)} ms/幀`
       : '測量中…（轉動畫面幾秒）';
-    perfEl.textContent = `${line1}\n算圖解析度 ${perf.pr}×（上限 ${PR_MAX}）`;
+    perfEl.textContent = `${line1}\n算圖解析度 ${renderer.domElement.width} × ${renderer.domElement.height}（${pixelRatio}×，上限 ${Math.min(PR_MAX, prCap)}×）`;
   }
 
   const autoQuality = (() => {
@@ -2141,6 +2153,7 @@ async function main() {
       if (n < 10) return;               // 連續 10 幀評估一次
       const avg = acc / n;              // 平均每幀毫秒
       acc = 0; n = 0;
+      i = Math.max(0, steps().findIndex(v => v >= pixelRatio - 1e-6));
       perf.ms = avg; perf.pr = pixelRatio;
       // 降檔要敏感（卡了馬上救），升檔要保守（連續三次都很順才加）
       if (avg > 24) { good = 0; if (i > 0) apply(i - 1); }
@@ -2157,7 +2170,36 @@ async function main() {
   // 標籤避讓。原本在迴圈裡「改 class → 量尺寸 → 再改 class → 再量」，
   // 每量一次就逼瀏覽器重算一次版面（layout thrashing）。
   // 改成先一次把尺寸全部量完，再純用數字判斷，最後才一次寫回 class。
+  // Keep urgent prompts readable without scaling up every overlapping badge.
+  function arrangeBadges() {
+    if (stage.classList.contains('distant')) return;
+    const nodes = [...stage.querySelectorAll('.isl-bot, .isl-bot-say.show')];
+    if (!nodes.length) return;
+    const area = stage.getBoundingClientRect();
+    const boxes = [];
+    const badges = nodes.map(el => {
+      const r = el.getBoundingClientRect();
+      return { el, x: r.left - area.left - (el._shiftX || 0), y: r.top - area.top - (el._shiftY || 0),
+        w: r.width, h: r.height, priority: el.matches('.waiting') ? 0 : el.matches('.isl-bot-say') ? 1 : 2 };
+    }).sort((a,b) => a.priority - b.priority);
+    for (const {el,x,y,w,h} of badges) {
+      let dx = 0, dy = 0, placed = false;
+      if (w && h && x+w>0 && x<area.width && y+h>0 && y<area.height) {
+        const left = Math.max(3, Math.min(x, area.width - w - 4));
+        for (const offset of [0, -h-5, h+5, -2*h-10, 2*h+10]) {
+          const top = Math.max(3, Math.min(y+offset, area.height-h-4));
+          if (boxes.some(b => left < b.right+4 && left+w+4 > b.left && top < b.bottom+4 && top+h+4 > b.top)) continue;
+          boxes.push({left,top,right:left+w,bottom:top+h});
+          dx = Math.round(left-x); dy = Math.round(top-y); placed = true; break;
+        }
+      }
+      el._shiftX = dx; el._shiftY = dy;
+      el.style.translate = dx + 'px ' + dy + 'px';
+      el.style.visibility = placed ? '' : 'hidden';
+    }
+  }
   function declutter() {
+    arrangeBadges();
     if (!city) return;
     const pills = [...city.islands.values()].map(i => i.el).filter(el => el.isConnected)
       .sort((a, b) => (b.classList.contains('sel') - a.classList.contains('sel')));
@@ -2236,6 +2278,8 @@ async function main() {
     controls.update();
     // 拉遠時視角自動變俯視，才看得到周邊的陸地；霧也跟著距離調整
     const camDist = camera.position.distanceTo(controls.target);
+    const distant = camDist > 16 && !selected;
+    if (stage.classList.contains('distant') !== distant) stage.classList.toggle('distant', distant);
     // 拉遠時略為收斂成俯視才看得到周邊陸地，但保留比以前寬的範圍（遠處仍可到 60°）
     const wantMax = POLAR_MAX - THREE.MathUtils.degToRad(26) * THREE.MathUtils.smoothstep(camDist, 32, 170);
     if (Math.abs(controls.maxPolarAngle - wantMax) > 1e-4 && controls.minPolarAngle > 0.05) { controls.maxPolarAngle = wantMax; controls.update(); }

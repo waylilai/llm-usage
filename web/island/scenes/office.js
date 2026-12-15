@@ -60,7 +60,7 @@
   };
   const grassStripes = (g, s) => {                        // 草坪：割草條紋＋斑點（乘在草地綠上，128 灰＝不變）
     g.fillStyle = '#808080'; g.fillRect(0, 0, s, s);
-    for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? 'rgba(255,255,255,.035)' : 'rgba(0,0,0,.035)'; g.fillRect(0, i * s / 8, s, s / 8); }
+    for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? 'rgba(255,255,255,.012)' : 'rgba(0,0,0,.012)'; g.fillRect(0, i * s / 8, s, s / 8); }
     let seed = 7; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     for (let i = 0; i < 500; i++) { g.fillStyle = r() < 0.5 ? 'rgba(255,255,255,.09)' : 'rgba(0,0,0,.09)'; g.fillRect(r() * s, r() * s, 3, 3); }
   };
@@ -532,7 +532,7 @@
     minutes: 1000,
     world: {
       terrain: false, noFireflies: true, noBob: true, clouds: false,
-      ground: { day: '#86b45e', night: '#243a2c', deepDay: '#6f9a4e', deepNight: '#1a2a20' },
+      ground: { day: '#72968b', night: '#223b40', deepDay: '#51786f', deepNight: '#17292f' },
       groundTex: { scale: 0.12, draw: grassStripes },
       backdrop
     },
