@@ -65,7 +65,7 @@ app.whenReady().then(async()=>{
     });await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     w=await open(`http://127.0.0.1:${server.address().port}/?simple=1`,false);
     await check(w,"document.body.classList.contains('dashboard-simple') && document.querySelector('.simple-view').textContent.includes('Test Claude')");
-    await check(w,"document.querySelector('.simple-view').textContent.includes('Test System') && document.querySelector('#costSummary').textContent.includes('500')");
+    await check(w,"document.querySelector('.simple-view').textContent.includes('Test System')");
     await check(w,"window.UsageCommon.cfg.warnAt === 20 && window.UsageCommon.getMode() === 'server'");
     await check(w,"window.dispatchEvent(new CustomEvent('connection-state',{detail:{usage:{online:false,error:'test disconnect'}}})); !document.querySelector('.connection-banner').hidden && document.querySelector('.connection-banner').textContent.includes('中斷')");
     await check(w,"document.querySelector('[data-theme=rocket]').click(); document.body.classList.contains('theme-rocket')");await sleep(100);

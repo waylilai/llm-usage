@@ -1385,6 +1385,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
 
   // 專案資料夾名稱 → 島：先看 config 的 agentRules，再看名稱互相包含，都沒有就回 null（留在能量站）
   function islandFor(a) {
+    if (SCN && SCN.agentHome === 'hub') return null;     // 場景包要求 AI 員工一律留在監控室（不飛到各部門房間）
     const p = norm(a.project);
     if (!p) return null;
     for (const r of C.agentRules || []) if (r && r.match && islands.has(r.sys) && p.includes(norm(r.match))) return r.sys;
@@ -1478,6 +1479,14 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
   const perLap = () => Math.max(4, Math.floor(perimeter() / BOT_GAP));
   const dutyOff = () => 0.42 / perimeter();   // 代表上場的島民站在機器人旁邊約 0.42 的位置
   function slotPos(sys, k, out) {
+    // 場景包有控台座位（hub.seats）：能量站的機器人依抵達順序坐進座位；座位坐滿才沿用下面的步道排隊
+    if (!sys && SCN && SCN.hub && SCN.hub.seats && k < SCN.hub.seats.count) {
+      try {
+        const s = SCN.hub.seats.at(k);
+        out.set(hubGroup.position.x + s.x, TOP + HOVER, hubGroup.position.z + s.z);
+        return nearestT(s.x, s.z);
+      } catch (e) { console.warn('[場景] 座位設定失敗，改用步道排隊：', e); }
+    }
     const g = sys ? islands.get(sys).group : hubGroup;
     const PER_LAP = perLap();
     const lap = Math.floor(k / PER_LAP), i = k % PER_LAP;

@@ -26,8 +26,8 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
   // ---------- 掛鉤與檔案是否都接上了 ----------
   await check('場景包：掛鉤都在（浮島預設不變）、頁面載入所有場景檔、有切換按鈕與標題', () => {
     const island = read('web/island/island.js'), crew = read('web/island/crew.js'), html = read('web/index.html');
-    for (const need of ['applyScene', 'putApiBuilding', 'putCore', 'SCN.pad', 'SCN.hub', 'SCN.packet', 'padTex', 'uFlat', 'noBob', "data-act === 'scene'".replace("data-act", 'act')]) assert(island.includes(need), 'island.js 缺 ' + need);
-    for (const need of ['SCN.server', 'SCN.bot', 'faceTexture', 'linesFor', 'titleOf', 'setScene']) assert(crew.includes(need), 'crew.js 缺 ' + need);
+    for (const need of ['applyScene', 'putApiBuilding', 'putCore', 'SCN.pad', 'SCN.hub', 'SCN.packet', 'padTex', 'uFlat', 'noBob', "data-act === 'scene'".replace("data-act", 'act'), 'visibleApis', 'maxApis', 'HC.noTanks', 'HC.screens', 'o.tick', '後牆螢幕']) assert(island.includes(need), 'island.js 缺 ' + need);
+    for (const need of ['SCN.server', 'SCN.bot', 'faceTexture', 'linesFor', 'titleOf', 'setScene', 'agentHome', 'hub.seats']) assert(crew.includes(need), 'crew.js 缺 ' + need);
     for (const id of ['island', 'cafe', 'office', 'market', 'airport', 'park']) assert(html.includes(`island/scenes/${id}.js`), '頁面沒載入 ' + id);
     assert(html.includes('data-act="scene"') && html.includes('islBrandTitle') && html.includes('islBrandBlurb'));
   });
@@ -90,7 +90,7 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
   for (const [id, S] of Object.entries(scenes)) {
     if (id === 'island') {      // 預設浮島場景包：只換機器人，其餘沿用內建外觀
       await check('場景「浮島」：只換 AI 員工機器人（螢幕臉），每種狀態都能建出來；其餘沿用內建外觀', () => {
-        assert(S.bot && S.name && S.icon && !S.apiArch && !S.pad && !S.core && !S.hub, '浮島場景包只該有機器人');
+        assert(S.bot && S.name && S.icon && !S.apiArch && !S.pad && !S.core && !(S.hub && S.hub.body), '浮島場景包只該換機器人與監控室附加物');
         assert(S.world.terrain === true);
         botCheck(S);
       });
@@ -151,6 +151,14 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
       if (S.world && S.world.ground) for (const k of ['day', 'night']) assert(HEX.test(S.world.ground[k]), 'ground.' + k);
       if (S.world && S.world.groundTex) { assert(typeof S.world.groundTex.draw === 'function' && finite(S.world.groundTex.scale || 0.12)); S.world.groundTex.draw(fakeCtx(), 256); }
       const LY = S.layout;
+      if (LY && LY.maxApis != null) assert(Number.isInteger(LY.maxApis) && LY.maxApis >= 1 && LY.maxApis <= 15, 'layout.maxApis 要是 1～15 的整數');
+      assert(LY && LY.maxApis === 6, '每間房最多畫 6 支 API（layout.maxApis = 6）');
+      if (id === 'office') {   // AI 辦公室：前 6 個工位排成 2 排，造型至少 8 種
+        const r6 = LY.cells(6, hFor(S));
+        assert(r6.cells.length >= 6);
+        assert.equal(new Set(r6.cells.slice(0, 6).map(c => c[1])).size, 2, '前 6 個工位要排成 2 排');
+        assert(S.apiArch.length >= 8, '辦公室要有至少 8 種 API 造型（電腦＋商品）');
+      }
       if (LY) {   // 空間配置：間距、連線、攤位排列
         if (LY.spacing != null) assert(finite(LY.spacing) && LY.spacing >= 1 && LY.spacing <= 1.5, 'layout.spacing 要在 1.0～1.5');
         if (LY.links != null && LY.links !== false) { assert(HEX.test(LY.links.color) && finite(LY.links.lift) && finite(LY.links.radius) && LY.links.radius > 0 && LY.links.radius < 0.2, 'layout.links 不合法'); }
@@ -162,6 +170,15 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
           const pts = r.cells.slice(0, n); for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) assert(Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]) > r.size * 0.5, `攤位 ${i} 與 ${j} 重疊`);
         }
       }
+    });
+
+    await check(`場景「${S.name || id}」：LLM 監控室欄位（noTanks、screens、seats、agentHome）合法`, () => {
+      assert.equal(S.agentHome, 'hub'); assert.equal(S.hub.noTanks, true);
+      assert.equal(S.hub.screens.max, 4); assert.equal(S.hub.seats.count, 12);
+      const sh = hFor(S).SHAPE, hh = sh.type === 'rect' ? sh : { hx: 2.02 * ISLE * 0.86, hz: 2.02 * ISLE * 0.86 };
+      for (const n of [1, 2, 3, 4]) for (let i = 0; i < n; i++) { const s = S.hub.screens.at(i, n); assert([s.x, s.y, s.z, s.w, s.h, s.yaw].every(finite) && s.w > 0.2 && s.h > 0.2, `螢幕 ${i}/${n} 不合法`); assert(s.z <= -0.5, '額度螢幕要在後牆'); assert(Math.abs(s.x) + s.w / 2 <= hh.hx - 0.2, '額度螢幕超出地板'); }
+      const pts = []; for (let k = 0; k < 12; k++) { const p = S.hub.seats.at(k); assert([p.x, p.z, p.yaw].every(finite), `座位 ${k} 不合法`); assert(Math.abs(p.x) <= hh.hx - 0.2 && Math.abs(p.z) <= hh.hz - 0.2, `座位 ${k} 超出地板`); assert(p.z >= 0.5, `座位 ${k} 不能壓到櫃檯或後牆`); pts.push(p); }
+      for (let i = 0; i < 12; i++) for (let j = i + 1; j < 12; j++) assert(Math.hypot(pts[i].x - pts[j].x, pts[i].z - pts[j].z) >= 0.5, `座位 ${i} 與 ${j} 太近`);
     });
 
     await check(`場景「${S.name || id}」：地板貼圖、主機、AI 員工機器人（每種狀態）都能建出來`, () => {

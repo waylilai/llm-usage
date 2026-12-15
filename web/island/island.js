@@ -343,6 +343,36 @@ async function main() {
     : glowMat);
 
   // 零件收集器：只記錄 {kind, matrix, color}，最後合併成少量 draw call
+  // ---------- GLB 家具（Kenney Furniture Kit，CC0，見 island/assets/furniture/）：載入後每個材質變成一個「零件」，和內建零件一起合併 ----------
+  // 載入失敗（例如直接雙擊 HTML、檔案不在）時 furn 是空的，P.glb 回傳 false，場景包就畫原本的方塊版本
+  const furn = {};
+  const FURN_FILES = ['desk', 'deskCorner', 'chairDesk', 'chair', 'computerScreen', 'laptop', 'computerKeyboard', 'computerMouse', 'lampRoundTable', 'lampRoundFloor', 'lampSquareFloor', 'lampSquareTable', 'lampWall', 'pottedPlant', 'plantSmall1', 'plantSmall2', 'plantSmall3', 'books', 'bookcaseClosed', 'bookcaseClosedWide', 'bookcaseOpen', 'bookcaseOpenLow', 'rugRectangle', 'rugRound', 'loungeSofa', 'loungeSofaLong', 'loungeChair', 'loungeDesignSofa', 'tableCoffee', 'table', 'tableRound', 'cabinetTelevision', 'speaker', 'speakerSmall', 'radio', 'trashcan', 'sideTable', 'sideTableDrawers', 'coatRackStanding', 'benchCushion', 'stoolBar', 'stoolBarSquare', 'televisionModern'];
+  async function loadFurniture() {
+    try {
+      const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+      const loader = new GLTFLoader();
+      await Promise.all(FURN_FILES.map(async name => {
+        try {
+          const gltf = await loader.loadAsync('island/assets/furniture/' + name + '.glb');
+          gltf.scene.updateMatrixWorld(true);
+          const meshes = []; gltf.scene.traverse(o => { if (o.isMesh) meshes.push(o); });
+          const box = new THREE.Box3().setFromObject(gltf.scene), cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
+          const parts = meshes.map((m, i) => {
+            const g = m.geometry.clone().applyMatrix4(m.matrixWorld).translate(-cx, -box.min.y, -cz);   // 底面貼地、腳印置中
+            const n = g.index ? g.toNonIndexed() : g;
+            for (const an of Object.keys(n.attributes)) if (an !== 'position' && an !== 'normal') n.deleteAttribute(an);
+            const kind = 'glb:' + name + ':' + i; prepared[kind] = n;
+            const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+            return { kind, mat: mat.name || '', color: '#' + (mat.color ? mat.color.getHexString() : 'cccccc') };
+          });
+          furn[name] = { parts, size: [box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z] };
+        } catch (e) { /* 單一檔案失敗就略過，場景包會改畫方塊版本 */ }
+      }));
+      console.info('[家具] 載入 ' + Object.keys(furn).length + '/' + FURN_FILES.length + ' 個 GLB 模型');
+    } catch (e) { console.warn('[家具] GLB 家具載入失敗，改用方塊版本：', e); }
+  }
+  await loadFurniture();
+
   function makeKit(rnd) {
     const solid = [], buckets = {};      // buckets：發光通道名稱 → 零件
     const tmp = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
@@ -355,6 +385,14 @@ async function main() {
       if (!isGlow) solid.push({ kind, m, color });
       else (buckets[isGlow === true ? 'glow' : isGlow] ||= []).push({ kind, m, color });
     }
+    // P.glb(base, 名稱, [x, y, z], 縮放, 旋轉Y, 換色) → 有載入才畫並回傳 true。換色可以是 { 材質名: '#hex' }。模型正面朝 +z；原點在腳印中心、底面
+    put.glb = (base, name, p, s = 1, rotY = 0, tint) => {
+      const it = furn[name]; if (!it) return false;
+      const sc = Array.isArray(s) ? s : [s, s, s];
+      for (const pt of it.parts) put(base, pt.kind, p, sc, rotY, (tint && tint[pt.mat]) || pt.color);
+      return true;
+    };
+    put.glbSize = (name) => (furn[name] ? furn[name].size : null);
     function build() {
       const toGeo = (items, colored) => {
         if (!items.length) return null;
@@ -553,6 +591,12 @@ async function main() {
   function groupData(list) {
     const systems = [...new Set(list.map(sysOf))];
     return systems.map(name => ({ name, apis: list.filter(m => sysOf(m) === name) }));
+  }
+  // 場景包可以限制一座島最多畫幾支 API（layout.maxApis）。照資料原順序取前 N 支（順序固定，不隨燈號跳動）；
+  // 沒畫出來的仍然在背景監控，燈號與計數照樣算進去（applyStatus 用完整清單）。
+  function visibleApis(apis, cap) {
+    if (!Number.isInteger(cap) || cap < 1) return { shown: apis, hidden: 0 };
+    return { shown: apis.slice(0, cap), hidden: Math.max(0, apis.length - cap) };
   }
 
   function disposeCity() {
@@ -874,6 +918,7 @@ async function main() {
       kit.put(B, 'box', [0, 0.32, 0.795], [0.32, 0.32, 0.01], 0, '', 'teal');
     };
     if (HC.body) { try { HC.body(kit.put, B, H); } catch (e) { console.warn('[場景] 能量站外觀失敗，改用預設：', e); defaultHubBody(); } } else defaultHubBody();
+    if (HC.addon) { try { HC.addon(kit.put, B, H); } catch (e) { console.warn('[場景] 能量站附加物失敗，略過：', e); } }
     // 頂上的能量核心（玻璃柱＋旋轉光環）
     const coreMat = new THREE.MeshStandardMaterial({ color: HC.coreColor || '#7ff0dc', emissive: HC.coreEmissive || '#2fe3bf', emissiveIntensity: 1.0, transparent: true, opacity: 0.9, roughness: 0.1 });
     const coreY = HC.coreY ?? 1.68;
@@ -900,9 +945,66 @@ async function main() {
     // 能量槽：依訂閱帳號（最多 4 座）
     const tanks = new THREE.Group(); hub.add(tanks);
     const tankObjs = [];
+    // ---- 額度螢幕（場景包宣告 hub.noTanks + hub.screens 時，取代圓柱能量槽）：每個訂閱帳號一塊貼在後牆的動態螢幕 ----
+    // tankObjs 裡放的是帶 tick／setInfo 的螢幕物件；動畫迴圈看到 o.tick 就交給它，沒有就走原本的液面程式
+    const screenHits = [];
+    function disposeScreens() {
+      for (const h of screenHits) { const i = pickables.indexOf(h); if (i >= 0) pickables.splice(i, 1); h.geometry.dispose(); h.material.dispose(); }
+      screenHits.length = 0;
+      for (const o of tankObjs) if (o.dispose) o.dispose();
+    }
+    function rebuildScreens(list) {
+      const SC = HC.screens, shown = list.slice(0, Math.min(4, SC.max || 4)), n = shown.length;
+      shown.forEach((p, i) => {
+        const g = SC.at(i, n), color = tankColor(p, i);
+        const cv = document.createElement('canvas'); cv.width = 256; cv.height = Math.round(256 * g.h / g.w);
+        const ctx = cv.getContext('2d');
+        const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+        const geo = new THREE.PlaneGeometry(g.w, g.h), mat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
+        const scr = new THREE.Mesh(geo, mat); scr.position.set(g.x, TOP + g.y, g.z); scr.rotation.y = g.yaw; tanks.add(scr);
+        const hit = new THREE.Mesh(new THREE.BoxGeometry(g.w, g.h, 0.12), new THREE.MeshBasicMaterial({ visible: false }));
+        hit.position.copy(scr.position); hit.rotation.y = g.yaw; hit.userData = { type: 'hub' }; tanks.add(hit); pickables.push(hit); screenHits.push(hit);
+        const o = {
+          id: p.id, name: p.name, color, target: 0, cur: 0, info: { state: 'none', left: 0 }, dirty: true, phase: -1,
+          draw(low, blink) {
+            const W = cv.width, Hh = cv.height, bad = this.info.state !== 'ok';
+            ctx.fillStyle = '#0b1222'; ctx.fillRect(0, 0, W, Hh);
+            ctx.fillStyle = color; ctx.fillRect(0, 0, W, 8);
+            ctx.fillStyle = '#e8f1ff'; ctx.font = '700 26px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+            const nm = String(this.name || ''); ctx.fillText(nm.length > 12 ? nm.slice(0, 11) + '…' : nm, 14, 44);
+            ctx.fillStyle = blink ? color : '#33405a'; ctx.beginPath(); ctx.arc(W - 22, 33, 7, 0, 7); ctx.fill();                  // 即時指示點
+            const col = bad ? '#8b97ad' : low && blink ? '#ff4d4d' : low ? '#ff9c9c' : color;
+            ctx.fillStyle = col; ctx.textAlign = 'center';
+            ctx.font = `800 ${bad ? 44 : 78}px sans-serif`;
+            ctx.fillText(bad ? (this.info.state === 'off' ? '未連線' : '—') : Math.round(this.cur * 100) + '%', W / 2, Hh * 0.62);
+            const bx = 16, bw = W - 32, by = Hh - 46, bh = 24;                                                                       // 能量條
+            ctx.fillStyle = '#1c2840'; ctx.fillRect(bx, by, bw, bh);
+            ctx.fillStyle = col; ctx.fillRect(bx, by, Math.max(0, bw * (bad ? 0 : this.cur)), bh);
+            ctx.strokeStyle = 'rgba(255,255,255,.18)'; ctx.lineWidth = 2; ctx.strokeRect(bx, by, bw, bh);
+          },
+          setInfo(info) { this.info = info; this.target = info.state === 'ok' ? Math.max(0, Math.min(1, info.left / 100)) : 0; this.dirty = true; },
+          tick(dt, time) {
+            const prev = this.cur;
+            this.cur += (this.target - this.cur) * Math.min(1, dt * 2.5);
+            if (Math.abs(this.cur - this.target) < 0.0005) this.cur = this.target;
+            const low = this.info.state === 'ok' && this.target <= 0.15;
+            const ph = low ? Math.floor(time * 3) % 2 : Math.floor(time) % 2;                                                         // 低額度快閃，平常指示點每秒閃一次
+            if (this.cur !== prev || ph !== this.phase || this.dirty) { this.phase = ph; this.dirty = false; this.draw(low, ph === 1); tex.needsUpdate = true; }
+          },
+          dispose() { tex.dispose(); geo.dispose(); mat.dispose(); }
+        };
+        tankObjs.push(o);
+      });
+      applyUsageLevels(list);
+    }
     function rebuildTanks(list) {
+      disposeScreens();
       tanks.children.slice().forEach(o => { tanks.remove(o); o.traverse(x => { if (x.isCSS2DObject) x.element.remove(); }); });
       tankObjs.length = 0;
+      if (HC.noTanks && HC.screens) {
+        try { rebuildScreens(list); return; }
+        catch (e) { console.warn('[場景] 額度螢幕失敗，改用能量槽：', e); disposeScreens(); tanks.children.slice().forEach(o => tanks.remove(o)); tankObjs.length = 0; }
+      }
       const shown = list.slice(0, 4);
       const n = Math.max(1, shown.length);
       shown.forEach((p, i) => {
@@ -942,6 +1044,11 @@ async function main() {
     function applyUsageLevels(list) {
       tankObjs.forEach(o => {
         const p = list.find(x => x.id === o.id);
+        if (o.setInfo) {          // 額度螢幕：自己決定怎麼畫
+          if (!p || !p.ok || !p.windows || !p.windows.length) o.setInfo({ state: p && !p.ok ? 'off' : 'none', left: 0 });
+          else o.setInfo({ state: 'ok', left: Math.min(...p.windows.map(w => Math.max(0, Math.min(100, 100 - w.used)))) });
+          return;
+        }
         const nm = `<span class="nm">${esc(o.pct.dataset.name || '')}</span>`;
         if (!p || !p.ok || !p.windows || !p.windows.length) { o.target = 0; o.pct.innerHTML = nm + (p && !p.ok ? '未連線' : '—'); o.pct.classList.add('off'); return; }
         const left = Math.min(...p.windows.map(w => Math.max(0, Math.min(100, 100 - w.used))));
@@ -1143,11 +1250,12 @@ async function main() {
 
       // API 建物
       // API 的擺法：預設是島上交錯排列；場景包可自訂（例如夜市的攤位排成兩列面對走道）：layout.cells(n, H) → { size, cells: [[x, z, yaw?]…] }
+      const { shown, hidden } = visibleApis(g.apis, SCN && SCN.layout && SCN.layout.maxApis);
       let lay = null;
-      if (SCN && SCN.layout && SCN.layout.cells) { try { lay = SCN.layout.cells(g.apis.length, H); if (!lay || !lay.cells || lay.cells.length < g.apis.length) lay = null; } catch (e) { console.warn('[場景] 排列失敗，改用預設：', e); } }
-      const { size, cells } = lay || layoutCells(g.apis.length);
+      if (SCN && SCN.layout && SCN.layout.cells) { try { lay = SCN.layout.cells(shown.length, H); if (!lay || !lay.cells || lay.cells.length < shown.length) lay = null; } catch (e) { console.warn('[場景] 排列失敗，改用預設：', e); } }
+      const { size, cells } = lay || layoutCells(shown.length);
       const apis = new Map();
-      g.apis.forEach((m, k) => {
+      shown.forEach((m, k) => {
         const [x, z, cellYaw] = cells[k];
         const sc = size * 0.92;
         const yaw = cellYaw != null ? cellYaw : (rnd() - 0.5) * 0.4;
@@ -1210,7 +1318,7 @@ async function main() {
       label.position.set(0, TOP + 2.05, -0.58);
       isl.add(label);
 
-      islands.set(g.name, { group: isl, pos, band, flag, el, label, apis, idx, axial: [q, r], level: 'unknown', phase: rnd() * 6 });
+      islands.set(g.name, { group: isl, pos, band, flag, el, label, apis, hidden, idx, axial: [q, r], level: 'unknown', phase: rnd() * 6 });
     });
 
     // 場景包的「整體組裝」：所有區域都蓋好之後呼叫一次，可以畫整棟建築的外牆、共用的地基與走廊地板、空房間的擺設等。
@@ -1320,7 +1428,7 @@ async function main() {
       const n = l => apis.filter(m => m.level === l).length;
       isl.el.className = 'isl-pill ' + ({ red: 'r', yellow: 'y', green: 'g' }[lv] || '');
       isl.el.style.setProperty('--lc', col);
-      isl.el.querySelector('.cnt').textContent = `${apis.length} API · 🟢${n('green')} 🟡${n('yellow')} 🔴${n('red')}`;
+      isl.el.querySelector('.cnt').textContent = `${apis.length} API · 🟢${n('green')} 🟡${n('yellow')} 🔴${n('red')}${isl.hidden > 0 ? ` · +${isl.hidden} 未畫出` : ''}`;
       for (const [id, a] of isl.apis) {
         const m = byId.get(id);
         a.level = m ? m.level : 'unknown';
@@ -1404,8 +1512,8 @@ async function main() {
     return `
       <button class="close" data-act="close" title="關閉（Esc）">✕</button>
       <div class="eyebrow">ENERGY HUB</div>
-      <h3>⚡ LLM 能量站</h3>
-      <div style="font-size:12.5px;line-height:1.6" class="muted">每座能量槽是一個訂閱帳號，液面高度 = 最吃緊那個額度的剩餘百分比。</div>
+      <h3>${SCN && SCN.hub && SCN.hub.noTanks ? esc(String(SCN.hub.name || 'LLM 監控室').replace(/<[^>]+>/g, '')) : '⚡ LLM 能量站'}</h3>
+      <div style="font-size:12.5px;line-height:1.6" class="muted">${SCN && SCN.hub && SCN.hub.noTanks ? '後牆螢幕：每一塊是一個訂閱帳號，橫條長度 = 最吃緊那個額度的剩餘百分比。每個工作中的 AI Session 是一台機器人，坐在控台前。' : '每座能量槽是一個訂閱帳號，液面高度 = 最吃緊那個額度的剩餘百分比。'}</div>
       <div style="margin-top:10px">${rows || '<div class="said">還沒有訂閱額度資料</div>'}</div>
       ${agentsSection()}`;
   }
@@ -1547,7 +1655,8 @@ async function main() {
     const isl = city.islands.get(s.sys);
     if (s.type === 'api') {
       const a = isl.apis.get(s.id);
-      flyTo(a.pos, new THREE.Vector3(2.0, 3.1, 4.0));
+      if (a) flyTo(a.pos, new THREE.Vector3(2.0, 3.1, 4.0));
+      else flyTo(isl.pos.clone().setY(TOP), new THREE.Vector3(2.75, 5.3, 6.2).multiplyScalar(ISLE));   // 這支 API 沒畫出來（超過每間房上限）：改飛到房間
     } else if (s.type === 'crew' || s.type === 'server') {
       const p = life.focusPos(s);
       if (p) {
@@ -2105,6 +2214,7 @@ async function main() {
       if (city.hub.rings[0]) { city.hub.rings[0].rotation.z = time * 0.8; city.hub.rings[1].rotation.z = -time * 0.55; }
       city.hub.coreMat.emissiveIntensity = 1.0 + Math.sin(time * 2.2) * 0.3;
       city.hub.tankObjs.forEach(o => {
+        if (o.tick) { o.tick(dt, time); return; }          // 額度螢幕（場景包 hub.noTanks）
         o.cur += (o.target - o.cur) * Math.min(1, dt * 2.5);
         o.liquid.scale.y = Math.max(0.001, o.cur * 0.7);
         o.liqMat.emissiveIntensity = 0.7 + Math.sin(time * 3 + o.cur * 5) * 0.15;

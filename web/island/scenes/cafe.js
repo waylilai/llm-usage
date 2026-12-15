@@ -53,6 +53,8 @@
 // =============================================================
 (window.IslandScenes ||= {}).cafe = (() => {
   const WOOD = '#8b5e3c', WOOD_D = '#6f4a2f', CREAM = '#f3e9d6', STEEL = '#c9ced6', STEEL_D = '#8a9099', COPPER = '#b7653a', DARK = '#2b2522', BRASS = '#c8a46a';
+  // GLB 家具輔助：有載入模型就放並回傳 true；沒有 P.glb（測試）或任何錯誤都回傳 false，呼叫端改畫原本的方塊
+  const G = (P, ...a) => { try { return typeof P.glb === 'function' && P.glb(...a) === true; } catch (e) { return false; } };
   const PASTEL = ['#f3d9c4', '#d9e8d2', '#f2cfd5', '#d6e3f0', '#f6e7b8', '#e5d6ee'];
 
   // ---------- 地板貼圖 ----------
@@ -65,6 +67,15 @@
         g.fillRect(x + 1, y + 1, 126, 30);
         g.strokeStyle = 'rgba(40,20,5,.18)'; g.lineWidth = 1;
         for (let k = 0; k < 3; k++) { g.beginPath(); g.moveTo(x + 4, y + 6 + k * 9 + rnd() * 3); g.lineTo(x + 122, y + 6 + k * 9 + rnd() * 3); g.stroke(); }
+        g.strokeStyle = 'rgba(70,40,15,.12)';                                                                  // 細木紋
+        for (let k = 0; k < 5; k++) { const yy = y + 3 + rnd() * 26; g.beginPath(); g.moveTo(x + 2 + rnd() * 20, yy); g.lineTo(x + 100 + rnd() * 26, yy + (rnd() - 0.5) * 2); g.stroke(); }
+        if (rnd() < 0.25) {                                                                                    // 木節
+          const kx = x + 16 + rnd() * 94, ky = y + 8 + rnd() * 16;
+          g.fillStyle = 'rgba(50,25,8,.35)'; g.beginPath(); g.ellipse(kx, ky, 4, 2.5, 0, 0, 7); g.fill();
+          g.strokeStyle = 'rgba(50,25,8,.25)'; g.beginPath(); g.ellipse(kx, ky, 7, 4.5, 0, 0, 7); g.stroke();
+        }
+        g.fillStyle = 'rgba(255,240,210,.22)'; g.fillRect(x + 1, y + 1, 126, 1);                               // 板面高光
+        g.fillStyle = 'rgba(30,15,5,.45)'; g.fillRect(x + 5, y + 15, 2, 2); g.fillRect(x + 121, y + 15, 2, 2); // 釘頭
       }
       g.strokeStyle = 'rgba(30,15,5,.35)'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke();
     }
@@ -73,12 +84,19 @@
     for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
       g.fillStyle = (x + y) % 2 ? 'rgba(60,45,35,.55)' : 'rgba(255,250,240,.55)';
       g.fillRect(x * 32, y * 32, 32, 32);
+      g.strokeStyle = 'rgba(120,100,80,.35)'; g.lineWidth = 1; g.strokeRect(x * 32 + 0.5, y * 32 + 0.5, 31, 31);   // 磁磚縫
+      g.fillStyle = 'rgba(255,255,255,.16)'; g.fillRect(x * 32 + 2, y * 32 + 2, 12, 2);                       // 釉面反光
     }
+    g.fillStyle = 'rgba(80,60,40,.07)';
+    for (let i = 0; i < 90; i++) g.fillRect((i * 53) % 256, (i * 97) % 256, 2, 1);                               // 細小磨損
   };
   const terracotta = (g, rnd) => {                       // 步道：赤陶方磚
     for (let y = 0; y < 256; y += 32) for (let x = 0; x < 256; x += 32) {
       g.fillStyle = `rgba(${150 + rnd() * 40},${70 + rnd() * 20},${40 + rnd() * 15},.35)`;
       g.fillRect(x + 1, y + 1, 30, 30);
+      g.fillStyle = 'rgba(255,220,180,.12)'; g.fillRect(x + 2, y + 2, 28, 2);                                 // 磚面高光
+      g.fillStyle = 'rgba(40,15,5,.12)';
+      for (let k = 0; k < 4; k++) g.fillRect(x + 3 + rnd() * 24, y + 5 + rnd() * 22, 2, 1);                  // 赤陶斑點
     }
     g.strokeStyle = 'rgba(60,30,15,.3)'; g.lineWidth = 2;
     for (let i = 0; i <= 256; i += 32) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 256); g.moveTo(0, i); g.lineTo(256, i); g.stroke(); }
@@ -132,6 +150,55 @@
     }
   ];
 
+  // ---------- 細節層：每台設備再疊一層小物件（座標是設備本地座標） ----------
+  const cup = (P, B, x, y, z, c) => { P(B, 'cyl', [x, y, z], [0.08, 0.07, 0.08], 0, c || '#f8f4ec'); P(B, 'cyl', [x, y + 0.037, z], [0.062, 0.006, 0.062], 0, '#5a3a22'); };   // 杯＋咖啡面
+  const tag = (P, B, x, y, z, c) => { P(B, 'box', [x, y, z], [0.12, 0.07, 0.01], 0, '#f4ead8'); P(B, 'box', [x, y, z + 0.007], [0.08, 0.012, 0.004], 0, c || '#5a3a22'); };   // 價目牌
+  const steam = (P, B, x, y, z) => { for (let k = 0; k < 3; k++) { const r = 0.035 - k * 0.006; P(B, 'sphere', [x + (k - 1) * 0.015, y + k * 0.05, z], [r, r, r], 0, '#ffffff'); } };   // 蒸氣
+  const DETAIL = {
+    0: (P, B) => {                                                                                              // 義式咖啡機
+      P(B, 'rbox', [0, 0.06, 0.2], [0.98, 0.02, 0.5], 0, '#1b1715');                                           // 底部排水格柵
+      for (let k = 0; k < 6; k++) P(B, 'box', [-0.3 + k * 0.12, 0.155, 0.4], [0.05, 0.012, 0.14], 0, '#6b7280');   // 滴水盤格柵
+      for (const x of [-0.3, 0.3]) P(B, 'cyl', [x, 0.28, 0.64], [0.05, 0.05, 0.05], 0, '#5a3a22');             // 把手木柄端
+      for (const [x, c] of [[-0.12, 'green'], [0.0, 'red'], [0.12, 'amber']]) P(B, 'sphere', [x, 0.6, 0.33], [0.035, 0.035, 0.035], 0, '', c);   // 指示燈
+      P(B, 'cyl', [0.38, 0.56, 0.2], [0.05, 0.05, 0.05], 0, STEEL_D);                                         // 蒸氣閥
+      P(B, 'sphere', [-0.4, 0.46, 0.34], [0.07, 0.07, 0.07], 0, '#9aa3ad');                                   // 壓力錶
+      P(B, 'box', [-0.4, 0.46, 0.378], [0.05, 0.005, 0.004], 0, '#d9534f');
+      cup(P, B, 0, 0.2, 0.5); steam(P, B, 0, 0.26, 0.5); tag(P, B, 0.3, 0.1, 0.56, '#c0553a');                // 接咖啡的杯、價牌
+      P(B, 'cyl', [0.38, 0.28, 0.5], [0.022, 0.04, 0.022], 0, '#1b1715');                                     // 蒸氣棒噴嘴
+    },
+    1: (P, B) => {                                                                                              // 磨豆機
+      for (let k = 0; k < 5; k++) P(B, 'ico', [Math.cos(k * 1.3) * 0.09, 1.02, Math.sin(k * 1.3) * 0.09], [0.05, 0.035, 0.05], k, '#5a3a22');   // 豆槽蓋上的豆
+      P(B, 'sphere', [0.28, 0.5, 0.15], [0.06, 0.06, 0.06], 0, STEEL_D);                                      // 粗細調節旋鈕
+      P(B, 'rbox', [0, 0.1, 0.34], [0.2, 0.06, 0.2], 0, '#2a201b');                                           // 接粉托盤
+      for (let k = 0; k < 4; k++) P(B, 'ico', [-0.04 + k * 0.03, 0.14, 0.34 + (k % 2) * 0.03], [0.03, 0.02, 0.03], k, '#3a2418');   // 咖啡粉堆
+      P(B, 'box', [-0.2, 0.52, 0.226], [0.08, 0.04, 0.01], 0, '', 'green');                                   // 計時器
+      P(B, 'cyl', [-0.3, 0.1, 0.16], [0.1, 0.14, 0.1], 0, '#d9c3a0');                                         // 豆袋
+      P(B, 'box', [-0.3, 0.18, 0.2], [0.07, 0.04, 0.01], 0, '#c0553a');
+      tag(P, B, 0.24, 0.12, 0.34, '#3e7c8c');
+    },
+    2: (P, B) => {                                                                                              // 收銀機
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) P(B, 'box', [-0.18 + c * 0.12, 0.465, 0.04 + r * 0.08], [0.08, 0.016, 0.06], 0, (r + c) % 5 === 0 ? '#c0553a' : '#e9e2d6');   // 按鍵
+      P(B, 'rbox', [0.34, 0.43, -0.1], [0.14, 0.04, 0.12], 0, '#4a4039');                                     // 刷卡機
+      P(B, 'box', [0.34, 0.455, -0.1], [0.08, 0.01, 0.05], 0, '', 'green');
+      P(B, 'box', [-0.36, 0.42, 0.18], [0.14, 0.004, 0.18], 0, '#fbf8f2');                                    // 收據紙
+      P(B, 'cyl', [-0.36, 0.46, -0.1], [0.07, 0.08, 0.07], 0, '#e6dfd0');                                     // 紙捲
+      P(B, 'rbox', [-0.3, 0.46, 0.0], [0.14, 0.06, 0.1], 0, WOOD_D);                                          // 小費罐
+      P(B, 'cyl', [-0.3, 0.53, 0.0], [0.09, 0.02, 0.09], 0, '#e9c24a');
+      tag(P, B, 0.0, 0.1, 0.36, '#3e7c8c');
+    },
+    3: (P, B) => {                                                                                              // 甜點櫃
+      for (let i = 0; i < 4; i++) P(B, 'cyl', [-0.3 + i * 0.2, 0.465, 0.05], [0.16, 0.012, 0.16], 0, '#fbf8f2');   // 盤子
+      for (let i = 0; i < 3; i++) P(B, 'sphere', [-0.25 + i * 0.25, 0.8, -0.05], [0.07, 0.04, 0.07], 0, ['#c0553a', '#f6e7b8', '#d9534f'][i]);   // 糖霜／櫻桃
+      P(B, 'box', [0, 0.6, 0.285], [0.88, 0.46, 0.008], 0, '#eaf4fa');                                        // 玻璃門
+      P(B, 'box', [0, 0.6, 0.292], [0.01, 0.46, 0.006], 0, STEEL);
+      P(B, 'rbox', [0.38, 0.6, 0.3], [0.03, 0.12, 0.02], 0, STEEL);                                           // 把手
+      for (let i = 0; i < 3; i++) tag(P, B, -0.3 + i * 0.3, 0.4, 0.33, ['#c0553a', '#3e7c8c', '#c8a46a'][i]);   // 價格牌
+      P(B, 'cyl', [0.34, 0.9, 0.0], [0.2, 0.04, 0.2], 0, '#fbf8f2'); P(B, 'dome', [0.34, 0.95, 0.0], [0.2, 0.12, 0.2], 0, '#eaf4fa');   // 玻璃蛋糕罩
+      P(B, 'cyl', [0.34, 0.93, 0.0], [0.1, 0.05, 0.1], 0, '#f2b5c6');
+    }
+  };
+  ARCH.forEach((fn, i) => { ARCH[i] = (P, B) => { const h = fn(P, B); if (DETAIL[i]) DETAIL[i](P, B); return h; }; });   // 每個造型都再疊上一層細節
+
   // 區域中央的「系統核心」：圓形吧台＋吊燈＋咖啡杯招牌
   const core = (P, B) => {
     P(B, 'cyl', [0, 0.06, 0], [1.15, 0.12, 1.15], 0, DARK);
@@ -149,6 +216,11 @@
     P(B, 'cyl', [0, 1.44, 0], [0.18, 0.02, 0.18], 0, '#5a3a22');
     P(B, 'torus', [0.13, 1.37, 0], [0.18, 0.18, 0.14], 0, '#f8f4ec');                                       // 杯耳（直立的環，剛好）
     P(B, 'box', [0, 0.22, 0.5], [0.24, 0.26, 0.02], 0, DARK);
+    for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3 + 0.3, cx = Math.cos(a) * 0.4, cz = Math.sin(a) * 0.4; P(B, 'cyl', [cx, 0.6, cz], [0.07, 0.07, 0.07], 0, '#f8f4ec'); P(B, 'cyl', [cx, 0.636, cz], [0.055, 0.006, 0.055], 0, '#5a3a22'); }   // 吧台上的一圈杯子
+    for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; P(B, 'box', [Math.cos(a) * 0.5, 0.3, Math.sin(a) * 0.5], [0.03, 0.3, 0.03], -a, '#6f4a2f'); }   // 吧台板條
+    P(B, 'box', [0, 1.3, 0.255], [0.3, 0.025, 0.01], 0, '', 'amber');                                        // 招牌下的燈
+    P(B, 'cyl', [0.34, 0.62, 0.3], [0.07, 0.07, 0.07], 0, '#c0693f'); P(B, 'ico', [0.34, 0.7, 0.3], [0.1, 0.08, 0.1], 1, '#4f8a46');   // 小盆栽
+    for (let k = 0; k < 3; k++) P(B, 'sphere', [Math.cos(k * 2.1) * 0.12, 1.5 + k * 0.08, Math.sin(k * 2.1) * 0.12], [0.03, 0.03, 0.03], 0, '#ffffff');   // 招牌杯的熱氣
   };
 
   // ---------- 島緣裝飾：吊燈柱、咖啡桌椅、盆栽 ----------
@@ -222,15 +294,56 @@
     // ---- 前方兩個角落的咖啡桌椅（客人坐的位置）----
     for (const sx of [-1, 1]) {
       const x = sx * (rx - 0.45), z = rz - 0.42;
-      P(null, 'cyl', [x, y + 0.17, z], [0.05, 0.34, 0.05], 0, DARK);
-      P(null, 'cyl', [x, y + 0.35, z], [0.36, 0.04, 0.36], 0, CREAM);
-      P(null, 'cyl', [x, y + 0.02, z], [0.18, 0.04, 0.18], 0, DARK);
-      for (const s of [-1, 1]) { P(null, 'cyl', [x + 0.3 * s, y + 0.1, z], [0.04, 0.2, 0.04], 0, DARK); P(null, 'cyl', [x + 0.3 * s, y + 0.21, z], [0.16, 0.05, 0.16], 0, ['#c0553a', '#3e7c8c'][(idx + (s > 0 ? 1 : 0)) % 2]); }
+      if (G(P, null, 'tableRound', [x, y, z], [0.55, 0.95, 0.5], 0)) {                                     // GLB 圓桌＋吧台凳（凳面朝向桌子）
+        for (const s of [-1, 1]) G(P, null, 'stoolBar', [x + 0.3 * s, y, z], [0.8, 0.55, 0.8], -s * Math.PI / 2, { carpet: ['#c0553a', '#3e7c8c'][(idx + (s > 0 ? 1 : 0)) % 2] });
+      } else {
+        P(null, 'cyl', [x, y + 0.17, z], [0.05, 0.34, 0.05], 0, DARK);
+        P(null, 'cyl', [x, y + 0.35, z], [0.36, 0.04, 0.36], 0, CREAM);
+        P(null, 'cyl', [x, y + 0.02, z], [0.18, 0.04, 0.18], 0, DARK);
+        for (const s of [-1, 1]) { P(null, 'cyl', [x + 0.3 * s, y + 0.1, z], [0.04, 0.2, 0.04], 0, DARK); P(null, 'cyl', [x + 0.3 * s, y + 0.21, z], [0.16, 0.05, 0.16], 0, ['#c0553a', '#3e7c8c'][(idx + (s > 0 ? 1 : 0)) % 2]); }
+      }
       P(null, 'cyl', [x + 0.05, y + 0.4, z - 0.03], [0.07, 0.07, 0.07], 0, '#f8f4ec');
     }
-    for (const sx of [-1, 1]) { const px = sx * (rx - 0.45), pz = -rz + 0.5, s = 0.8;                         // 後方角落盆栽
+    for (const sx of [-1, 1]) { const px = sx * (rx - 0.45), pz = -rz + 0.5, s = 0.8;                         // 後方角落盆栽（有 GLB 就用 GLB 盆栽＋落地燈）
+      if (G(P, null, 'pottedPlant', [px, y, pz + 0.1], 1.3, sx * 0.4)) { G(P, null, 'lampRoundFloor', [px + sx * 0.3, y, pz + 0.1], 0.95, 0); continue; }
       P(null, 'cyl', [px * 1.0, y + 0.12 * s, pz + 0.1], [0.2 * s, 0.24 * s, 0.2 * s], 0, '#c0693f');
       for (let l = 0; l < 4; l++) P(null, 'ico', [px + (rnd() - 0.5) * 0.2, y + (0.3 + rnd() * 0.25) * s, pz + 0.1 + (rnd() - 0.5) * 0.2], [0.2 * s, 0.22 * s, 0.2 * s], rnd() * 3, ['#4f8a46', '#6aa257', '#3f7a45'][l % 3]); }
+    try {                                                                                                  // ---- 精細層（包起來，出錯不影響原本的裝飾）----
+      // 串燈：後牆上方一排小燈泡
+      for (let k = 0; k < 9; k++) {
+        const t = k / 8, lx2 = -hx + 0.3 + t * (2 * hx - 0.6), ly = y + 0.95 - Math.sin(t * Math.PI) * 0.12;
+        P(null, 'sphere', [lx2, ly, -hz + 0.1], [0.05, 0.05, 0.05], 0, '', k % 3 === 0 ? 'orange' : 'yellow');
+      }
+      P(null, 'box', [0, y + 0.99, -hz + 0.08], [2 * hx - 0.5, 0.012, 0.012], 0, DARK);                    // 串燈的線
+      // 遮陽條紋雨棚（後牆上緣）
+      for (let k = 0; k < 8; k++) P(null, 'box', [-hx + 0.4 + k * ((2 * hx - 0.8) / 7), y + 1.06, -hz + 0.16], [(2 * hx - 0.8) / 8 - 0.01, 0.03, 0.22], 0, k % 2 ? CREAM : '#b5603f');
+      // 收銀台：點心籃、價目卡、集點卡
+      P(null, 'rbox', [bx - 0.3, y + 0.4, bz + 0.1], [0.12, 0.05, 0.08], 0, '#c8a46a');
+      P(null, 'box', [bx + 0.0, y + 0.41, bz + 0.12], [0.08, 0.04, 0.01], 0, '#c0553a');
+      P(null, 'box', [bx + 0.3, y + 0.4, bz + 0.1], [0.07, 0.02, 0.05], 0, '#a8d5ba');
+      // 拉花吧台：雙層杯架、牛奶壺、奶泡拉花杯
+      P(null, 'box', [ex + 0.05, y + 0.66, bz - 0.02], [0.46, 0.02, 0.2], 0, STEEL_D);
+      for (let k = 0; k < 4; k++) P(null, 'cyl', [ex - 0.14 + k * 0.1, y + 0.7, bz - 0.02], [0.06, 0.05, 0.06], 0, '#f8f4ec');
+      P(null, 'cyl', [ex + 0.3, y + 0.43, bz + 0.07], [0.06, 0.1, 0.06], 0, STEEL);
+      P(null, 'cyl', [ex - 0.05, y + 0.385, bz + 0.1], [0.08, 0.02, 0.08], 0, '#fbf8f2');
+      // 烘豆準備區：豆袋標籤、量匙
+      for (let k = 0; k < 3; k++) P(null, 'box', [-0.28 + k * 0.28, y + 0.17, -hz + 0.22 + (k % 2) * 0.05 + 0.1], [0.12, 0.08, 0.01], 0, '#f4ead8');
+      // 備貨架：層板
+      for (let lv = 0; lv < 3; lv++) P(null, 'box', [sx0 + 0.04, y + 0.28 + lv * 0.22 - 0.1, -0.3], [0.28, 0.01, 0.86], 0, WOOD_D);
+      // 洗滌區：杯子瀝水架
+      for (let k = 0; k < 4; k++) P(null, 'cyl', [sx0 - 0.02, y + 0.4, 0.5 + k * 0.1], [0.06, 0.06, 0.06], 0, '#f8f4ec');
+      // 出餐口：叫號鈴、杯墊
+      P(null, 'cyl', [rx0 + 0.06, y + 0.42, -0.62], [0.06, 0.03, 0.06], 0, BRASS);
+      // 菜單黑板：木框、小插花
+      P(null, 'box', [rx0 + 0.07, y + 0.88, 0.7], [0.07, 0.02, 0.66], 0, WOOD);
+      P(null, 'box', [rx0 + 0.07, y + 0.16, 0.7], [0.07, 0.02, 0.66], 0, WOOD);
+      P(null, 'cyl', [rx0 - 0.02, y + 0.07, 1.05], [0.07, 0.14, 0.07], 0, '#c0693f');
+      P(null, 'ico', [rx0 - 0.02, y + 0.2, 1.05], [0.1, 0.1, 0.1], 1, '#6aa257');
+      // 咖啡桌：桌巾與小花瓶
+      for (const sx of [-1, 1]) { const x = sx * (rx - 0.45), z = rz - 0.42;
+        P(null, 'cyl', [x - 0.1, y + 0.375, z + 0.04], [0.03, 0.07, 0.03], 0, '#a8d5ba');
+        P(null, 'cyl', [x - 0.1, y + 0.4, z + 0.04], [0.025, 0.015, 0.025], 0, '#f2b5c6'); }
+    } catch (e) { /* 精細層失敗就略過 */ }
   };
 
   const decorateHex = (P, isl, rnd, idx, isHub, H) => {
@@ -248,6 +361,9 @@
       const ex = Math.cos(b) * 1.68 * H.ISLE, ez = -Math.sin(b) * 1.68 * H.ISLE;
       if (k % 2 === 0 || isHub) {
         const rot = rnd() * 3;                                                                               // 咖啡桌＋兩張凳子
+        if (G(P, null, 'tableRound', [ex, TOP, ez], [0.6, 0.95, 0.55], rot)) {                                // GLB 圓桌＋吧台凳
+          for (const s of [-1, 1]) G(P, null, 'stoolBar', [ex + Math.cos(rot) * 0.36 * s, TOP, ez + Math.sin(rot) * 0.36 * s], [0.8, 0.55, 0.8], Math.atan2(-Math.cos(rot) * s, -Math.sin(rot) * s), { carpet: ['#c0553a', '#3e7c8c', '#d19a2e'][(idx + k) % 3] });
+        } else {
         P(null, 'cyl', [ex, TOP + 0.17, ez], [0.05, 0.34, 0.05], 0, DARK);
         P(null, 'cyl', [ex, TOP + 0.35, ez], [0.4, 0.04, 0.4], 0, CREAM);
         P(null, 'cyl', [ex, TOP + 0.02, ez], [0.2, 0.04, 0.2], 0, DARK);
@@ -256,9 +372,11 @@
           P(null, 'cyl', [sx, TOP + 0.1, sz], [0.04, 0.2, 0.04], 0, DARK);
           P(null, 'cyl', [sx, TOP + 0.21, sz], [0.17, 0.05, 0.17], 0, ['#c0553a', '#3e7c8c', '#d19a2e'][(idx + k) % 3]);
         }
+        }
         P(null, 'cyl', [ex + 0.05, TOP + 0.4, ez - 0.03], [0.07, 0.07, 0.07], 0, '#f8f4ec');                // 桌上的杯子
       } else {
         const s = 0.7 + rnd() * 0.25;                                                                        // 盆栽
+        if (G(P, null, 'pottedPlant', [ex, TOP, ez], 1.1 + s * 0.3, rnd() * 6)) continue;
         P(null, 'cyl', [ex, TOP + 0.12 * s, ez], [0.2 * s, 0.24 * s, 0.2 * s], 0, '#c0693f');
         for (let l = 0; l < 5; l++) P(null, 'ico', [ex + (rnd() - 0.5) * 0.2, TOP + (0.3 + rnd() * 0.25) * s, ez + (rnd() - 0.5) * 0.2], [0.2 * s, 0.22 * s, 0.2 * s], rnd() * 3, ['#4f8a46', '#6aa257', '#3f7a45'][l % 3]);
       }
@@ -349,14 +467,42 @@
     };
   };
 
+
+  // ---------- LLM 監控室：控台座位與後牆額度螢幕（座標都是 hub 中心；螢幕的 y 是離地板的高度） ----------
+  const SEATS = 12;
+  const seatAt = (k) => ({ x: -1.5 + (k % 6) * 0.6, z: k < 6 ? 1.0 : 1.75, yaw: Math.PI });     // 前排 6 張、後排 6 張，面向後牆（-z）
+  const screenAt = (i, n) => ({ x: (i - (n - 1) / 2) * 0.74, y: 1.05, z: -1.74, w: 0.68, h: 0.62, yaw: 0 });
+  const monitorRoom = (P, B) => {                                                                   // 接在原本的能量站外觀後面畫；body 的原點在 z = -0.45，所以 hub 座標要加 0.45
+    P(B, 'rbox', [0, 1.0, -1.35], [3.1, 1.5, 0.07], 0, '#3b2a20');                                // 後牆：額度螢幕（動態）由 island.js 貼在牆前
+    P(B, 'box', [0, 1.05, -1.31], [3.0, 0.95, 0.01], 0, '', 'amber');
+    P(B, 'box', [0, 1.78, -1.35], [3.2, 0.07, 0.12], 0, '#c9a24a');                              // 牆頂橫樑
+    P(B, 'box', [-1.4, 1.62, -1.3], [0.2, 0.06, 0.01], 0, '', 'green');
+    P(B, 'box', [1.4, 1.62, -1.3], [0.2, 0.06, 0.01], 0, '', 'orange');
+    for (let k = 0; k < SEATS; k++) {
+      const s = seatAt(k), z = s.z + 0.45;
+      if (!G(P, B, 'sideTable', [s.x, 0, z - 0.3], [0.95, 1.1, 1.45], 0)) {                                // 小吧台（GLB 邊桌；沒載入就畫方塊）
+        P(B, 'box', [s.x, 0.2, z - 0.3], [0.44, 0.4, 0.26], 0, '#7a5436');
+        P(B, 'box', [s.x, 0.42, z - 0.3], [0.5, 0.04, 0.32], 0, '#e9dcc3');
+      }
+      P(B, 'rbox', [s.x, 0.6, z - 0.4], [0.32, 0.2, 0.03], 0, '#2a201b');                                  // 點單平板
+      P(B, 'box', [s.x, 0.6, z - 0.383], [0.28, 0.16, 0.01], 0, '', k % 3 === 0 ? 'amber' : k % 3 === 1 ? 'orange' : 'green');
+      if (!G(P, B, 'stoolBar', [s.x, 0, z], [0.85, 0.65, 0.85], 0, { carpet: '#b4563c' })) {               // 高腳椅（GLB 吧台凳；沒載入就畫方塊）
+        P(B, 'cyl', [s.x, 0.03, z], [0.22, 0.04, 0.22], 0, '#2a201b');
+        P(B, 'cyl', [s.x, 0.12, z], [0.05, 0.2, 0.05], 0, '#c9a24a');
+        P(B, 'cyl', [s.x, 0.24, z], [0.24, 0.05, 0.24], 0, '#b4563c');
+      }
+    }
+  };
+
   const L = (calm, warn, smoke, fire) => ({ calm, warn, smoke, fire });
-  return {
+  const SCENE = {
     id: 'cafe', name: '咖啡廳', icon: '☕',
-    brand: { title: '☕ 咖啡廳監控', blurb: '每個區域是店裡的一角，每台設備是一支 API。設備頂上的燈號反映最近 1 小時的狀況，烘豆機冒煙就是出事了。' },
+    brand: { title: '☕ 咖啡廳監控', blurb: '每個區域是店裡的一角，最多放 6 台設備，每台設備是一支 API。設備頂上的燈號反映最近 1 小時的狀況，烘豆機冒煙就是出事了。中央是 LLM 吧台：後牆黑板螢幕顯示訂閱額度，每個工作中的 AI Session 是一位店員機器人，坐在吧台前做事。' },
     terms: { system: '區', hub: 'LLM 吧台' },
+    agentHome: 'hub',
     minutes: 1050,
     // 區域緊貼成一整片咖啡廳地板：每區是一塊不同鋪面的用餐區，沒有島、沒有縫、沒有連線
-    layout: { shape: 'rect', plate: { w: 3.6, d: 3.6 }, spacing: 1.0, links: false, groundFlush: true },
+    layout: { maxApis: 6, shape: 'rect', plate: { w: 3.6, d: 3.6 }, spacing: 1.0, links: false, groundFlush: true },
     world: {
       terrain: false, noFireflies: false, noBob: true,
       ground: { day: '#a9784a', night: '#24180f', deepDay: '#8f6238', deepNight: '#170f09' },
@@ -368,14 +514,17 @@
     },
     pad: {
       tex: { top: { base: ['#c49a6c', '#b98a5e', '#a9c2a0', '#d6c3a0', '#c4876a', '#9bb5c4'], draw: plank }, pave: { base: '#e9dcc3', draw: checker }, path: { base: '#a8603f', draw: terracotta } },
-      lip: '#7a5436', plazaEdge: '#c8a46a', glow: '#ffb454', roughness: 0.8,
+      seam: 0.01, lip: '#7a5436', plazaEdge: '#c8a46a', glow: '#ffb454', roughness: 0.8,
       underside: { type: 'none' }
     },
     apiArch: ARCH, core, decorate,
     flag: { geo: 'sphere', scale: [0.2, 0.2, 0.2], y: 1.62 },
     beacon: { geo: 'sphere', scale: [0.11, 0.11, 0.11], lift: 0.14 },
     hub: {
-      name: '<i>☕</i>LLM 吧台', coreGeo: 'sphere', coreScale: [0.3, 0.3, 0.3], coreY: 1.85, coreColor: '#ffd9a0', coreEmissive: '#ffa43a', rings: false, glass: false, glow: '#ffb454',
+      name: '<i>☕</i>LLM 吧台', noTanks: true,
+      screens: { max: 4, at: screenAt },          // 後牆的動態額度螢幕：每個訂閱帳號一塊（island.js 畫）
+      seats: { count: SEATS, at: seatAt },        // 座位：工作中的 Session 機器人就坐在這裡（crew.js 用）
+      coreGeo: 'sphere', coreScale: [0.3, 0.3, 0.3], coreY: 1.85, coreColor: '#ffd9a0', coreEmissive: '#ffa43a', rings: false, glass: false, glow: '#ffb454',
       tank: { cap: BRASS, base: '#4b3626', metal: 0.5 },
       body(P, B) {
         P(B, 'cyl', [0, 0.08, 0], [1.7, 0.16, 1.7], 0, DARK);
@@ -391,6 +540,35 @@
         for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; P(B, 'cyl', [Math.cos(a) * 0.66, 0.94, Math.sin(a) * 0.66], [0.05, 0.8, 0.05], 0, BRASS); }
         P(B, 'rbox', [0, 0.32, 0.74], [0.42, 0.42, 0.1], 0, DARK);
         P(B, 'box', [0, 0.32, 0.795], [0.32, 0.32, 0.01], 0, '', 'amber');
+        try {                                                                                                // ---- 精細層 ----
+          for (let k = 0; k < 12; k++) { const a = k * Math.PI / 6; P(B, 'box', [Math.cos(a) * 0.75, 0.42, Math.sin(a) * 0.75], [0.05, 0.5, 0.04], -a, WOOD_D); }   // 吧台立板條
+          P(B, 'cyl', [0, 0.78, 0], [1.6, 0.012, 1.6], 0, BRASS);                                             // 檯面銅邊
+          // 咖啡機細節：雙沖煮頭、把手、蒸氣棒、指示燈、杯架
+          for (const x of [-0.18, 0.18]) { P(B, 'box', [x, 1.12, 0.38], [0.04, 0.03, 0.14], 0, '#1b1715'); P(B, 'cyl', [x, 1.03, 0.34], [0.07, 0.04, 0.07], 0, '#f8f4ec'); }
+          P(B, 'cyl', [0.34, 1.15, 0.2], [0.03, 0.26, 0.03], 0, STEEL_D);
+          P(B, 'sphere', [-0.12, 1.34, 0.26], [0.03, 0.03, 0.03], 0, '', 'green');
+          P(B, 'sphere', [0.12, 1.34, 0.26], [0.03, 0.03, 0.03], 0, '', 'red');
+          P(B, 'box', [0, 1.4, 0], [0.64, 0.03, 0.52], 0, STEEL_D);
+          for (let k = 0; k < 4; k++) P(B, 'cyl', [-0.2 + k * 0.13, 1.45, 0], [0.07, 0.06, 0.07], 0, '#f8f4ec');
+          // 吊燈：三盞琥珀玻璃吊燈（掛在遮陽篷外圍）
+          for (const [x, z] of [[-0.62, 0.78], [0.62, 0.78], [0, -0.95]]) { P(B, 'cyl', [x, 1.55, z], [0.012, 0.5, 0.012], 0, DARK); P(B, 'dome', [x, 1.28, z], [0.2, 0.12, 0.2], 0, '#2b2522'); P(B, 'sphere', [x, 1.24, z], [0.09, 0.09, 0.09], 0, '', 'amber'); }
+          // 吧台上的雜物：糖罐、菜單架、點心罩、盆栽
+          for (let k = 0; k < 3; k++) P(B, 'cyl', [-0.62 + k * 0.1, 0.84, 0.5], [0.07, 0.1, 0.07], 0, ['#e9dcc3', '#c0553a', '#a8c5a0'][k]);
+          P(B, 'box', [0.6, 0.86, 0.45], [0.14, 0.14, 0.02], 0, '#2f3a33');
+          P(B, 'cyl', [0.62, 0.8, 0.4], [0.22, 0.03, 0.22], 0, '#fbf8f2'); P(B, 'dome', [0.62, 0.86, 0.4], [0.2, 0.14, 0.2], 0, '#eaf4fa');
+          P(B, 'cyl', [-0.6, 0.8, -0.3], [0.1, 0.1, 0.1], 0, '#c0693f'); P(B, 'ico', [-0.6, 0.9, -0.3], [0.16, 0.14, 0.16], 1, '#4f8a46');
+          // 後牆上緣貨架：杯子與瓶罐（在額度螢幕上方）
+          P(B, 'box', [0, 1.52, -1.22], [2.2, 0.03, 0.2], 0, WOOD);
+          for (let k = 0; k < 8; k++) P(B, 'cyl', [-0.95 + k * 0.27, 1.59, -1.22], [0.08, 0.1, 0.08], 0, ['#f8f4ec', '#e9dcc3', '#d9c3a0', '#fbf8f2'][k % 4]);
+          for (let k = 0; k < 6; k++) P(B, 'cyl', [-0.8 + k * 0.32, 1.66, -1.14], [0.06, 0.16, 0.06], 0, ['#a8603f', '#6f7fb5', '#5f9a4f', '#c8a46a', '#c0553a', '#3e7c8c'][k]);
+          // 立式價目黑板與落地盆栽
+          P(B, 'box', [1.15, 0.4, 0.62], [0.4, 0.5, 0.03], 0, WOOD_D);
+          P(B, 'box', [1.15, 0.4, 0.64], [0.34, 0.44, 0.01], 0, '#2f3a33');
+          for (let k = 0; k < 3; k++) P(B, 'box', [1.15, 0.5 - k * 0.1, 0.65], [0.24 - k * 0.04, 0.02, 0.005], 0, '', 'white');
+          P(B, 'cyl', [0, 0.17, 0], [1.74, 0.02, 1.74], 0, '', 'orange');
+          if (G(P, B, 'pottedPlant', [-1.2, 0, 0.6], 1.2, 0.3)) G(P, B, 'lampRoundFloor', [1.3, 0, 0.3], 0.95, 0);   // GLB 盆栽與落地燈
+          else for (const sx of [-1]) { P(B, 'cyl', [sx * 1.2, 0.1, 0.6], [0.14, 0.2, 0.14], 0, '#c0693f'); P(B, 'ico', [sx * 1.2, 0.3, 0.6], [0.24, 0.26, 0.24], 1, '#4f8a46'); }
+        } catch (e) { /* 精細層失敗就略過 */ }
       }
     },
     server, bot,
@@ -409,4 +587,6 @@
       }
     }
   };
+  { const ob = SCENE.hub.body; SCENE.hub.body = (P, B, H) => { ob(P, B, H); monitorRoom(P, B); }; }   // 原本的中央建築照畫，再加上後牆螢幕和座位
+  return SCENE;
 })();

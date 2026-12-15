@@ -1,5 +1,5 @@
 // =============================================================
-//  網頁版：API 監控燈號（依系統別分組，每列 3 格）
+//  網頁版：API 監控燈號（每個系統（島）一張卡片）
 //  資料來自桌面程式（/api/monitors）；直接開檔案時顯示示範資料
 //  每次資料更新都會發出 'monitors-data' 事件，給 3D 監控島使用
 // =============================================================
@@ -26,34 +26,18 @@
     return s < 60 ? `${s} 秒前` : s < 3600 ? `${Math.round(s / 60)} 分鐘前` : `${Math.round(s / 3600)} 小時前`;
   };
 
-  function card(m) {
+  const CAP = 6;   // 每座島最多畫 6 支 API（和 3D 島一致）；超過的仍在監控
+
+  // 島卡片裡的一列 API（class 也帶 api-card，儀表板的篩選才找得到）
+  function row(m) {
     const lv = LEVEL[m.level] || LEVEL.unknown;
-    const bars = (m.recent || []).map(r =>
-      `<i class="${r.ok ? '' : 'bad'}" style="--h:${r.ok ? Math.max(.25, Math.min(1, .25 + r.ms / 1200)) : 1}"
-          title="${C.esc(new Date(r.t).toLocaleTimeString())}　${C.esc(r.ok ? r.ms + ' ms' : r.err)}"></i>`).join('');
     const showErr = m.last && !m.last.ok;
     return `
-      <div class="api-card ${lv.cls}" data-id="${m.id}">
-        <div class="api-top">
-          <span class="api-light"><i></i></span>
-          <div class="api-name">
-            <b>${C.esc(m.name)}</b>
-            <small>${C.esc(m.method)} · ${C.esc(m.host)}</small>
-          </div>
-          <span class="api-badge">${lv.text}</span>
-        </div>
-        <div class="api-count">
-          <span class="num">${m.fails ?? 0}</span>
-          <span class="lbl">次異常<br><em>最近 1 小時 · 共檢查 ${m.checks ?? 0} 次</em></span>
-        </div>
-        <div class="api-bars" aria-hidden="true">${bars || '<span class="none">尚無紀錄</span>'}</div>
-        <div class="api-meta">
-          <span>檢查成功率 <b>${m.uptime != null ? m.uptime + '%' : '—'}</b></span>
-          <span>平均 <b>${m.avgMs != null ? m.avgMs + ' ms' : '—'}</b></span>
-          <span data-ago="${m.last ? m.last.t : ''}">${ago(m.last && m.last.t)}</span>
-        </div>
-        ${showErr ? `<div class="api-err">最近一次：${C.esc(m.last.err)}</div>` : ''}
-        <div class="api-rule">目前：${(LEVEL[m.current] || LEVEL.unknown).text}${m.stale ? "（資料過期）" : ""}${m.hourLevel ? "（已恢復，1 小時內曾有異常）" : ""} · P95 ${m.p95Ms ?? "—"} ms<br>🟡 ≥ ${m.yellowFrom} 次　🔴 &gt; ${m.redAbove} 次</div>
+      <div class="api-card api-row ${lv.cls}" data-id="${m.id}" title="${C.esc(m.method)} · ${C.esc(m.host)}　🟡 ≥ ${m.yellowFrom} 次　🔴 > ${m.redAbove} 次">
+        <span class="api-light"><i></i></span>
+        <span class="api-name"><b>${C.esc(m.name)}</b>${showErr ? `<small class="err">${C.esc(m.last.err)}</small>` : `<small>${C.esc(m.method)} · ${C.esc(m.host)}</small>`}</span>
+        <span class="api-row-stat">${m.fails ?? 0} 異常<br><em>成功率 ${m.uptime != null ? m.uptime + '%' : '—'}</em></span>
+        <span class="api-badge">${lv.text}</span>
       </div>`;
   }
 
@@ -78,19 +62,34 @@
       return { name, list, level: worst(list) };
     }).sort((a, b) => (ORDER[a.level] ?? 5) - (ORDER[b.level] ?? 5));
 
-    box.innerHTML = (mode === 'demo' ? '<div class="api-demo">示範資料</div>' : '') + systems.map(s => `
-      <div class="api-group lv-${(LEVEL[s.level] || LEVEL.unknown).cls}" data-system="${C.esc(s.name)}">
-        <div class="api-group-head">
+    box.innerHTML = (mode === 'demo' ? '<div class="api-demo">示範資料</div>' : '') + '<div class="isle-grid">' + systems.map(s => {
+      const cls = (LEVEL[s.level] || LEVEL.unknown).cls;
+      const raw = data.filter(m => sysOf(m) === s.name);                 // 依原本順序：前 6 支就是島上畫出來的那幾支
+      const shown = raw.slice(0, CAP), hidden = raw.length - shown.length;
+      const ups = s.list.filter(m => m.uptime != null).map(m => m.uptime);
+      const up = ups.length ? Math.round(ups.reduce((x, y) => x + y, 0) / ups.length * 10) / 10 + '%' : '—';
+      const p95 = Math.max(0, ...s.list.map(m => m.p95Ms || 0));
+      const bad = n('red', s.list) + n('yellow', s.list);
+      return `
+      <article class="isle-card lv-${cls}" data-system="${C.esc(s.name)}">
+        <header class="isle-head">
           <span class="api-light"><i></i></span>
           <h3>${C.esc(s.name)}</h3>
-          <span class="api-group-sum">${s.list.length} 支 API</span>
-          <span class="side-count">
-            <span class="c g">${n('green', s.list)}</span><span class="c y">${n('yellow', s.list)}</span><span class="c r">${n('red', s.list)}</span>
-          </span>
-          <button class="api-goto" data-system="${C.esc(s.name)}" title="在 3D 監控島上看這個系統">🏝️ 看島</button>
+          <span class="api-badge">${(LEVEL[s.level] || LEVEL.unknown).text}</span>
+        </header>
+        <div class="isle-stats">
+          <div><span class="num">${bad}</span><span class="lbl">需注意<br><em>共 ${s.list.length} 支 API</em></span></div>
+          <div><span class="num sm">${up}</span><span class="lbl">平均成功率</span></div>
+          <div><span class="num sm">${p95 ? p95 + ' ms' : '—'}</span><span class="lbl">最慢 P95</span></div>
         </div>
-        <div class="api-grid">${s.list.map(card).join('')}</div>
-      </div>`).join('');
+        <span class="side-count">
+          <span class="c g" title="正常">${n('green', s.list)}</span><span class="c y" title="注意">${n('yellow', s.list)}</span><span class="c r" title="異常">${n('red', s.list)}</span>
+        </span>
+        <div class="isle-rows">${shown.map(row).join('')}</div>
+        ${hidden > 0 ? `<div class="isle-more">+${hidden} 支未畫在島上，仍在監控</div>` : ''}
+        <button class="api-goto" data-system="${C.esc(s.name)}" title="在 3D 監控島上看這個系統">🏝️ 看島</button>
+      </article>`;
+    }).join('') + '</div>';
   }
 
   // 「看島」→ 捲到下方 3D 監控島並選取那座島

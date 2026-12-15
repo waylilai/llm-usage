@@ -5,12 +5,11 @@
   tools.innerHTML='<button data-open="accounts">帳號</button><button data-open="monitors">API 設定</button><button data-open="settings">通知與備份</button><button id="viewMode">精簡表格</button><button id="motionMode">關閉動畫</button><input id="dashboardSearch" aria-label="搜尋帳號或系統" placeholder="搜尋帳號、API 或系統"><select id="dashboardFilter" aria-label="篩選狀態"><option value="all">全部</option><option value="bad">只看異常／低額度</option><option value="favorite">收藏</option></select><a href="?demo=1">查看示範</a>';
   document.querySelector('.topbar').after(tools);
   const banner=document.createElement('div');banner.className='connection-banner';banner.setAttribute('role','status');banner.hidden=true;tools.after(banner);
-  const decision=document.createElement('section');decision.className='decision-panel';banner.after(decision);
-  const simple=document.createElement('section');simple.className='simple-view';decision.after(simple);
+  const simple=document.createElement('section');simple.className='simple-view';banner.after(simple);
   let simpleMode=new URLSearchParams(location.search).has('simple') || storage.get('llm-simple',false), noMotion=storage.get('llm-no-motion',matchMedia('(prefers-reduced-motion: reduce)').matches), islandLoaded=false;
   let activeScene = 'manual', currentProfile = null, profileSignature = '', sceneReady = false;
   const levelText={green:'正常',yellow:'注意',red:'異常',paused:'暫停',unknown:'等待／過期'};
-  let usage=window.__usageData || [], monitors=window.__monitorsData?.list || [], budget=storage.get('llm-budget',{currency:'TWD',subscriptionBudget:0,apiSpent:0,apiBudget:0}), sources=C.connections || {};
+  let usage=window.__usageData || [], monitors=window.__monitorsData?.list || [], sources=C.connections || {};
   async function loadIsland(){if(islandLoaded)return;islandLoaded=true;const script=document.createElement('script');script.src='island/island.js';document.body.append(script);}
   function rememberManual() {
     storage.set('llm-manual-display', { simple: simpleMode, noMotion, filter: document.getElementById('dashboardFilter').value, search: document.getElementById('dashboardSearch').value, theme: location.hash.slice(1) || 'miner' });
@@ -63,18 +62,6 @@
     const rows=usage.filter(p=>selected(p.name,!p.ok||p.windows?.some(w=>C.leftOf(w)<=C.cfg.warnAt),p.favorite)).flatMap(p=>(p.windows?.length?p.windows:[{}]).map(w=>`<tr><td>${esc(p.name)}</td><td>${esc(w.label||'—')}</td><td>${p.ok&&!stale(p)?Math.round(C.leftOf(w))+'%':'資料不可用／過期'}</td><td>${esc(w.resetAt?new Date(w.resetAt).toLocaleString():'未知')}</td><td>${esc(p.error||'正常')}</td></tr>`));
     const mr=monitors.filter(m=>selected(m.name+' '+m.system,['red','yellow'].includes(m.current)||['red','yellow'].includes(m.level),m.favorite,m.system)).map(m=>`<tr><td>${esc(m.system)} / ${esc(m.name)}</td><td>${esc(levelText[m.current]||levelText.unknown)}</td><td>${esc(levelText[m.level]||levelText.unknown)}</td><td>${m.checks} 次</td><td>${m.uptime??'—'}%</td><td>${m.p95Ms??'—'} ms</td></tr>`);
     simple.innerHTML='<h2>額度</h2><table><thead><tr><th>帳號</th><th>額度</th><th>剩餘</th><th>重置時間</th><th>狀態</th></tr></thead><tbody>'+rows.join('')+'</tbody></table><h2>API</h2><p>目前狀態與近一小時健康度分開顯示；成功率依執行中的檢查樣本計算。</p><table><thead><tr><th>系統／API</th><th>目前狀態</th><th>一小時健康度</th><th>樣本數</th><th>檢查成功率</th><th>P95</th></tr></thead><tbody>'+mr.join('')+'</tbody></table>';
-    if(!decision.querySelector('#budgetCurrency')) buildDecision();
-    const valid=usage.filter(p=>p.ok&&!stale(p)&&p.windows?.length).map(p=>({p,left:Math.min(...p.windows.map(C.leftOf))})).sort((a,b)=>b.left-a.left);
-    const byType=new Map();valid.forEach(v=>{const key=v.p.type||v.p.name;if(!byType.has(key))byType.set(key,v);});
-    decision.querySelector('#recommendations').textContent=valid.length?[...byType.values()].map(v=>`${v.p.name}：最緊額度剩 ${Math.round(v.left)}%`).join('；')+'。排序僅供同服務帳號選用，未比較模型能力。':'尚無新鮮的額度資料，暫不推薦帳號。';
-    const totals={};usage.forEach(p=>{if(p.monthlyCost>0)totals[p.currency]=(totals[p.currency]||0)+p.monthlyCost;});
-    decision.querySelector('#costSummary').textContent='手動登記月費：'+(Object.entries(totals).map(([k,v])=>`${k} ${v}`).join('、')||'尚未填寫（帳號編輯可設定）')+`。${budget.currency} 訂閱預算剩 ${budget.subscriptionBudget-(totals[budget.currency]||0)}；API 預算剩 ${budget.apiBudget-budget.apiSpent}。各幣別分開計算；API 花費需自行更新，未連接計費服務。`;
-  }
-  function buildDecision(){
-    decision.innerHTML='<h2>帳號選用與預算</h2><p id="recommendations"></p><p id="costSummary"></p><label>幣別 <select id="budgetCurrency"><option>TWD</option><option>USD</option><option>EUR</option><option>JPY</option></select></label> <label>訂閱月預算 <input id="subscriptionBudget" type="number" min="0"></label> <label>API 本月已花費 <input id="apiSpent" type="number" min="0"></label> <label>API 月預算 <input id="apiBudget" type="number" min="0"></label><p>預算保存在此瀏覽器；金額為自行登記，預算歸零或超支時會顯示負數。</p>';
-    decision.querySelector('#budgetCurrency').value=budget.currency;
-    for(const k of ['subscriptionBudget','apiSpent','apiBudget'])decision.querySelector('#'+k).value=budget[k];
-    decision.onchange=()=>{budget={currency:decision.querySelector('#budgetCurrency').value};for(const k of ['subscriptionBudget','apiSpent','apiBudget'])budget[k]=Math.max(0,Number(decision.querySelector('#'+k).value)||0);storage.set('llm-budget',budget);render();};
   }
   tools.oninput=()=>{if(activeScene === 'manual') rememberManual();render();};
   window.addEventListener('settings-data',e=>applyWorkspace(e.detail));
