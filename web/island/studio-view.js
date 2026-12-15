@@ -57,6 +57,9 @@ const query = new URLSearchParams(location.search);
 const back = new URL('index.html?scene=office', location.href);
 if(query.get('demo')==='1') back.searchParams.set('demo','1');
 $('#back').href = back;
+const original = new URL(back);
+original.searchParams.set('studio','original');
+$('#original').href = original;
 let current, ticket=0;
 async function select(id) {
   const seq = ++ticket;
@@ -95,4 +98,4 @@ for(const [id,[label]] of Object.entries(styles)){
   b.onclick=()=>select(id);
   $('nav').append(b);
 }
-select(Object.hasOwn(styles,query.get('studio'))?query.get('studio'):'voxel');
+select(Object.hasOwn(styles,query.get('studio'))?query.get('studio'):'modern');

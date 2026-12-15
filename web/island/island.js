@@ -373,27 +373,39 @@ async function main() {
   }
   await loadFurniture();
 
-  // Office material preview is URL-scoped. The regular dashboard loads no studio assets.
+  // Load the selected workstation only when the office is first displayed.
   const previewParams = new URLSearchParams(location.search);
-  const previewId = previewParams.get('studio');
+  const requestedDesk = previewParams.get('studio');
+  const previewId = ['original', 'voxel', 'gaming'].includes(requestedDesk) ? requestedDesk : 'modern';
+  let deskPending = false;
   let sampleDesk = null;
   const studioLink = document.createElement('a');
   const lab = new URL('office-lab.html', location.href);
   if (previewParams.get('demo') === '1') lab.searchParams.set('demo', '1');
   studioLink.textContent = '比較辦公室素材 ↗';
   studioLink.style.cssText = 'display:inline-block;pointer-events:auto;color:#9debd6;font-size:13px;text-decoration:underline';
-  if (previewParams.get('scene') === 'office' && ['modern', 'gaming', 'voxel'].includes(previewId)) {
+  if (previewId !== 'original') lab.searchParams.set('studio', previewId);
+  studioLink.href = lab;
+  async function loadOfficeDesk() {
+    if (deskPending || sampleDesk || previewId === 'original') return;
+    deskPending = true;
     try {
       const studio = await import('./studio.js');
       sampleDesk = await studio.workstation(previewId);
-      lab.searchParams.set('studio', previewId);
       studioLink.textContent = studio.styles[previewId][0] + ' · 切換素材 ↗';
     } catch (e) {
-      studioLink.textContent = '素材載入失敗，已回原版 · 重試 ↗';
+      studioLink.textContent = '素材載入失敗，已回原版 · 切換素材 ↗';
       console.warn('[辦公室] 素材載入失敗', e);
+      return;
+    } finally {
+      deskPending = false;
+    }
+    if (SCN?.id === 'office') {
+      structureKey = '__desk__';
+      update(data);
+      dirty = true;
     }
   }
-  studioLink.href = lab;
   wrap.querySelector('.isl-brand').append(studioLink);
 
   function makeKit(rnd) {
@@ -1952,6 +1964,7 @@ async function main() {
     const bt = document.getElementById('islBrandTitle'), bb = document.getElementById('islBrandBlurb');
     if (bt) bt.textContent = brand.title || DEFAULT_BRAND.title;
     if (bb) bb.textContent = brand.blurb || DEFAULT_BRAND.blurb;
+    if (id === 'office') void loadOfficeDesk();
     studioLink.style.display = id === 'office' ? 'inline-block' : 'none';
     const sb = wrap.querySelector('button[data-act="scene"]');
     if (sb) { sb.lastElementChild.textContent = SCN && SCN.name || '浮島'; sb.firstElementChild.textContent = SCN && SCN.icon || '🏝️'; }
