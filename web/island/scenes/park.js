@@ -373,33 +373,38 @@
     for (const sx of [-1, 1]) {                                                                           // 前緣長椅：椅面、椅背、椅腳
       const bx = sx * ix * 0.43, bz = iz - 0.13;
       if (glb(P, null, 'benchCushion', [bx, TOP, bz], 1.3, Math.PI)) {                                   // GLB 長椅（背朝外緣、面向園內）
-        glb(P, null, 'lampRoundFloor', [bx + sx * 0.3, TOP, bz], 0.5, 0);                                // 長椅旁落地燈
-        glb(P, null, 'pottedPlant', [bx - sx * 0.3, TOP, bz], 0.5, 0);                                   // 長椅另一側盆栽
+        if (!glb(P, null, 'lampRoundFloor', [bx + sx * 0.37, TOP, bz - (isHub ? 0.08 : 0.22)], 0.5, 0))
+          P(null, 'cyl', [bx + sx * 0.37, TOP + 0.21, bz - (isHub ? 0.08 : 0.22)], [0.05, 0.42, 0.05], 0, CREAM);
+        if (!glb(P, null, 'pottedPlant', [bx - sx * 0.37, TOP, bz - (isHub ? 0.08 : 0.22)], 0.5, 0))
+          P(null, 'ico', [bx - sx * 0.37, TOP + 0.15, bz - (isHub ? 0.08 : 0.22)], [0.12, 0.3, 0.12], 0, MINT);
         continue;
       }
       P(null, 'box', [bx, TOP + 0.1, bz], [0.28, 0.025, 0.1], 0, '#c98c4e');
       P(null, 'box', [bx, TOP + 0.17, bz + 0.05], [0.28, 0.08, 0.02], 0, '#c98c4e');
       for (const dx of [-0.11, 0.11]) P(null, 'box', [bx + dx, TOP + 0.05, bz], [0.02, 0.1, 0.09], 0, DARK);
     }
-    if (glb(P, null, 'trashcan', [ix * 0.8, TOP, -iz], 0.2, 0)) {                                         // GLB 垃圾桶
-      if (glb(P, null, 'tableRound', [-ix * 0.8, TOP, -iz], 0.5, 0)) {                                   // 野餐桌＋兩張高腳凳
-        glb(P, null, 'stoolBar', [-ix * 0.8 - 0.2, TOP, -iz], 0.4, 0);
-        glb(P, null, 'stoolBar', [-ix * 0.8 + 0.2, TOP, -iz], 0.4, 0);
-      }
-      glb(P, null, 'speakerSmall', [ix * 0.8 - 0.25, TOP, -iz], 0.5, 0);                                 // 園區廣播小喇叭
-    } else {
+    const tx = -ix * 0.8, tz = -iz + 0.08;
+    if (!glb(P, null, 'tableRound', [tx, TOP, tz], 0.5, 0))
+      P(null, 'cyl', [tx, TOP + 0.09, tz], [0.34, 0.18, 0.34], 0, CREAM);
+    for (const side of [-1, 1]) {
+      if (!glb(P, null, 'stoolBar', [tx + side * 0.26, TOP, tz], [0.4, 0.28, 0.4], 0))
+        P(null, 'cyl', [tx + side * 0.26, TOP + 0.06, tz], [0.1, 0.12, 0.1], 0, MINT);
+    }
+    if (!glb(P, null, 'speakerSmall', [ix * 0.8 - 0.25, TOP, -iz], 0.5, 0))
+      P(null, 'box', [ix * 0.8 - 0.25, TOP + 0.08, -iz], [0.1, 0.16, 0.1], 0, DARK);
+    if (!glb(P, null, 'trashcan', [ix * 0.8, TOP, -iz], 0.2, 0)) {
     P(null, 'cyl', [ix * 0.8, TOP + 0.09, -iz], [0.1, 0.18, 0.1], 0, MINT);                              // 後緣垃圾桶（方塊版）
     P(null, 'cyl', [ix * 0.8, TOP + 0.19, -iz], [0.11, 0.02, 0.11], 0, CREAM);
     }
     // 四條邊上：氣球束與爆米花推車，交錯排列（前緣中央留給主機）
-    const spots = [[-ix * 0.62, iz], [ix * 0.62, iz], [-ix * 0.25, iz], [ix * 0.25, iz]];                  // 後方與左右兩側留給工作站的設施
+    const spots = [[-ix * 0.65, iz], [ix * 0.65, iz], [-ix * 0.22, iz], [ix * 0.22, iz]];                  // 後方與左右兩側留給工作站的設施
     const THREE = H.THREE;
     for (const [role, s] of Object.entries(stationMap(H))) {                                              // 每個工作站旁邊的設施
       const o = s[0], B = new THREE.Matrix4().compose(new THREE.Vector3(o.px, TOP, o.pz),
         new THREE.Quaternion().setFromEuler(new THREE.Euler(0, o.pr, 0)), new THREE.Vector3(1, 1, 1));
       PROPS[role](P, B);
     }
-    spots.forEach(([ex, ez], k) => {
+    if (!isHub) spots.forEach(([ex, ez], k) => {
       if ((k + idx) % 2 === 0) {                                                                          // 氣球束
         for (let l = 0; l < 3; l++) {
           const ox = (l - 1) * 0.09;
@@ -609,13 +614,13 @@
     for (let k = 0; k < SEATS; k++) {
       const s = seatAt(k), z = s.z + 0.45;
       const ck = ['#ff7eb6', '#7fd6c2', '#ffd84d'][(k + 1) % 3];
-      const gl = glb(P, B, 'desk', [s.x, 0, z - 0.32], 0.78, 0);                                           // GLB 小桌（正面朝 +z 對著座位）
+      const gl = glb(P, B, 'desk', [s.x, 0, z - 0.32], [0.78, 0.44 / 0.38440755, 0.78], 0);                                           // GLB 小桌（正面朝 +z 對著座位）
       if (!gl) {
       P(B, 'box', [s.x, 0.2, z - 0.3], [0.44, 0.4, 0.26], 0, ['#ff7eb6', '#7fd6c2', '#ffd84d'][k % 3]);    // 小售票亭
       P(B, 'box', [s.x, 0.42, z - 0.3], [0.5, 0.04, 0.32], 0, '#fff3d6');
       }
-      P(B, 'rbox', [s.x, 0.6, z - 0.4], [0.32, 0.2, 0.03], 0, '#3a2a4a');                                  // 看板
-      P(B, 'box', [s.x, 0.6, z - 0.383], [0.28, 0.16, 0.01], 0, '', k % 3 === 0 ? 'pink' : k % 3 === 1 ? 'cyan' : 'yellow');
+      P(B, 'rbox', [s.x, 0.54, z - 0.4], [0.32, 0.2, 0.03], 0, '#3a2a4a');                                  // 看板
+      P(B, 'box', [s.x, 0.54, z - 0.383], [0.28, 0.16, 0.01], 0, '', k % 3 === 0 ? 'pink' : k % 3 === 1 ? 'cyan' : 'yellow');
       if (gl && glb(P, B, 'chairDesk', [s.x, 0, z], 0.95, Math.PI, { carpet: ck })) continue;              // GLB 彩色椅（面向 -z）
       P(B, 'cyl', [s.x, 0.03, z], [0.24, 0.04, 0.24], 0, '#fff3d6');                                       // 彩色椅
       P(B, 'rbox', [s.x, 0.22, z], [0.24, 0.05, 0.24], 0, ck);

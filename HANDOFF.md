@@ -6,7 +6,7 @@
 ## 1. 先看這裡
 
 - **這是使用者實際在跑的那一份。** 另有一份舊副本 `C:\Users\wen1_lai\Downloads\llm-usage-widget-v1.44`，**不要改**（使用者不用）。曾經改錯過一次。
-- 沒有 git。每次大改前我都把檔案備份到 `.backup-before-*` 資料夾（見第 8 節）。接手後建議先 `git init` 並提交一次。
+- 已有 Git 歷史。家具修正前的基準提交為 8fdbcbc。舊備份見第 8 節。
 - 使用者說中文；回覆要用中文。使用者偏好簡短、簡單、主動語態的句子（STE100 風格）。
 - 驗證方式：`npm test`（見第 3 節）加瀏覽器示範模式 `?demo=1`（見第 3 節）。**測試只覆蓋「方塊後備路徑」，覆蓋不到 GLB 路徑**，GLB 一定要用瀏覽器看。
 - 不要把「代理說沒問題」當成驗證。這次有 4 個代理改了場景檔，我都用瀏覽器重看過。
@@ -104,18 +104,32 @@ fs.readFile(f,(e,d)=>{if(e){s.writeHead(404);return s.end('not found');}s.writeH
 - 可用模型（43 個）：`desk deskCorner chairDesk chair computerScreen laptop computerKeyboard computerMouse lampRoundTable lampRoundFloor lampSquareFloor lampSquareTable lampWall pottedPlant plantSmall1 plantSmall2 plantSmall3 books bookcaseClosed bookcaseClosedWide bookcaseOpen bookcaseOpenLow rugRectangle rugRound loungeSofa loungeSofaLong loungeChair loungeDesignSofa tableCoffee table tableRound cabinetTelevision speaker speakerSmall radio trashcan sideTable sideTableDrawers coatRackStanding benchCushion stoolBar stoolBarSquare televisionModern`。要新增，就把檔案放進該資料夾並加到 `island.js` 的 `FURN_FILES`。
 - 材質名（用於 `tint`）舉例：`desk`＝`wood/metal`；`chairDesk`＝`metalMedium/carpet`；`loungeSofa`＝`carpet/wood`；`pottedPlant`＝`wood/woodDark/plant`。
 
-## 7. 已知問題與未驗證項目（接手先看）
+## 7. 家具與畫質驗證（2026-12-15，v1.45.0）
 
-- **畫質上限**：這套素材是 2018 年低多邊形風格；使用者拿一張 Threads 的寫實像素風辦公室圖當範本（連結在使用者對話中），目前達不到。使用者說過「畫質太粗糙」。若要再提升，方向是：更多／更好的 CC0 素材（需使用者同意下載）、後處理（SSAO、柔光、暖色調色）、更精細的房間配置。
-- 沒有在 **Electron 桌面版**實測 GLB 載入（只在瀏覽器示範模式）。載入走相對路徑 `island/assets/furniture/<name>.glb`。
-- 沒有用**真實的 Claude Code Session** 測過新場景（只用示範資料的 4 個機器人）。
-- 沒驗證「**+N 未畫出**」（示範資料每系統最多 5 支，不會超過 6）。可在 `web/config.js` 的示範資料加到 7 支以上來看。
-- 沒驗證**手機寬度**排版（API 島卡片、整頁）。
-- 夜市的島緣桌、收音機、遊樂園長椅的**朝向**只看過整體畫面，沒逐一近看。
-- `hub.body` 零件數接近測試上限 220：夜市約 191、機場 212、遊樂園 210（含 `monitorRoom` 約 90）。這是**測試用假 `P` 算出的方塊零件數**；GLB 不計入。
-- 浮島（預設）場景的 `hub.addon` 只加了座位與牆面；中央建築沿用 `island.js` 內建外觀。
-- 辦公室的 `emptyCells` 休息區（`assemble` 內）仍是方塊版沙發。
-- 機器人造型沒改。
+### 驗證範圍
+
+- 執行 npm start。確認 3939 由本專案的 electron.exe 提供。桌面小工具用 openExternal 開啟網頁，原生小工具內沒有 3D 場景。以本機 Edge 分別開啟 3939 實際頁和 web/ 靜態伺服器的 index.html?demo=1，各切換六景並檢視截圖。兩邊均載入 43/43 GLB。近照僅在測試頁調整鏡頭及隱藏標籤。
+- 真實工作階段部分驗證。/api/agents 同時回報 Claude 閒置及 Codex 工作中，實際頁顯示兩位員工、一位工作中。稍後 Claude 離開清單。未觀察真實 Claude 工作、等候批准及回到閒置的完整過程。示範資料與自動測試無法代替這項驗證。
+- 測試頁暫時將 ROG 從 4 支增至 8 支。名牌顯示「+2 未畫出」，卡片列 6 支並提示其餘 2 支仍在監控。未修改正式資料或 config.js。
+- Edge 模擬 320、360、390 × 800 CSS 像素。整頁與 API 列均無水平溢出。390 寬全頁截圖可見卡片單欄排列。3D 提示框和右側工具列會遮擋場景。尚未測實體手機。
+- npm test 改前、改後均回傳 0，六景 28 項通過。以 test-v144.js 的假 P 計算 hub.body，機場 212、遊樂園 210、夜市 191、辦公室 180、咖啡廳 174，均低於 220。浮島使用內建建築和 addon，不適用此計數。
+
+### 家具修正
+
+| 場景 | 近看結果與處理 |
+|---|---|
+| 浮島 | 桌寬約 0.514 超出 0.5 間距，縮至約 0.477。調低椅背，讓機器人露出。保留內建建築。 |
+| 咖啡廳 | 中央前兩角的客桌與控台重疊。中央取消這兩組，系統區保留。調整邊桌高度。 |
+| 辦公室 | 加深、加寬工位桌，將鍵鼠移回桌面。調低中央椅背，調整沙發、單椅和接待螢幕。emptyCells 仍使用方塊沙發。 |
+| 夜市 | 島緣桌長邊與兩凳排列一致。收音機原本懸出桌緣且朝外，現朝記帳員，避開算盤和錢箱。中央移除侵入控台的餐桌組。 |
+| 機場 | 中央前緣不再放行李車與交通錐。兩側候機長椅朝向航班牌。修正管制台設備高度。 |
+| 遊樂園 | 兩側長椅靠背朝外、座面朝園內。分開燈、盆栽、氣球和推車，中央前緣不放氣球與推車。調整野餐桌凳和控台高度。 |
+
+各景調整小螢幕與桌面的接觸位置，補上缺少的方塊後備。保留機器人造型、座標函式、場景包裝和 API 上限。局部截圖在本機 artifacts/review/，實際頁可能含帳號資訊，勿提交或分享。
+
+### 畫質方向待決定
+
+現有低多邊形模型缺少細節。建議先用辦公室試作，調整視角、遮擋和工作區分隔，再比較接觸陰影、低強度柔光與暖色調。若要接近寫實像素風，需選擇一致的模型、材質與人物比例。尚未下載素材或變更後處理。
 
 ## 8. 備份位置（回復用）
 
@@ -134,10 +148,8 @@ fs.readFile(f,(e,d)=>{if(e){s.writeHead(404);return s.end('not found');}s.writeH
 - 浮島（預設）場景：`layout: { maxApis: 6, spacing: 1.0, links: false }` 沒有 `shape`，所以仍是六角形；`makeShape` 只在 `shape === 'rect'` 時用矩形。
 - 公司政策擋了 `kenney.nl`。需要新素材時，請先問使用者再下載（要列出檔名、來源、大小）。下載檔放在新的空資料夾，不要執行裡面的檔案。
 
-## 10. 建議的下一步
+## 10. 下一步
 
-1. `git init` 並提交目前狀態。
-2. 用真實資料與 Electron 實機看一遍 6 個場景，特別是 GLB 家具的位置與方向。
-3. 與使用者確認「畫質」目標：要不要找更高品質的素材（人物、辦公室整套），或加後處理。
-4. 補測試：為 GLB 路徑加一個「假 `P.glb` 回傳 true」的測試（咖啡廳代理曾手動這樣驗證過），避免 GLB 呼叫的簽名被改壞。
-5. 補 `+N 未畫出` 的示範資料與手機寬度檢查。
+1. 在真實 Claude Code 工作階段觀察狀態切換和中央座位。
+2. 確認畫質方向後，再做辦公室樣板。另評估窄螢幕提示框遮擋。
+3. 補上單一 GLB 缺失及部分載入的自動測試。

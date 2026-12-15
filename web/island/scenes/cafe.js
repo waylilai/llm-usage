@@ -293,9 +293,13 @@
     P(null, 'cyl', [rx0 + 0.08, y + 0.14, 0.88], [0.03, 0.28, 0.03], 0, DARK);
     // ---- 前方兩個角落的咖啡桌椅（客人坐的位置）----
     for (const sx of [-1, 1]) {
+      if (isHub) continue; // 前方兩角已放置控台
       const x = sx * (rx - 0.45), z = rz - 0.42;
       if (G(P, null, 'tableRound', [x, y, z], [0.55, 0.95, 0.5], 0)) {                                     // GLB 圓桌＋吧台凳（凳面朝向桌子）
-        for (const s of [-1, 1]) G(P, null, 'stoolBar', [x + 0.3 * s, y, z], [0.8, 0.55, 0.8], -s * Math.PI / 2, { carpet: ['#c0553a', '#3e7c8c'][(idx + (s > 0 ? 1 : 0)) % 2] });
+        for (const s of [-1, 1]) {
+          const pos = [x + 0.3 * s, y, z];
+          if (!G(P, null, 'stoolBar', pos, [0.8, 0.55, 0.8], -s * Math.PI / 2, { carpet: ['#c0553a', '#3e7c8c'][(idx + (s > 0 ? 1 : 0)) % 2] })) P(null, 'cyl', [pos[0], pos[1] + 0.12, pos[2]], [0.18, 0.24, 0.18], 0, '#b4563c');
+        }
       } else {
         P(null, 'cyl', [x, y + 0.17, z], [0.05, 0.34, 0.05], 0, DARK);
         P(null, 'cyl', [x, y + 0.35, z], [0.36, 0.04, 0.36], 0, CREAM);
@@ -305,7 +309,11 @@
       P(null, 'cyl', [x + 0.05, y + 0.4, z - 0.03], [0.07, 0.07, 0.07], 0, '#f8f4ec');
     }
     for (const sx of [-1, 1]) { const px = sx * (rx - 0.45), pz = -rz + 0.5, s = 0.8;                         // 後方角落盆栽（有 GLB 就用 GLB 盆栽＋落地燈）
-      if (G(P, null, 'pottedPlant', [px, y, pz + 0.1], 1.3, sx * 0.4)) { G(P, null, 'lampRoundFloor', [px + sx * 0.3, y, pz + 0.1], 0.95, 0); continue; }
+      if (G(P, null, 'pottedPlant', [px, y, pz + 0.1], 1.3, sx * 0.4)) {
+        if (!G(P, null, 'lampRoundFloor', [px + sx * 0.3, y, pz + 0.1], 0.95, 0))
+          P(null, 'cyl', [px + sx * 0.3, y + 0.4, pz + 0.1], [0.05, 0.8, 0.05], 0, '#e9dcc3');
+        continue;
+      }
       P(null, 'cyl', [px * 1.0, y + 0.12 * s, pz + 0.1], [0.2 * s, 0.24 * s, 0.2 * s], 0, '#c0693f');
       for (let l = 0; l < 4; l++) P(null, 'ico', [px + (rnd() - 0.5) * 0.2, y + (0.3 + rnd() * 0.25) * s, pz + 0.1 + (rnd() - 0.5) * 0.2], [0.2 * s, 0.22 * s, 0.2 * s], rnd() * 3, ['#4f8a46', '#6aa257', '#3f7a45'][l % 3]); }
     try {                                                                                                  // ---- 精細層（包起來，出錯不影響原本的裝飾）----
@@ -362,7 +370,10 @@
       if (k % 2 === 0 || isHub) {
         const rot = rnd() * 3;                                                                               // 咖啡桌＋兩張凳子
         if (G(P, null, 'tableRound', [ex, TOP, ez], [0.6, 0.95, 0.55], rot)) {                                // GLB 圓桌＋吧台凳
-          for (const s of [-1, 1]) G(P, null, 'stoolBar', [ex + Math.cos(rot) * 0.36 * s, TOP, ez + Math.sin(rot) * 0.36 * s], [0.8, 0.55, 0.8], Math.atan2(-Math.cos(rot) * s, -Math.sin(rot) * s), { carpet: ['#c0553a', '#3e7c8c', '#d19a2e'][(idx + k) % 3] });
+          for (const s of [-1, 1]) {
+          const pos = [ex + Math.cos(rot) * 0.36 * s, TOP, ez + Math.sin(rot) * 0.36 * s];
+          if (!G(P, null, 'stoolBar', pos, [0.8, 0.55, 0.8], Math.atan2(-Math.cos(rot) * s, -Math.sin(rot) * s), { carpet: ['#c0553a', '#3e7c8c', '#d19a2e'][(idx + k) % 3] })) P(null, 'cyl', [pos[0], pos[1] + 0.12, pos[2]], [0.18, 0.24, 0.18], 0, '#b4563c');
+        }
         } else {
         P(null, 'cyl', [ex, TOP + 0.17, ez], [0.05, 0.34, 0.05], 0, DARK);
         P(null, 'cyl', [ex, TOP + 0.35, ez], [0.4, 0.04, 0.4], 0, CREAM);
@@ -480,12 +491,12 @@
     P(B, 'box', [1.4, 1.62, -1.3], [0.2, 0.06, 0.01], 0, '', 'orange');
     for (let k = 0; k < SEATS; k++) {
       const s = seatAt(k), z = s.z + 0.45;
-      if (!G(P, B, 'sideTable', [s.x, 0, z - 0.3], [0.95, 1.1, 1.45], 0)) {                                // 小吧台（GLB 邊桌；沒載入就畫方塊）
+      if (!G(P, B, 'sideTable', [s.x, 0, z - 0.3], [0.95, 0.44 / 0.38440755, 1.45], 0)) {                                // 小吧台（GLB 邊桌；沒載入就畫方塊）
         P(B, 'box', [s.x, 0.2, z - 0.3], [0.44, 0.4, 0.26], 0, '#7a5436');
         P(B, 'box', [s.x, 0.42, z - 0.3], [0.5, 0.04, 0.32], 0, '#e9dcc3');
       }
-      P(B, 'rbox', [s.x, 0.6, z - 0.4], [0.32, 0.2, 0.03], 0, '#2a201b');                                  // 點單平板
-      P(B, 'box', [s.x, 0.6, z - 0.383], [0.28, 0.16, 0.01], 0, '', k % 3 === 0 ? 'amber' : k % 3 === 1 ? 'orange' : 'green');
+      P(B, 'rbox', [s.x, 0.54, z - 0.4], [0.32, 0.2, 0.03], 0, '#2a201b');                                  // 點單平板
+      P(B, 'box', [s.x, 0.54, z - 0.383], [0.28, 0.16, 0.01], 0, '', k % 3 === 0 ? 'amber' : k % 3 === 1 ? 'orange' : 'green');
       if (!G(P, B, 'stoolBar', [s.x, 0, z], [0.85, 0.65, 0.85], 0, { carpet: '#b4563c' })) {               // 高腳椅（GLB 吧台凳；沒載入就畫方塊）
         P(B, 'cyl', [s.x, 0.03, z], [0.22, 0.04, 0.22], 0, '#2a201b');
         P(B, 'cyl', [s.x, 0.12, z], [0.05, 0.2, 0.05], 0, '#c9a24a');
@@ -566,8 +577,8 @@
           P(B, 'box', [1.15, 0.4, 0.64], [0.34, 0.44, 0.01], 0, '#2f3a33');
           for (let k = 0; k < 3; k++) P(B, 'box', [1.15, 0.5 - k * 0.1, 0.65], [0.24 - k * 0.04, 0.02, 0.005], 0, '', 'white');
           P(B, 'cyl', [0, 0.17, 0], [1.74, 0.02, 1.74], 0, '', 'orange');
-          if (G(P, B, 'pottedPlant', [-1.2, 0, 0.6], 1.2, 0.3)) G(P, B, 'lampRoundFloor', [1.3, 0, 0.3], 0.95, 0);   // GLB 盆栽與落地燈
-          else for (const sx of [-1]) { P(B, 'cyl', [sx * 1.2, 0.1, 0.6], [0.14, 0.2, 0.14], 0, '#c0693f'); P(B, 'ico', [sx * 1.2, 0.3, 0.6], [0.24, 0.26, 0.24], 1, '#4f8a46'); }
+          if (!G(P, B, 'lampRoundFloor', [1.3, 0, 0.3], 0.95, 0)) P(B, 'cyl', [1.3, 0.4, 0.3], [0.05, 0.8, 0.05], 0, '#e9dcc3');
+          if (!G(P, B, 'pottedPlant', [-1.2, 0, 0.6], 1.2, 0.3)) for (const sx of [-1]) { P(B, 'cyl', [sx * 1.2, 0.1, 0.6], [0.14, 0.2, 0.14], 0, '#c0693f'); P(B, 'ico', [sx * 1.2, 0.3, 0.6], [0.24, 0.26, 0.24], 1, '#4f8a46'); }
         } catch (e) { /* 精細層失敗就略過 */ }
       }
     },

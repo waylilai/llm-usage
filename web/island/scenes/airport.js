@@ -241,7 +241,7 @@
       P(B, 'box', [0.15, 0.95, -0.09], [0.04, 0.04, 0.02], 0, '', 'white');
       for (const x of [-0.25, 0.25]) {                                                                       // 櫃台螢幕與鍵盤（優先用 GLB 電腦，沒載入就畫方塊）
         if (glb(P, B, 'computerScreen', [x, 0.33, 0.13], 0.6, 0)) {
-          glb(P, B, 'computerKeyboard', [x, 0.33, 0.25], 0.6, 0);
+          if (!glb(P, B, 'computerKeyboard', [x, 0.33, 0.25], 0.6, 0)) P(B, 'box', [x, 0.336, 0.25], [0.16, 0.012, 0.06], 0, DARK);
           P(B, 'box', [x, 0.44, 0.166], [0.15, 0.09, 0.004], 0, '', 'blue');                                  // 螢幕畫面（發光）
           continue;
         }
@@ -403,9 +403,13 @@
     P(B, 'box', [0, 0.3, 0.472], [0.2, 0.2, 0.004], 0, '', 'blue');                                          // 控制箱螢幕與按鈕
     P(B, 'cyl', [0.07, 0.19, 0.48], [0.03, 0.02, 0.03], 0, RED);
     P(B, 'box', [0, 0.005, 0.7], [0.9, 0.01, 0.06], 0, YEL);                                                 // 前方站位黃線
-    // 候機區長椅：核心兩側各一張，面向立牌看航班（有 GLB 才畫，沒有就不加）
-    glb(P, B, 'benchCushion', [0.68, 0, 0.1], 1.0, -Math.PI / 2, { carpet: BLUE });
-    glb(P, B, 'benchCushion', [-0.68, 0, 0.1], 1.0, Math.PI / 2, { carpet: BLUE });
+    // 兩側長椅面向航班立牌。
+    for (const side of [-1, 1]) {
+      if (!glb(P, B, 'benchCushion', [side * 0.68, 0, 0.1], 1, -side * Math.PI / 2, { carpet: BLUE })) {
+        P(B, 'box', [side * 0.68, 0.1, 0.1], [0.2, 0.2, 0.4], 0, BLUE);
+        P(B, 'box', [side * 0.77, 0.3, 0.1], [0.02, 0.2, 0.4], 0, BLUE);
+      }
+    }
   };
 
   // ---------- 島緣裝飾：泛光燈柱、錐形路標、行李拖車 ----------
@@ -461,11 +465,14 @@
     const cols = [RED, BLUE, TEAL];
     cones(-ex * 0.5, -ez, true); cones(ex * 0.5, -ez, true);                                                 // 後邊：錐形路標（工作站之間）
     for (const sx of [-1, 1]) { cart(sx * ex, -1.2, Math.PI / 2, cols[(idx + sx + 2) % 3]); cones(sx * ex, 1.2, false); }
-    for (const sx of [-1, 1]) { cart(sx * ex * 0.6, ez, 0, cols[(idx + 1) % 3]); cones(sx * ex * 0.25, ez, true); }  // 前邊（中間留給主機）
+    if (!isHub) for (const sx of [-1, 1]) { cart(sx * ex * 0.6, ez, 0, cols[(idx + 1) % 3]); cones(sx * ex * 0.25, ez, true); }  // 前邊（中間留給主機）
 
     for (const sx of [-1, 1]) planter(sx * 0.65, -ez + 0.02);                                                // 後邊花台（在塔台控制台與錐形路標之間）
     for (const sx of [-1, 1]) signPost(sx * ex * 0.83, ez, 0);                                               // 前邊指標牌
-    for (const sx of [-1, 1]) glb(P, null, 'trashcan', [sx * ex * 0.83 + sx * 0.2, TOP, ez], 0.9, 0);       // 指標牌旁的垃圾桶（有 GLB 才畫）
+    for (const sx of [-1, 1]) {
+      const x = sx * (ex * 0.83 + 0.2);
+      if (!glb(P, null, 'trashcan', [x, TOP, ez], 0.9, 0)) P(null, 'cyl', [x, TOP + 0.12, ez], [0.16, 0.24, 0.16], 0, BLUE);
+    }
     const hx2 = S.hx - 0.08, hz2 = S.hz - 0.08;                                                              // 區域邊緣的滑行道邊燈（藍）與接縫標記
     for (let x = -hx2 + 0.5, i = 0; x <= hx2 - 0.4; x += 0.42, i++) for (const sz of [-1, 1]) {
       P(null, 'box', [x, TOP + 0.012, sz * hz2], [0.07, 0.024, 0.07], 0, '', i % 4 === 0 ? 'white' : 'blue');
@@ -695,14 +702,14 @@
       const s = seatAt(k), z = s.z + 0.45;
       const glow = k % 3 === 0 ? 'cyan' : k % 3 === 1 ? 'green' : 'blue';
       if (glb(P, B, 'desk', [s.x, 0, z - 0.3], [0.72, 1.1, 0.9], 0)) {                                     // 管制台：GLB 書桌（正面朝 +z，也就是朝向座椅）＋電腦螢幕＋鍵盤
-        glb(P, B, 'computerScreen', [s.x, 0.42, z - 0.38], 0.68, 0);
-        glb(P, B, 'computerKeyboard', [s.x, 0.42, z - 0.24], 0.6, 0);
+        if (!glb(P, B, 'computerScreen', [s.x, 0.423, z - 0.38], 0.68, 0)) P(B, 'box', [s.x, 0.535, z - 0.345], [0.24, 0.224, 0.03], 0, '#1a2233');
+        if (!glb(P, B, 'computerKeyboard', [s.x, 0.423, z - 0.24], 0.6, 0)) P(B, 'box', [s.x, 0.429, z - 0.24], [0.16, 0.012, 0.06], 0, '#1a2233');
         P(B, 'box', [s.x, 0.55, z - 0.327], [0.2, 0.12, 0.004], 0, '', glow);                              // 螢幕畫面（發光）
       } else {
         P(B, 'box', [s.x, 0.2, z - 0.3], [0.44, 0.4, 0.26], 0, '#dfe3e8');                                 // 管制台
         P(B, 'box', [s.x, 0.42, z - 0.3], [0.5, 0.04, 0.32], 0, '#4a5566');
-        P(B, 'rbox', [s.x, 0.6, z - 0.4], [0.32, 0.2, 0.03], 0, '#1a2233');                                // 雷達螢幕
-        P(B, 'box', [s.x, 0.6, z - 0.383], [0.28, 0.16, 0.01], 0, '', glow);
+        P(B, 'rbox', [s.x, 0.54, z - 0.4], [0.32, 0.2, 0.03], 0, '#1a2233');                                // 雷達螢幕
+        P(B, 'box', [s.x, 0.54, z - 0.383], [0.28, 0.16, 0.01], 0, '', glow);
       }
       if (!glb(P, B, 'chairDesk', [s.x, 0, z], 0.75, Math.PI, { carpet: '#2c3e66' })) {                    // 座椅：GLB 辦公椅（轉 180 度面向後牆），椅墊海軍藍
         P(B, 'cyl', [s.x, 0.03, z], [0.24, 0.04, 0.24], 0, '#4a5566');                                     // 座椅（方塊版）

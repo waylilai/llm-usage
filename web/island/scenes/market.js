@@ -401,10 +401,10 @@
     for (let k = 0; k < 4; k++) {                                                                  // 步道外側：桌椅與冰桶（在攤位與步道之間）
       const ex = [1.4, -1.1, -1.45, -1.0][k], ez = Math.max(-hz + 0.55, Math.min(hz - 0.55, [-2.15, 1.95, -0.35, -2.3][k]));                // 避開各角色的工作站
       if (k % 2 === 0 || isHub) {
-        const rot = Math.PI / 2;
+        if (isHub && k === 1) continue; // 前排控台與座椅佔用此處
         const stoolCol = ['#3a78d8', '#e5463f', '#f2c230'];
         if (gfit(P, null, 'table', [ex, TOP, ez], [0.56, 0.36, 0.4], Math.PI / 2, { wood: '#e5463f' })) {      // GLB 塑膠桌＋吧台凳
-          for (const s of [-1, 1]) gfit(P, null, 'stoolBar', [ex, TOP, ez + s * 0.42], [0.22, 0.27, 0.2], 0, { carpet: stoolCol[(idx + k + (s > 0 ? 1 : 0)) % 3], wood: '#3a3a40' });
+          for (const s of [-1, 1]) if (!gfit(P, null, 'stoolBar', [ex, TOP, ez + s * 0.42], [0.22, 0.27, 0.2], 0, { carpet: stoolCol[(idx + k + (s > 0 ? 1 : 0)) % 3], wood: '#3a3a40' })) P(null, 'cyl', [ex, TOP + 0.135, ez + s * 0.42], [0.2, 0.27, 0.2], 0, stoolCol[idx % 3]);
           P(null, 'cyl', [ex + 0.04, TOP + 0.4, ez - 0.03], [0.08, 0.08, 0.08], 0, '#f8f4ec');
         } else {
         P(null, 'cyl', [ex, TOP + 0.17, ez], [0.05, 0.34, 0.05], 0, DARK);
@@ -432,8 +432,13 @@
     for (let i = 0; i < 3; i++) P(null, 'sphere', [fx - 0.06, TOP + 0.43, -1.08 + i * 0.08], [0.04, 0.04, 0.04], 0, '#e5463f');
     P(null, 'box', [fx + 0.06, TOP + 0.4, -1.28], [0.16, 0.1, 0.18], 0, '#2f7a4a');                     // 錢箱
     P(null, 'box', [fx + 0.06, TOP + 0.46, -1.28], [0.1, 0.02, 0.12], 0, '', 'green');
-    gfit(P, null, 'radio', [fx - 0.02, TOP + 0.36, -0.82], [0.2, 0.14, 0.08], Math.PI / 2);                  // GLB 收音機（只在有載入時加）
-    if (isHub) for (const px of [-1.12, 1.12]) gfit(P, null, 'pottedPlant', [px, TOP, hz - 0.4], [0.2, 0.4, 0.22]);   // 廣場兩側盆栽
+    // 喇叭朝向記帳員，避開算盤，底面完整落在桌上。
+    if (!gfit(P, null, 'radio', [fx + 0.13, TOP + 0.36, -0.94], [0.2, 0.14, 0.08], -Math.PI / 2))
+      P(null, 'box', [fx + 0.13, TOP + 0.43, -0.94], [0.08, 0.14, 0.2], 0, DARK);
+    if (isHub) for (const px of [-1.12, 1.12]) {
+      if (!gfit(P, null, 'pottedPlant', [px, TOP, hz - 0.4], [0.2, 0.4, 0.22]))
+        P(null, 'ico', [px, TOP + 0.2, hz - 0.4], [0.2, 0.4, 0.22], 0, '#478952');
+    }
     // RD 炸鍋（前端）
     P(null, 'box', [-0.55, TOP + 0.17, zf + 0.35], [0.56, 0.34, 0.34], 0, STEEL);
     for (const dx of [-0.13, 0.13]) {
@@ -634,13 +639,13 @@
     P(B, 'box', [1.4, 1.62, -1.3], [0.2, 0.06, 0.01], 0, '', 'orange');
     for (let k = 0; k < SEATS; k++) {
       const s = seatAt(k), z = s.z + 0.45;
-      const gs = gfit(P, B, 'table', [s.x, 0, z - 0.3], [0.5, 0.42, 0.3], 0, { wood: '#a02a24' });          // GLB 小攤桌（紅）
+      const gs = gfit(P, B, 'table', [s.x, 0, z - 0.3], [0.5, 0.44, 0.3], 0, { wood: '#a02a24' });          // GLB 小攤桌（紅）
       if (!gs) {
       P(B, 'box', [s.x, 0.2, z - 0.3], [0.44, 0.4, 0.26], 0, '#a02a24');                                   // 小攤車
       P(B, 'box', [s.x, 0.42, z - 0.3], [0.5, 0.04, 0.32], 0, '#e0b84a');
       }
-      P(B, 'rbox', [s.x, 0.6, z - 0.4], [0.32, 0.2, 0.03], 0, '#2b1c1c');                                  // 價目螢幕
-      P(B, 'box', [s.x, 0.6, z - 0.383], [0.28, 0.16, 0.01], 0, '', k % 3 === 0 ? 'yellow' : k % 3 === 1 ? 'orange' : 'red');
+      P(B, 'rbox', [s.x, 0.54, z - 0.4], [0.32, 0.2, 0.03], 0, '#2b1c1c');                                  // 價目螢幕
+      P(B, 'box', [s.x, 0.54, z - 0.383], [0.28, 0.16, 0.01], 0, '', k % 3 === 0 ? 'yellow' : k % 3 === 1 ? 'orange' : 'red');
       if (!gfit(P, B, 'stoolBar', [s.x, 0, z], [0.24, 0.25, 0.22], 0, { carpet: '#c0392b', wood: '#e0b84a' })) {   // GLB 吧台凳（紅墊金腳），失敗改圓板凳
       P(B, 'cyl', [s.x, 0.12, z], [0.22, 0.2, 0.22], 0, '#c0392b');
       P(B, 'cyl', [s.x, 0.23, z], [0.24, 0.04, 0.24], 0, '#e0b84a');
