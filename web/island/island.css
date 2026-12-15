@@ -178,7 +178,7 @@
 .isl-emote span { display: inline-block; animation: islBob 1.2s ease-in-out infinite; filter: drop-shadow(0 1px 2px #0005); }
 .isl-say {
   position: relative; max-width: 190px; padding: 6px 10px 7px; border-radius: 14px; pointer-events: none;
-  background: #fffdf8; color: var(--ink); font: 700 14px/1.45 "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  background: #fffdf8; color: var(--ink); font: 700 16px/1.45 "Noto Sans TC", "Microsoft JhengHei", sans-serif;
   box-shadow: 0 2px 4px #4a2a1418, 0 8px 20px #4a2a1424; opacity: 0; transform: translateY(6px) scale(.9);
   transition: opacity .25s, transform .25s cubic-bezier(.3, 1.6, .5, 1);
 }
@@ -186,16 +186,16 @@
   content: ""; position: absolute; left: 50%; bottom: -6px; margin-left: -6px;
   border: 6px solid transparent; border-bottom: 0; border-top-color: #fffdf8;
 }
-.isl-say b { display: block; font: 800 12px ui-monospace, Consolas, monospace; letter-spacing: 1px; color: var(--rc); }
+.isl-say b { display: block; font: 800 14px ui-monospace, Consolas, monospace; letter-spacing: 1px; color: var(--rc); }
 .isl-say.show { opacity: 1; transform: none; }
 .isl-say.hot { background: #fff1ec; box-shadow: 0 0 0 2px #ef444455, 0 8px 20px #4a2a1424; }
 .isl-say.hot::after { border-top-color: #fff1ec; }
 .isl-tag {
   display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px 1px 2px; border-radius: 999px; cursor: pointer;
-  background: rgba(255, 252, 248, .9); color: var(--ink); font: 800 13px "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  background: rgba(255, 252, 248, .9); color: var(--ink); font: 800 15px "Noto Sans TC", "Microsoft JhengHei", sans-serif;
   box-shadow: 0 1px 4px #4a2a1420; white-space: nowrap; pointer-events: auto;
 }
-.isl-tag i { font: 800 11px ui-monospace, Consolas, monospace; font-style: normal; color: #fff; background: var(--rc);
+.isl-tag i { font: 800 13px ui-monospace, Consolas, monospace; font-style: normal; color: #fff; background: var(--rc);
              border-radius: 999px; padding: 1px 5px; }
 .isl-card .crew-badge { display: inline-block; padding: 2px 8px; border-radius: 8px; color: #fff; font: 700 12px ui-monospace, Consolas, monospace; }
 .isl-card .rename { display: block; margin-top: 12px; font-size: 12px; color: #7a6a61; }
@@ -451,41 +451,41 @@
   display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 5px; max-width: 200px;
   padding: 3px 9px 3px 4px; border-radius: 12px; cursor: pointer; pointer-events: auto; white-space: nowrap;
   background: rgba(20, 24, 34, .86); color: #f3f6ff; border: 1px solid var(--pc);
-  font: 800 12px "Noto Sans TC", "Microsoft JhengHei", sans-serif; box-shadow: 0 0 10px #0004;
+  font: 800 14px "Noto Sans TC", "Microsoft JhengHei", sans-serif; box-shadow: 0 0 10px #0004;
 }
-.isl-bot .ic { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--pc); font-size: 11px; }
+.isl-bot .ic { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--pc); font-size: 13px; }
 .isl-bot .ic { box-shadow: 0 0 0 2px var(--tc, transparent); }               /* 工作中：外圈顏色＝正在用的工具類別 */
 .isl-bot .pj::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
   background: var(--proj, #8a93a6); margin-right: 5px; vertical-align: middle; }   /* 專案代表色 */
 .isl-bot b { color: #fff; }
 .isl-bot .pj { max-width: 96px; overflow: hidden; text-overflow: ellipsis; color: #e6ebf5; }
-.isl-bot small { display: none; flex-basis: 100%; text-align: center; font: 700 12px "Noto Sans TC", "Microsoft JhengHei", sans-serif; color: #aeb8cc; white-space: normal; }
+.isl-bot small { display: none; flex-basis: 100%; text-align: center; font: 700 14px "Noto Sans TC", "Microsoft JhengHei", sans-serif; color: #aeb8cc; white-space: normal; }
 .isl-bot:hover, .isl-bot.waiting { z-index: 2; }
 .isl-bot:hover small, .isl-bot.waiting small { display: block; }
 .isl-bot.waiting { border-color: #f59e0b; box-shadow: 0 0 0 3px #f59e0b99, 0 0 26px #f59e0bcc; animation: islBotWait 1s ease-in-out infinite; }
-.isl-bot .st { flex-basis: 100%; text-align: center; padding: 1px 8px; margin: -1px -5px 1px -0px; border-radius: 9px; font-weight: 800; font-size: 13px; letter-spacing: .5px; }
+.isl-bot .st { flex-basis: 100%; text-align: center; padding: 1px 8px; margin: -1px -5px 1px -0px; border-radius: 9px; font-weight: 800; font-size: 15px; letter-spacing: .5px; }
 .isl-bot .st.busy { background: #16a34a; color: #fff; }
 .isl-bot .st.idle { background: #64748b; color: #e2e8f0; font-weight: 700; }
 .isl-bot .st.gone { background: #475569; color: #cbd5e1; }
-.isl-bot .st.waiting { background: #f59e0b; color: #1f1300; font-size: 16px; padding: 3px 12px; animation: islStBlink .9s ease-in-out infinite; }
+.isl-bot .st.waiting { background: #f59e0b; color: #1f1300; font-size: 18px; padding: 3px 12px; animation: islStBlink .9s ease-in-out infinite; }
 /* 思考中（模型在想下一步）：靛藍，和「工作中」（正在用工具）的綠色分開 */
 .isl-bot .st.thinking { background: #6366f1; color: #fff; }
 /* 等你回答（AI 問你問題）：粉紅，和「等你批准」的琥珀色分開 */
-.isl-bot .st.answer { background: #ec4899; color: #fff; font-size: 16px; padding: 3px 12px; animation: islStBlink .9s ease-in-out infinite; }
+.isl-bot .st.answer { background: #ec4899; color: #fff; font-size: 18px; padding: 3px 12px; animation: islStBlink .9s ease-in-out infinite; }
 .isl-bot.waiting.answer { border-color: #ec4899; box-shadow: 0 0 0 3px #ec489999, 0 0 26px #ec4899cc; background: rgba(64, 8, 38, .94); }
 /* 等你回應的標籤：放大到 1.5 倍（以前 1.25）、字加大、說明文字改成白色粗體 */
 .isl-bot.waiting { transform-origin: bottom center; scale: 1.5; background: rgba(60, 38, 4, .94); border-width: 2px; max-width: 260px; }
-.isl-bot.waiting .pj { color: #fff; font-size: 13px; max-width: 160px; }
-.isl-bot.waiting small { font-size: 12px; font-weight: 700; color: #fff; }
+.isl-bot.waiting .pj { color: #fff; font-size: 15px; max-width: 160px; }
+.isl-bot.waiting small { font-size: 14px; font-weight: 700; color: #fff; }
 .isl-bot.idle { opacity: .6; filter: saturate(.5); }
 @keyframes islStBlink { 50% { background: #fde047; box-shadow: 0 0 10px #fde047; } }
 .isl-bot.gone { opacity: .4; }
 @keyframes islBotWait { 50% { transform: translateY(-3px); } }
 /* 機器人的提醒氣泡（只有「等你回應」會出現）：比一般台詞大、有色框；等你批准＝琥珀色，等你回答＝粉紅色 */
 .isl-bot-say { max-width: 250px; padding: 9px 14px 10px; background: #fff3c4; color: #3b2300; border: 2px solid #f59e0b;
-  font: 800 15px/1.45 "Noto Sans TC", "Microsoft JhengHei", sans-serif; box-shadow: 0 0 0 4px #f59e0b55, 0 8px 24px #0006; }
+  font: 800 17px/1.45 "Noto Sans TC", "Microsoft JhengHei", sans-serif; box-shadow: 0 0 0 4px #f59e0b55, 0 8px 24px #0006; }
 .isl-bot-say::after { border-top-color: #fff3c4; }
-.isl-bot-say b { font-size: 13px; }
+.isl-bot-say b { font-size: 15px; }
 .isl-bot-say.answer { background: #ffe0f0; color: #4a0a2c; border-color: #ec4899; box-shadow: 0 0 0 4px #ec489955, 0 8px 24px #0006; }
 .isl-bot-say.answer::after { border-top-color: #ffe0f0; }
 @media (prefers-reduced-motion: reduce) { .isl-agents.waiting, .isl-bot.waiting { animation: none; } }
