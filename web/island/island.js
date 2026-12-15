@@ -373,6 +373,29 @@ async function main() {
   }
   await loadFurniture();
 
+  // Office material preview is URL-scoped. The regular dashboard loads no studio assets.
+  const previewParams = new URLSearchParams(location.search);
+  const previewId = previewParams.get('studio');
+  let sampleDesk = null;
+  const studioLink = document.createElement('a');
+  const lab = new URL('office-lab.html', location.href);
+  if (previewParams.get('demo') === '1') lab.searchParams.set('demo', '1');
+  studioLink.textContent = '比較辦公室素材 ↗';
+  studioLink.style.cssText = 'display:inline-block;pointer-events:auto;color:#9debd6;font-size:13px;text-decoration:underline';
+  if (previewParams.get('scene') === 'office' && ['modern', 'gaming', 'voxel'].includes(previewId)) {
+    try {
+      const studio = await import('./studio.js');
+      sampleDesk = await studio.workstation(previewId);
+      lab.searchParams.set('studio', previewId);
+      studioLink.textContent = studio.styles[previewId][0] + ' · 切換素材 ↗';
+    } catch (e) {
+      studioLink.textContent = '素材載入失敗，已回原版 · 重試 ↗';
+      console.warn('[辦公室] 素材載入失敗', e);
+    }
+  }
+  studioLink.href = lab;
+  wrap.querySelector('.isl-brand').append(studioLink);
+
   function makeKit(rnd) {
     const solid = [], buckets = {};      // buckets：發光通道名稱 → 零件
     const tmp = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
@@ -393,6 +416,12 @@ async function main() {
       return true;
     };
     put.glbSize = (name) => (furn[name] ? furn[name].size : null);
+    const desks = [];
+    put.sampleDesk = base => {
+      const instance = sampleDesk.clone();
+      instance.applyMatrix4(base);
+      desks.push(instance);
+    };
     function build() {
       const toGeo = (items, colored) => {
         if (!items.length) return null;
@@ -412,6 +441,7 @@ async function main() {
         return merged;
       };
       const out = new THREE.Group();
+      for (const desk of desks) out.add(desk);
       const sg = toGeo(solid, true);
       if (sg) { const m = new THREE.Mesh(sg, solidMat); m.castShadow = m.receiveShadow = true; out.add(m); }
       for (const [name, items] of Object.entries(buckets)) {
@@ -876,6 +906,10 @@ async function main() {
   }
   // 每支 API 的建築：場景包提供 apiArch（陣列，依名稱固定挑一種）；失敗就退回預設膠囊建物
   function putApiBuilding(put, base, m, rnd) {
+    if (sampleDesk && SCN?.id === 'office') {
+      put.sampleDesk(base);
+      return 0.86;
+    }
     const list = SCN && SCN.apiArch && SCN.apiArch.length ? SCN.apiArch : ARCH;
     const fn = list[hashStr(m.name) % list.length];
     try { return fn(put, base, mulberry32(hashStr(m.id || m.name)), H) || 1; }
@@ -1918,6 +1952,7 @@ async function main() {
     const bt = document.getElementById('islBrandTitle'), bb = document.getElementById('islBrandBlurb');
     if (bt) bt.textContent = brand.title || DEFAULT_BRAND.title;
     if (bb) bb.textContent = brand.blurb || DEFAULT_BRAND.blurb;
+    studioLink.style.display = id === 'office' ? 'inline-block' : 'none';
     const sb = wrap.querySelector('button[data-act="scene"]');
     if (sb) { sb.lastElementChild.textContent = SCN && SCN.name || '浮島'; sb.firstElementChild.textContent = SCN && SCN.icon || '🏝️'; }
     applyTime();

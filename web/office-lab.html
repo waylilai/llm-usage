@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>辦公室選材室 · LLM 能量站</title>
+<script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}</script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f3ee;color:#162e2b;font:15px/1.6 system-ui,"Microsoft JhengHei",sans-serif}
+main{width:min(1160px,94%);margin:0 auto;padding:24px 0}header,footer,nav,.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:clamp(25px,3vw,38px);margin:4px 0 16px;letter-spacing:.03em}small{font-weight:700;letter-spacing:.16em;color:#436b61}
+a,button{font:inherit;color:inherit;cursor:pointer;text-decoration:none}button,.go{border:1px solid #bdc9bf;background:transparent;border-radius:10px;padding:10px 17px;font-weight:600}
+nav{gap:8px}nav button{flex:1;white-space:nowrap}button[aria-pressed=true],.go{background:#144c42;color:white;border-color:#144c42}
+figure{position:relative;overflow:hidden;margin:14px 0;border-radius:18px;background:#e2e6dd;height:clamp(380px,60vh,720px)}canvas{display:block;width:100%;height:100%;touch-action:none}
+.bar{position:absolute;right:14px;top:14px;gap:6px}.bar button{padding:6px 12px;background:#fffffff0;font-size:14px}
+#status{position:absolute;left:16px;top:14px;background:#fff;padding:6px 12px;border-radius:8px}footer p{margin:3px 0;color:#49615a}strong{font-size:19px}.go[aria-disabled=true]{pointer-events:none;opacity:.5}
+@media(max-width:630px){nav button{padding:8px 4px;font-size:13px}main{padding:14px 0}figure{height:51vh}.bar{top:auto;bottom:10px}.go{width:100%;text-align:center}footer p{font-size:13px}}
+</style></head><body><main>
+<header><small>LLM 能量站　/　素材實驗室</small><a id="back" href="index.html?scene=office">返回辦公室 ↗</a></header>
+<h1>比較辦公室工位</h1>
+<nav aria-label="選擇素材"></nav>
+<figure><canvas aria-label="可旋轉、縮放的 3D 工位"></canvas><span id="status" role="status">載入模型中…</span><div class="bar"><button id="front">正面</button><button id="reset">重設視角</button></div></figure>
+<footer><div><strong id="title"></strong><p id="desc"></p><p>拖曳旋轉，滾輪或雙指縮放。切換素材時保留視角。</p></div>
+<a class="go" aria-disabled="true">在辦公室預覽 →</a></footer>
+</main><script type="module" src="island/studio-view.js"></script></body></html>
