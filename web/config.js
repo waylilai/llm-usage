@@ -53,7 +53,8 @@ window.WIDGET_CONFIG = {
     const now = Date.now(), M = 60e3;
     return [
       { id: 'claude:demo-1', source: 'claude', project: 'onecms-admin', state: 'working', kind: 'edit', tool: 'Edit', job: 'code', since: now - 18 * M, last: now, tools: 42, sub: 0, tokens: [120000, 18000, 2400000, 90000, 61] },
-      { id: 'claude:demo-2', source: 'claude', project: 'brainhub-rag', state: 'waiting', kind: 'bash', tool: 'Bash', job: 'test', since: now - 7 * M, last: now, tools: 9, sub: 0 },
+      { id: 'claude:demo-2', source: 'claude', project: 'brainhub-rag', state: 'waiting', wait:'answer', kind: '', tool: 'AskUserQuestion',
+        decision:{id:'demo-choice',questions:[{question:'要先檢查哪個項目？',options:[{label:'執行測試',description:'檢查現有功能'},{label:'檢查畫面',description:'比較桌面與手機版'}]}]}, job: 'test', since: now - 7 * M, last: now, tools: 9, sub: 0 },
       { id: 'codex:demo-3', source: 'codex', project: 'quarterly-report', state: 'working', kind: '', tool: '', job: '', since: now - 3 * M, last: now, tools: 0, sub: 0, via: 'log' }
     ];
   },

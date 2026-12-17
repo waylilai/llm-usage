@@ -55,7 +55,8 @@ const TOKEN_SCAN_MS = 30 * 1000;
 
 // ---------- 可調整的設定 ----------
 const REFRESH_MS = 60 * 1000;             // 多久抓一次用量
-const WEB_PORT = 3939;                    // 網頁版網址：http://127.0.0.1:3939
+const WEB_PORT = 3939;
+const questions = require('./agent-questions')({port:WEB_PORT});                    // 網頁版網址：http://127.0.0.1:3939
 const FETCH_TIMEOUT_MS = 30 * 1000;       // 單次抓取逾時
 const WORKER_MAX_AGE_MS = 30 * 60 * 1000; // 背景頁面多久重新載入一次
 
@@ -275,6 +276,9 @@ const ERROR_TEXT = {
   TIMEOUT: '連線逾時',
   NEED_SETUP: '需要先完成設定',
   BAD_TOKEN: 'Token 或 API 金鑰無效、權限不足',
+  ORG_MISMATCH: '登入成功，但找不到指定的 Claude 組織。請核對組織名稱或登入帳號。',
+  ORG_AMBIGUOUS: '找到多個 Claude 組織，請在帳號設定填寫完整企業組織名稱。',
+  ORG_DENIED: 'Claude 拒絕讀取該組織的用量（403），請確認使用者權限。',
   EMPTY: '沒有讀到額度資料',
   NO_URL: '還沒填用量頁面網址',
   NETWORK: '無法連線到網站，請檢查網路'
@@ -321,7 +325,7 @@ async function fetchAccount(a) {
         // 單頁應用（Gemini 之類）對「看不見的視窗」可能整個不繪製。
         // 第一次讀到空白時，把視窗搬到螢幕外真的顯示一次，讓它以為自己可見，再讀一遍。
         // 沒登入、或被導回首頁這類「再讀一次也不會變」的情況就不重試，免得每分鐘白跑兩輪
-        const pointless = raw && raw.__error && /NOT_LOGGED_IN|NO_ORG|導回首頁/.test(raw.__error);
+        const pointless = raw && raw.__error && /NOT_LOGGED_IN|NO_ORG|ORG_MISMATCH|ORG_AMBIGUOUS|ORG_DENIED|導回首頁/.test(raw.__error);
         if (!pointless && (!raw || raw.__error || !(t.parse(raw, a) || []).length)) {
           if (alive(w) && !w.isVisible()) {
             try {
@@ -813,6 +817,8 @@ const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.json': 'application/json; charset=utf-8'
@@ -825,6 +831,32 @@ function sendStatic(req, res, file, entry) {
   const headers = { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: entry.etag, Vary: 'Accept-Encoding' };
   if (req.headers['if-none-match'] === entry.etag) { res.writeHead(304, headers); return res.end(); }
   let body = entry.buf;
+  if (ext === '.mp3' || ext === '.ogg') {
+    const stream = (status, range) => {
+      res.writeHead(status, headers);
+      if (req.method === 'HEAD' || !entry.size || res.destroyed) return res.end();
+      const input = fs.createReadStream(file, range);
+      res.once('close', () => input.destroy());
+      input.once('error', () => res.destroy());
+      input.pipe(res);
+    };
+    headers['Accept-Ranges'] = 'bytes';
+    const match = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+    if (match && (match[1] || match[2])) {
+      const size = entry.size;
+      const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+      const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
+      if (start > end) {
+        res.writeHead(416, { 'Content-Range': 'bytes */' + size });
+        return res.end();
+      }
+      headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + size;
+      headers['Content-Length'] = end - start + 1;
+      return stream(206,{start,end});
+    }
+    headers['Content-Length'] = entry.size;
+    return stream(200);
+  }
   if (COMPRESSIBLE.has(ext) && body.length > 1024) {
     const accept = String(req.headers['accept-encoding'] || '');
     if (/\bbr\b/.test(accept)) { entry.br ||= zlib.brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 } }); body = entry.br; headers['Content-Encoding'] = 'br'; }
@@ -868,6 +900,7 @@ function startServer() {
     }
     // 通用事件：只收這台電腦上的程式（hooks）。網頁一律不行：
     // 瀏覽器送出的請求都會帶 Origin；自訂標頭 X-Agent-Event 也會觸發預檢，而這裡不回應 CORS，跨站網頁送不進來。
+    if (url.pathname === '/api/agent-answer') return questions.handle(req,res);
     if (url.pathname === '/api/agent-event') {
       const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
       if (req.method !== 'POST' || !local || req.headers.origin || req.headers['x-agent-event'] !== '1'
@@ -882,11 +915,22 @@ function startServer() {
       } catch { if (!res.headersSent) res.writeHead(413); return res.end(); }
       let ev; try { ev = JSON.parse(body || '{}'); } catch { res.writeHead(400); return res.end(); }
       if (ev && ev.event === 'usage') { if (tokenUsage) tokenUsage.push(ev); return sendJSON(res, { ok: true }); }
+      if (ev?.questions) {
+        if (questions.open(ev,res)) return;
+        return sendJSON(res,{picks:null});
+      }
+      if (['end','idle','prompt'].includes(ev?.event)) questions.cancel(ev.source+':'+ev.session);
       const ok = agents.apply(ev);
       res.writeHead(ok ? 200 : 400, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify({ ok }));
     }
-    if (url.pathname === '/api/agents') return sendJSON(res, { now: Date.now(), agents: agentList(), hooks: (({ installed, partial }) => ({ installed: !!installed, partial: !!partial }))(hooksStatus()) });
+    if (url.pathname === '/api/agents') {
+      const view = req.method==='GET' && req.headers['x-widget-action']==='robot-questions' &&
+        (!req.headers.origin || req.headers.origin==='http://127.0.0.1:'+WEB_PORT);
+      if(view)questions.view();
+      const {installed,partial,interactive}=hooksStatus();
+      return sendJSON(res,{now:Date.now(),agents:view?questions.attach(agentList()):agentList(),hooks:{installed,partial,interactive}});
+    }
     if (url.pathname === '/api/tokens') return sendJSON(res, tokenUsage ? tokenUsage.summary() : { updated: 0 });
     // 回放：最近的 AI 員工事件（只有類型、工具名稱、專案資料夾名稱，沒有內容與路徑）
     if (url.pathname === '/api/agent-log') {
@@ -943,6 +987,10 @@ function startServer() {
     // 靜態檔：記憶體快取（檔案改了就重讀）＋ ETag（瀏覽器重驗證回 304）＋ brotli／gzip 壓縮（壓一次，之後重複使用）
     fs.stat(file, (err, st) => {
       if (err || !st.isFile()) { res.writeHead(404); return res.end('Not found'); }
+      // 背景音樂採串流，避免輪播後把整份曲庫留在 Electron 的靜態快取。
+      if (/\.(mp3|ogg)$/.test(file)) {
+        return sendStatic(req,res,file,{size:st.size,etag:'"'+st.size+'-'+st.mtimeMs+'"'});
+      }
       let entry = staticCache.get(file);
       if (!entry || entry.mtimeMs !== st.mtimeMs || entry.size !== st.size) {
         fs.readFile(file, (err2, buf) => {
@@ -1033,11 +1081,11 @@ async function toggleClaudeHooks() {
   const r = await dialog.showMessageBox({
     type: 'question', buttons: [removing ? '移除' : '安裝', '取消'], defaultId: 1, cancelId: 1, title: 'Claude Code 即時事件',
     message: removing ? '要移除 LLM 能量站的 Claude Code hooks 嗎？' : '要讓 Claude Code 即時把工作狀態送到 3D 島嗎？',
-    detail: (removing ? '只會移除能量站自己加的項目，其他 hooks 不動。' : '會在 ' + st.settingsFile + ' 加入 hooks（先備份成 settings.json.bak-llm-energy）。\n只送事件類型、工具名稱、專案資料夾名稱與工作類別，不送對話內容、檔名或程式碼。\n需要電腦裝有 Node.js；裝好後開「新的」Claude Code 對話才會生效。')
+    detail: (removing ? '只會移除能量站自己加的項目，其他 hooks 不動。' : '會在 ' + st.settingsFile + ' 加入 hooks（先備份成 settings.json.bak-llm-energy）。\n事件與選擇題傳至本機。監控頁開啟時，Claude 選擇題最多等待 90 秒，可點機器人回答。問題與答案不寫入事件紀錄。\n需要電腦裝有 Node.js；裝好後開「新的」Claude Code 對話才會生效。')
   });
   if (r.response !== 0) return;
   try {
-    const out = removing ? claudeHooks.remove() : claudeHooks.install({ hookDir: path.join(app.getPath('userData'), 'hooks') });
+    const out = removing ? claudeHooks.remove() : claudeHooks.install({ interactive:true, hookDir: path.join(app.getPath('userData'), 'hooks') });
     dialog.showMessageBox({ type: 'info', title: 'Claude Code 即時事件', message: removing ? '已移除。' : '已安裝，請開一個新的 Claude Code 對話。', detail: out.backup ? '備份：' + out.backup : '' });
   } catch (e) { dialog.showErrorBox('Claude Code 即時事件', '沒有完成：' + e.message); }
   hooksStatusCache = null;

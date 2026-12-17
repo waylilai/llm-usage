@@ -18,13 +18,14 @@
     if (busy || document.hidden) return;
     busy = true;
     try {
-      const r = await fetch('/api/agents', { cache: 'no-store' });
+      const r = await fetch('/api/agents', { cache: 'no-store', headers:{'x-widget-action':'robot-questions'} });
       if (!r.ok) throw new Error(r.status);
       const d = await r.json();
       emit(Array.isArray(d.agents) ? d.agents : [], { hooks: d.hooks, now: d.now });
     } catch { /* 桌面版沒開：島上的 AI 員工維持原樣，等下次 */ }
     finally { busy = false; }
   }
+  window.addEventListener('robot-refresh',poll);
   poll();
   setInterval(poll, 5000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });

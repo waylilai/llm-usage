@@ -1049,8 +1049,10 @@
   // =============================================================
   //  外殼：選單、畫布、計分、鍵盤滑鼠
   // =============================================================
+  // 3D 街機房間（rooms/*.js）各自向 window.IslandRooms 登記遊戲定義；少一個檔案只是少一款遊戲
+  (window.IslandRooms || []).forEach(d => GAMES.push(d));
   window.__ISLAND_GAMES = { GAMES, DIFFS, W, H };   // 給 test-games.js 用
-  window.createIslandGames = function createIslandGames({ wrap, onOpen, onClose } = {}) {
+  window.createIslandGames = function createIslandGames({ wrap, THREE, onOpen, onClose } = {}) {
     const root = document.createElement('div');
     root.className = 'isl-games';
     root.hidden = true;
@@ -1067,6 +1069,7 @@
           <div class="ig-tags" role="group" aria-label="分類"></div>
         </div>
         <div class="ig-menu"></div>
+        <div class="room-controls"><button class="room-pause"></button><strong class="room-status" aria-live="polite"></strong></div>
         <div class="ig-play" hidden>
           <div class="ig-bar">
             <span class="ig-name"></span>
@@ -1075,7 +1078,7 @@
             <button class="ig-again">重玩</button>
           </div>
           <canvas class="ig-canvas" width="${W}" height="${H}" tabindex="0"></canvas>
-          <p class="ig-how"></p>
+          <p class="ig-how"></p><div class="radio"></div>
         </div>
       </div>`;
     (wrap || document.body).appendChild(root);
@@ -1094,15 +1097,71 @@
     })();
     let tagFilter = '全部';
 
-    const TAGS = ['全部', ...new Set(GAMES.map(g => g.tag))];
+    const library = GAMES.filter(d => d.mode !== '3d');
+    const radio = $('.radio'), pause = $('.room-pause'), status = $('.room-status');
+    let phase = '', previous = 0, attempts = 0, finishDelay = 0;
+    function enterRoom(id) {
+      const i = GAMES.findIndex(d => d.id === id && d.mode === '3d');
+      if (i < 0) return;
+      open = true; root.hidden = false;
+      root.classList.add('in-room');
+      root.dataset.roomTheme = id;
+      onOpen?.();
+      window.islandSound.scene(id);
+      window.islandSound.controls(radio);
+      start(i);
+    }
+    function setPhase(value) {
+      cancelAnimationFrame(raf);
+      phase = value;
+      pause.textContent = ({ ready:'開始挑戰', playing:'暫停', paused:'繼續', over:'再來一局' })[value];
+      if (phase === 'playing') {
+        last = performance.now();
+        stage().focus();
+        raf = requestAnimationFrame(frame);
+        window.islandSound.cue('go');
+      } else if (phase !== 'over') {
+        game.cancel?.();
+        pause.focus();
+      }
+      status.textContent = phase === 'paused' ? '已暫停' : phase === 'ready' ? def.desc : '';
+    }
+    pause.onclick = () => {
+      if (phase === 'over') start(GAMES.indexOf(def));
+      else setPhase(phase === 'playing' ? 'paused' : 'playing');
+    };
+    const pauseRoom = () => { if (open && phase === 'playing') setPhase('paused'); };
+    window.addEventListener('blur', pauseRoom);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) pauseRoom(); });
+    function progress(s,dt) {
+      const info = game.report();
+      if (info.attempts > attempts) {
+        attempts = info.attempts;
+        window.islandSound.cue(s > previous ? 'hit' : 'miss');
+        previous = s;
+        scoreEl.animate([{transform:'scale(1.4)'},{transform:'scale(1)'}],250);
+      }
+      const goal = def.medals.find(n => n > s);
+      const message = info.live + '  ·  ' + (goal ? '距下一枚獎牌 ' + (goal-s) + ' 分' : '🥇 金牌達成');
+      if (status.textContent !== message) status.textContent = message;
+      if (!game.done()) return;
+      finishDelay += dt;
+      if (finishDelay < .85) return;
+      setPhase('over');
+      const md = medalOf(def,s);
+      status.textContent = (md ? md.icon + md.name : '挑戰結束') + '  ·  ' + s + ' 分  ·  ' + info.summary;
+      window.islandSound.cue(md ? 'win' : 'enter');
+      pause.focus();
+    }
+    const TAGS = ['全部', ...new Set(library.map(g => g.tag))];
     diffsEl.innerHTML = DIFFS.map(d =>
       `<button data-diff="${d.id}" class="${d.id === diff.id ? 'on' : ''}">${d.name}</button>`).join('');
     tagsEl.innerHTML = TAGS.map(t =>
       `<button data-tag="${esc(t)}" class="${t === tagFilter ? 'on' : ''}">${esc(t)}</button>`).join('');
 
     function renderMenu() {
-      const list = GAMES.map((g, i) => ({ g, i })).filter(({ g }) => tagFilter === '全部' || g.tag === tagFilter);
-      subEl.textContent = `${GAMES.length} 款 · ${diff.name} · 玩的時候島嶼會暫停`;
+      const list = GAMES.map((g, i) => ({ g, i })).filter(({ g }) => g.mode !== '3d' && (tagFilter === '全部' || g.tag === tagFilter));
+      subEl.textContent = `${library.length} 款 · ${diff.name} · 玩的時候島嶼會暫停`;
       menuEl.innerHTML = list.map(({ g, i }) => {
         const b = bestOf(g.id, diff.id);
         const md = b ? medalOf(g, b) : null;
@@ -1123,7 +1182,7 @@
       diff = DIFFS.find(d => d.id === b.dataset.diff) || DIFFS[1];
       try { localStorage.setItem('island-game-diff', diff.id); } catch { /* 忽略 */ }
       diffsEl.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.diff === diff.id));
-      renderMenu();
+      if (phase) start(GAMES.indexOf(def)); else renderMenu();
     });
     tagsEl.addEventListener('click', e => {
       const b = e.target.closest('[data-tag]'); if (!b) return;
@@ -1148,37 +1207,92 @@
       raf = requestAnimationFrame(frame);
       const dt = Math.min((now - last) / 1000 || 0, 0.05);
       last = now;
+      if (session && phase !== 'playing') return;
       game.update(dt);
-      game.draw(p, g);
+      if (session) game.render(); else game.draw(p, g);       // 3D 遊戲自己畫（mode: '3d'）
       const s = game.score();
-      scoreEl.textContent = s;
+      if (scoreEl.textContent !== String(s)) scoreEl.textContent = s;
+      if (session) progress(s, dt);
       if (game.done && game.done() && s > savedBest) {
         savedBest = s;
-        saveBest(def.id, diff.id, s);
+        saveBest(session ? 'arcade2-'+def.id : def.id, diff.id, s);
         const md = medalOf(def, s);
         bestEl.textContent = `新紀錄 ${s}${md ? '　' + md.icon + md.name : ''}`;
         refreshBest();
       }
     }
 
+    // ---- 3D 遊戲：每次開始都用一塊全新的畫布（WebGL context 釋放後，同一塊畫布不能再用） ----
+    let session = null;
+    const stage = () => (session ? session.canvas : canvas);
+    function endSession() {
+      if (session) { session.stop(); session = null; }
+      canvas.style.display = '';
+    }
+    function makeCanvas3D() {
+      const el = document.createElement('canvas');
+      el.className = 'ig-canvas ig-canvas3d';
+      el.width = W; el.height = H; el.tabIndex = 0;
+      canvas.after(el);
+      canvas.style.display = 'none';
+      el.addEventListener('contextmenu', e => e.preventDefault());
+      el.addEventListener('pointerdown', e => {
+        if (phase !== 'playing' || !e.isPrimary) return;
+        el.focus();
+        try { el.setPointerCapture(e.pointerId); } catch { /* 沒有這個指標就算了 */ }   // 在畫布外放開滑鼠也收得到 pointerup
+        if (game && game.pointer) { const [x, y] = pos(e, el); game.pointer(x, y, 'down', e.button); }
+      });
+      el.addEventListener('pointermove', e => {
+        if (phase !== 'playing' || !e.isPrimary) return;
+        if (game && game.pointer) { const [x, y] = pos(e, el); game.pointer(x, y, 'move'); }
+      });
+      el.addEventListener('pointerup', e => {
+        if (phase !== 'playing' || !e.isPrimary) return;
+        if (game && game.pointer) { const [x, y] = pos(e, el); game.pointer(x, y, 'up', e.button); }
+      });
+      el.addEventListener('pointercancel', () => game?.cancel?.());
+      return el;
+    }
+
     function start(i) {
+      endSession();
       def = GAMES[i];
-      game = def.create(diff);
-      savedBest = bestOf(def.id, diff.id);
+      if (def.mode === '3d') {
+        const G3 = window.IslandGames3D;
+        const s = G3 && THREE ? G3.startGame3D({ def, DF: diff, THREE, makeCanvas: makeCanvas3D }) : { ok: false };
+        if (!s.ok) {                                       // 沒有 WebGL：回選單並說明，不崩潰
+          canvas.style.display = '';
+          hide();
+          window.alert('無法開啟 3D 房間，請確認 WebGL 可用。');
+          subEl.textContent = '⚠️ 這台電腦無法使用 3D，請改玩其他遊戲';
+          return;
+        }
+        session = s; game = s.game;
+      } else game = def.create(diff);
+      savedBest = bestOf(session ? 'arcade2-'+def.id : def.id, diff.id);
       nameEl.textContent = `${def.emoji} ${def.name}`;
       const m = def.medals || [];
       bestEl.textContent = (savedBest ? `最高 ${savedBest}　` : '')
         + (m.length ? `🥉${m[0]} 🥈${m[1]} 🥇${m[2]}` : '');
       howEl.textContent = def.how;
       menuEl.hidden = true; playEl.hidden = false; backBtn.hidden = false;
-      canvas.focus();
+      scoreEl.textContent = '0';
+      if (session) {
+        previous = attempts = finishDelay = 0;
+        $('.ig-title').textContent = def.emoji + ' ' + def.roomName;
+        $('.ig-panel').setAttribute('aria-label',def.roomName);
+        backBtn.hidden = true;
+        game.render();
+        setPhase('ready');
+      } else stage().focus();
       last = performance.now();
       cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(frame);
+      if (!session) raf = requestAnimationFrame(frame);
     }
 
     function toMenu() {
       cancelAnimationFrame(raf);
+      endSession();
       game = null; def = null;
       menuEl.hidden = false; playEl.hidden = true; backBtn.hidden = true;
       refreshBest();
@@ -1193,7 +1307,12 @@
     function hide() {
       if (!open) return;
       open = false; root.hidden = true;
-      cancelAnimationFrame(raf); game = null;
+      phase = '';
+      root.classList.remove('in-room');
+      delete root.dataset.roomTheme;
+      $('.ig-title').textContent = '🎮 小遊戲';
+      $('.ig-panel').setAttribute('aria-label','監控島小遊戲');
+      cancelAnimationFrame(raf); endSession(); game = null;
       onClose && onClose();
     }
 
@@ -1206,8 +1325,8 @@
     $('.ig-close').addEventListener('click', hide);
     $('.ig-again').addEventListener('click', () => { if (def) start(GAMES.indexOf(def)); });
 
-    const pos = e => {
-      const r = canvas.getBoundingClientRect();
+    const pos = (e, el = canvas) => {
+      const r = el.getBoundingClientRect();
       return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height];
     };
     canvas.addEventListener('contextmenu', e => e.preventDefault());
@@ -1221,11 +1340,20 @@
 
     const onKey = (e, down) => {
       if (!open) return;
-      if (down && e.key === 'Escape') { if (def) toMenu(); else hide(); return; }
+      if (down && e.key === 'Escape') { if (phase || !def) hide(); else toMenu(); return; }
       if (!game) return;
+      if (session) {
+        if (radio.contains(e.target) || e.target.tagName === 'BUTTON') {
+          if (down && phase === 'paused' && e.key.toLowerCase() === 'p') pause.click();
+          return;
+        }
+        if (down && !e.repeat && e.key.toLowerCase() === 'p') { pause.click(); return; }
+        if (phase !== 'playing' || e.repeat) return;
+        if (e.key.startsWith('Arrow')) e.preventDefault();
+      }
       // 遊戲進行中，空白鍵／Enter 不該順便按下剛好有焦點的按鈕（例如「重玩」）
       const onButton = document.activeElement && document.activeElement.tagName === 'BUTTON' && root.contains(document.activeElement);
-      if (onButton && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); if (down) canvas.focus(); }
+      if (onButton && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); if (down) stage().focus(); }
       if (game.key) game.key(e, down);
     };
     // 只在 window 掛一組監聽。以前面板和 window 各掛一組，焦點落在面板裡的按鈕時
@@ -1236,6 +1364,6 @@
     sizeCanvas();
     new ResizeObserver(sizeCanvas).observe(canvas);
 
-    return { show, hide, toggle: () => (open ? hide() : show()), isOpen: () => open, count: GAMES.length };
+    return { show, hide, enterRoom, toggle: () => (open ? hide() : show()), isOpen: () => open, count: library.length };
   };
 })();

@@ -10,7 +10,8 @@ global.window = global; global.devicePixelRatio = 1;
 global.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); } };
 global.performance = global.performance || { now: () => Date.now() };
 eval(src);
-const { GAMES, DIFFS, W, H } = global.__ISLAND_GAMES;
+const { GAMES: ALL_GAMES, DIFFS, W, H } = global.__ISLAND_GAMES;
+const GAMES = ALL_GAMES.filter(g => g.mode !== '3d');   // 3D 街機的規則另由 test-arcade.js 驗證
 
 // 記錄畫了什麼、畫在哪裡
 function fakeCtx() {
@@ -25,8 +26,8 @@ const paintSrc = src.match(/function paint\(g\) \{[\s\S]*?\n  \}\n/)[0];
 const C = eval('(' + src.match(/const C = (\{[\s\S]*?\});/)[1] + ')');
 const paint = eval('(function(){ const W=' + W + ',H=' + H + '; ' + paintSrc + ' return paint; })()');
 
-ok(GAMES.length === 16, '遊戲數量', GAMES.length + ' 款');
-ok(new Set(GAMES.map(g => g.id)).size === GAMES.length, '遊戲 id 沒有重複');
+ok(GAMES.length === 16, '2D 遊戲數量', GAMES.length + ' 款');
+ok(new Set(ALL_GAMES.map(g => g.id)).size === ALL_GAMES.length, '遊戲 id 沒有重複');
 
 for (const def of GAMES) {
   ok(Array.isArray(def.medals) && def.medals.length === 3 && def.medals[0] < def.medals[1] && def.medals[1] < def.medals[2],

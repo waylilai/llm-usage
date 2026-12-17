@@ -2,9 +2,9 @@
 //  Claude Code 轉接器：把 Claude Code hooks 的事件轉成 LLM 能量站的「通用事件」，送到本機。
 //
 //  Claude Code 會在每個事件時執行：node claude-hook.js（stdin 是一段 JSON：session_id、cwd、hook_event_name、tool_name…）
-//  只送出「事件類型、工具名稱、專案資料夾、工作類別代號」，不送對話內容、檔名或程式碼。
+//  一般事件只送出「事件類型、工具名稱、專案資料夾、工作類別代號」，不送對話內容、檔名或程式碼。
 //  能量站沒開也沒關係：送不出去就安靜結束，不影響 Claude 工作。
-//  這個程式絕不能在 stdout 印東西（某些事件的 stdout 會被當成給 Claude 的內容）。
+//  --answer 僅傳送選擇題給本機，且僅在使用者作答後輸出 Claude 的回覆。
 //  只用 Node 內建模組，安裝時會複製到 %APPDATA%\LLM 能量站\hooks\ 執行。
 // =============================================================
 const http = require('http');
@@ -78,18 +78,55 @@ function send(payload) {
   });
 }
 
+// 只有明確配對的 AskUserQuestion 使用同步模式。傳回選項索引後由本機原始資料組成答案。
+async function answer(data,p) {
+  if(data.hook_event_name!=='PreToolUse'||data.tool_name!=='AskUserQuestion'||data.tool_input?.answers)return;
+  const questions=data.tool_input?.questions;
+  if(!Array.isArray(questions)||!questions.length)return;
+  const body=Buffer.from(JSON.stringify({...p,questions:questions.map(q=>({
+    question:q.question,multiSelect:q.multiSelect===true,options:q.options.map(o=>({label:o.label,description:o.description}))
+  }))}));
+  if(body.length>65536)return;
+  const picks=await new Promise(resolve=>{
+    const req=http.request({host:'127.0.0.1',port:PORT,path:'/api/agent-event',method:'POST',
+      headers:{'X-Agent-Event':'1','Content-Type':'application/json','Content-Length':body.length}},res=>{
+        clearTimeout(connect);
+        let text='';
+        res.on('data',c=>{if(text.length<8192)text+=c;});
+        res.on('error',()=>resolve(null));
+        res.on('end',()=>{try{resolve(JSON.parse(text).picks);}catch{resolve(null);}});
+      });
+    const connect=setTimeout(()=>req.destroy(),1500);
+    req.on('error',()=>{clearTimeout(connect);resolve(null);});
+    req.end(body);
+  });
+  if(!Array.isArray(picks)||picks.length!==questions.length)return;
+  const answers=Object.create(null);
+  for(const [i,q] of questions.entries()){
+    const row=picks[i];
+    if(!Array.isArray(row)||!row.length||(!q.multiSelect&&row.length!==1)||new Set(row).size!==row.length||
+      !row.every(n=>Number.isInteger(n)&&n>=0&&n<q.options.length))return;
+    answers[q.question]=row.map(n=>q.options[n].label).join(', ');
+  }
+  process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',
+    permissionDecision:'allow',updatedInput:{questions,answers}}}));
+}
+
 async function main() {
   const chunks = [];
   for await (const c of process.stdin) chunks.push(c);
   // 去掉 BOM：從 Windows PowerShell 用管線送進來時開頭會多一個
   let data; try { data = JSON.parse(Buffer.concat(chunks).toString('utf8').replace(/^﻿/, '') || '{}'); } catch { return; }
   const p = payloadFor(data);
-  if (p && p.session) await send(p);
+  if (p && p.session) {
+    if(process.argv.includes('--answer')) await answer(data,p);
+    else await send(p);
+  }
 }
 
 if (require.main === module) {
   // 無論如何都不能讓 Claude 等太久，也不能失敗
-  setTimeout(() => process.exit(0), 1500).unref();
-  main().catch(() => {}).finally(() => process.exit(0));
+  setTimeout(() => process.exit(0), process.argv.includes('--answer')?95000:1500).unref();
+  main().catch(() => {});
 }
 module.exports = { jobFor, payloadFor };

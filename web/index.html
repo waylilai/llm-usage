@@ -57,6 +57,7 @@
         <p id="status">連線中…</p>
       </div>
     </div>
+    <label class="palette-label">配色<select id="pagePalette"></select></label>
     <nav class="switcher" id="switcher" aria-label="切換風格"></nav>
     <button id="btnRefresh" class="icon-btn" title="立即重新整理">⟳</button>
   </header>
@@ -75,24 +76,20 @@
       </div>
 
       <div class="isl-tools">
-        <button data-act="scene" title="切換場景：浮島／咖啡廳／辦公室／夜市／機場／遊樂園（會記住）"><span>🏝️</span><strong>浮島</strong></button>
+        <button data-act="scene" title="選擇場景與音樂"><span>🏝️</span><strong>浮島</strong></button>
         <button data-act="overview" title="回到全景"><span>🗺️</span>全景</button>
         <button data-act="bird" title="從正上方看"><span>🛰️</span>鳥瞰</button>
-        <button data-act="packets" class="on" title="顯示資料封包"><span>📦</span>封包</button>
-        <button data-act="clock" title="讓時間自動流動（預設停在夜晚）"><span>⏯️</span>時鐘</button>
+        <button data-act="packets" class="on" aria-pressed="true" title="顯示資料封包"><span>📦</span>封包</button>
         <button data-act="games" title="打開小遊戲（玩的時候島嶼會暫停，省效能）"><span>🎮</span>小遊戲</button>
+        <button data-act="sound" title="選擇配樂、音量與雷雨音效"><span>🎵</span>音樂</button>
+        <button data-act="next" title="下一首"><span>⏭</span>下一首</button>
+        <button data-act="center" title="拉近遊樂中心"><span>🕹️</span>遊樂中心</button>
         <button data-act="preset" title="切換畫質：流暢優先 / 平衡 / 畫質優先"><span>🎚️</span><strong>平衡</strong></button>
         <button data-act="perf" title="顯示幀率與目前算圖解析度"><span>📊</span>效能</button>
       </div>
       <div class="isl-perf" id="islPerf" hidden></div>
 
-      <div class="isl-hud">
-        <span class="isl-clock" id="islClock">10:00</span>
-        <button data-time="360">清晨</button>
-        <button data-time="720">白天</button>
-        <button data-time="1080">黃昏</button>
-        <button data-time="1260" class="on">夜晚</button>
-      </div>
+      <div class="local-time"><span title="UTC+8">台北</span><time id="islClock"></time><a id="guandu" href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">關渡 · 更新中</a></div>
 
       <aside class="isl-card" id="islCard" hidden></aside>
 
@@ -152,8 +149,19 @@
   <script src="agents.js"></script>
   <script src="island/crew-model.js"></script>
   <script src="island/crew-model-f.js"></script>
+  <script src="island/local.js"></script>
+  <script src="island/weather.js"></script>
+  <script src="island/weather-audio.js"></script>
   <script src="island/crew.js"></script>
-  <script src="island/games.js"></script>
+  <script src="island/garden.js"></script>
+  <script src="island/arcade-art.js"></script>
+  <script src="island/arcade-center.js"></script>
+  <script src="island/radio.js"></script>
+  <script src="island/games3d.js"></script>
+  <script src="island/rooms/batting.js"></script>
+<script src="island/rooms/hoops.js"></script>
+<script src="island/rooms/claw.js"></script>
+<script src="island/games.js"></script>
   <script src="island/geo.js"></script>
   <!-- 場景包（外觀換皮）：每個檔案向 window.IslandScenes 註冊；少一個檔案只是少一個選項 -->
   <script src="island/scenes/island.js"></script>

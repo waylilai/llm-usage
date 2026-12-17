@@ -58,12 +58,13 @@ function status({ settingsFile = settingsPathOf() } = {}) {
   try {
     const hooks = readSettings(settingsFile).hooks || {};
     const installed = EVENTS.filter(ev => (hooks[ev] || []).some(isOurs));
-    return { ok: true, settingsFile, installed: installed.length === EVENTS.length, partial: installed.length > 0 && installed.length < EVENTS.length, claudeFound: fs.existsSync(path.dirname(settingsFile)) };
+    const interactive=(hooks.PreToolUse||[]).some(g=>isOurs(g)&&g.hooks.some(h=>h.command?.endsWith(' --answer')));
+    return { ok: true, settingsFile, interactive, installed: installed.length === EVENTS.length, partial: installed.length > 0 && installed.length < EVENTS.length, claudeFound: fs.existsSync(path.dirname(settingsFile)) };
   } catch (e) { return { ok: false, settingsFile, error: e.message }; }
 }
 
 // hookDir：轉接器要複製到哪裡；node：node.exe 的完整路徑（找不到就不安裝）
-function install({ settingsFile = settingsPathOf(), hookDir, node = findNode(), source = path.join(__dirname, 'hooks', 'claude-hook.js') } = {}) {
+function install({ interactive=false, settingsFile = settingsPathOf(), hookDir, node = findNode(), source = path.join(__dirname, 'hooks', 'claude-hook.js') } = {}) {
   if (!hookDir) throw new Error('缺少轉接器資料夾');
   if (!node) throw new Error('找不到 node。Claude Code hooks 需要 Node.js，請先到 nodejs.org 安裝 LTS 版再試一次。');
   const data = readSettings(settingsFile);
@@ -80,6 +81,7 @@ function install({ settingsFile = settingsPathOf(), hookDir, node = findNode(), 
   const cmd = commandFor(node, hookFile);
   const hooks = data.hooks && typeof data.hooks === 'object' && !Array.isArray(data.hooks) ? data.hooks : (data.hooks = {});
   for (const ev of EVENTS) hooks[ev] = [...(Array.isArray(hooks[ev]) ? hooks[ev] : []).filter(g => !isOurs(g)), { hooks: [{ type: 'command', command: cmd, async: true, timeout: 5 }] }];
+  if(interactive) hooks.PreToolUse.push({matcher:'^AskUserQuestion$', hooks:[{type:'command',command:cmd+' --answer',timeout:100}]});
   writeSettings(settingsFile, data);
   return { ok: true, settingsFile, backup, hookFile, command: cmd };
 }

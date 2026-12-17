@@ -57,8 +57,10 @@
   function render(){
     connection();
     const now=Date.now(), stale=p=>!p.ok||(p.lastSuccess&&now-p.lastSuccess>C.staleLimit(p));
-    document.querySelectorAll('.prov').forEach(el=>{const p=usage.find(p=>p.id===el.dataset.prov);if(p){el.classList.toggle('data-stale',!!stale(p));el.classList.toggle('filtered-out',!selected(p.name,!p.ok||p.windows?.some(w=>C.leftOf(w)<=C.cfg.warnAt),p.favorite));}});
-    document.querySelectorAll('.api-card').forEach(el=>{const m=monitors.find(m=>m.id===el.dataset.id);if(m)el.classList.toggle('filtered-out',!selected(m.name+' '+m.system,['red','yellow'].includes(m.current)||['red','yellow'].includes(m.level),m.favorite,m.system));});
+    const accountsById=new Map(usage.map(p=>[String(p.id),p])), monitorsById=new Map(monitors.map(m=>[String(m.id),m]));
+    document.querySelectorAll('.prov').forEach(el=>{const p=accountsById.get(el.dataset.prov);if(p){el.classList.toggle('data-stale',!!stale(p));el.classList.toggle('filtered-out',!selected(p.name,!p.ok||p.windows?.some(w=>C.leftOf(w)<=C.cfg.warnAt),p.favorite));}});
+    document.querySelectorAll('.api-card').forEach(el=>{const m=monitorsById.get(el.dataset.id);if(m)el.classList.toggle('filtered-out',!selected(m.name+' '+m.system,['red','yellow'].includes(m.current)||['red','yellow'].includes(m.level),m.favorite,m.system));});
+    if(!simpleMode)return;
     const rows=usage.filter(p=>selected(p.name,!p.ok||p.windows?.some(w=>C.leftOf(w)<=C.cfg.warnAt),p.favorite)).flatMap(p=>(p.windows?.length?p.windows:[{}]).map(w=>`<tr><td>${esc(p.name)}</td><td>${esc(w.label||'—')}</td><td>${p.ok&&!stale(p)?Math.round(C.leftOf(w))+'%':'資料不可用／過期'}</td><td>${esc(w.resetAt?new Date(w.resetAt).toLocaleString():'未知')}</td><td>${esc(p.error||'正常')}</td></tr>`));
     const mr=monitors.filter(m=>selected(m.name+' '+m.system,['red','yellow'].includes(m.current)||['red','yellow'].includes(m.level),m.favorite,m.system)).map(m=>`<tr><td>${esc(m.system)} / ${esc(m.name)}</td><td>${esc(levelText[m.current]||levelText.unknown)}</td><td>${esc(levelText[m.level]||levelText.unknown)}</td><td>${m.checks} 次</td><td>${m.uptime??'—'}%</td><td>${m.p95Ms??'—'} ms</td></tr>`);
     simple.innerHTML='<h2>額度</h2><table><thead><tr><th>帳號</th><th>額度</th><th>剩餘</th><th>重置時間</th><th>狀態</th></tr></thead><tbody>'+rows.join('')+'</tbody></table><h2>API</h2><p>目前狀態與近一小時健康度分開顯示；成功率依執行中的檢查樣本計算。</p><table><thead><tr><th>系統／API</th><th>目前狀態</th><th>一小時健康度</th><th>樣本數</th><th>檢查成功率</th><th>P95</th></tr></thead><tbody>'+mr.join('')+'</tbody></table>';

@@ -7,6 +7,10 @@
   const T = window.UsageThemes;
   const $ = s => document.querySelector(s);
   const scene = $('#scene');
+  // 只暫停看不到的插圖，資料與重設倒數照常更新。
+  const visibility = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries=>{
+    for(const item of entries)item.target.classList.toggle('resting',!item.isIntersecting);
+  },{rootMargin:'60px'}) : null;
   let data = [];
   let theme = pickTheme();
 
@@ -35,9 +39,11 @@
     theme = key;
     try { localStorage.setItem('llm-theme', key); } catch { /* 忽略 */ }
     history.replaceState(null, '', '#' + key);
-    document.body.className = 'theme-' + key;
+    document.body.classList.remove(...Array.from(document.body.classList).filter(c=>c.startsWith('theme-')));
+    document.body.classList.add('theme-'+key);
     buildSwitcher();
     $('#legend').innerHTML = T[key].legend;
+    visibility?.disconnect();
     scene.innerHTML = '';
     scene.classList.remove('enter'); void scene.offsetWidth; scene.classList.add('enter');
     render();
@@ -46,6 +52,7 @@
   function render() {
     const t = T[theme];
     if (!data.length) {
+      visibility?.disconnect();
       scene.innerHTML = '<div class="empty-msg">尚無帳號資料。請透過上方「帳號」完成設定；連線失敗時請確認桌面程式正在執行。</div>';
       return;
     }
@@ -53,7 +60,9 @@
 
     // 移除已刪除的帳號，並照帳號順序排列
     const ids = data.map(p => p.id);
-    scene.querySelectorAll('.prov').forEach(el => { if (!ids.includes(el.dataset.prov)) el.remove(); });
+    scene.querySelectorAll('.prov').forEach(el => { if (!ids.includes(el.dataset.prov)) {
+      el.querySelectorAll('[data-key]').forEach(child=>visibility?.unobserve(child));el.remove();
+    } });
     const now = [...scene.querySelectorAll('.prov')].map(el => el.dataset.prov);
     const want = ids.filter(id => now.includes(id));
     if (now.join() !== want.join()) {
@@ -77,6 +86,7 @@
         const hint = C.getMode() === 'server'
           ? `請在桌面小工具（或系統匣圖示右鍵）裡${p.needsSetup ? '完成設定' : '登入'}。`
           : '請先登入。';
+        panels.querySelectorAll('[data-key]').forEach(child=>visibility?.unobserve(child));
         panels.innerHTML = `<div class="prov-error">😵 ${C.esc(p.name)}：${C.esc(p.error)}。${hint}${p.lastSuccess ? '<br>最後成功：' + C.esc(new Date(p.lastSuccess).toLocaleString()) : ''}</div>`;
         return;
       }
@@ -90,6 +100,7 @@
           el = t.create(p, w, C);
           el.dataset.key = key;
           panels.appendChild(el);
+          visibility?.observe(el);
           // 先以 0 畫出來，下兩幀再設成實際數值，動畫才會從頭跑
           requestAnimationFrame(() => requestAnimationFrame(() => update(el, p, w)));
         } else {
@@ -98,7 +109,7 @@
       });
       panels.querySelectorAll('[data-key]').forEach(el => {
         const i = Number(el.dataset.key.split('-').pop());
-        if (i >= p.windows.length) el.remove();
+        if (i >= p.windows.length) {visibility?.unobserve(el);el.remove();}
       });
     });
   }

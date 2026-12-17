@@ -17,39 +17,47 @@
 
 // ---------- 在網頁裡執行的函式（會被轉成文字注入頁面，所以必須自給自足） ----------
 
-async function claudeUsage(orgWanted) {
-  const want = (orgWanted || '').trim().toLowerCase();
-  const o = await fetch('/api/organizations', { credentials: 'include' });
-  if (!o.ok) throw new Error('NOT_LOGGED_IN');
-  const orgs = await o.json();
+// 主程序與登入頁共用同一套篩選，只有可解析的額度才算成功。
+async function claudeUsage(request, orgWanted, enterprise) {
+  const want = String(orgWanted || '').trim().toLowerCase();
+  const response = await request('/api/organizations');
+  if (!response.ok) throw new Error(response.status === 401 ? 'NOT_LOGGED_IN' : 'HTTP_' + response.status);
+  const orgs = await response.json();
   if (!Array.isArray(orgs) || !orgs.length) throw new Error('NO_ORG');
-  const chat = orgs.filter(x => (x.capabilities || []).includes('chat'));
-  let pool = chat.length ? chat : orgs;
-  // 有填組織名稱就只看符合的；否則全部都試
+  const name = x => String(x.name || '').trim().toLowerCase();
+  const company = x => /enterprise|team/i.test([x.organization_type,x.plan_type,x.billing_type,x.rate_limit_tier,x.capabilities].join(' '));
+  let pool = orgs.filter(x => x && x.uuid);
   if (want) {
-    const m = pool.filter(x => (x.name || '').toLowerCase().includes(want));
-    if (m.length) pool = m;
+    const exact = pool.filter(x => name(x) === want);
+    pool = exact.length ? exact : pool.filter(x => name(x).includes(want));
+    if (!pool.length) throw new Error('ORG_MISMATCH');
+    if (pool.length > 1) throw new Error('ORG_AMBIGUOUS');
+  } else {
+    const matches = pool.filter(x => company(x) === enterprise);
+    if (matches.length) pool = matches;
+    if (enterprise && pool.length > 1 && !pool.some(company)) throw new Error('ORG_AMBIGUOUS');
+    pool.sort((a,b) => Number(!!b.capabilities?.includes?.('chat')) - Number(!!a.capabilities?.includes?.('chat')));
   }
-  // 一個帳號可能同時屬於個人與公司組織，而且兩邊都有 chat 權限。
-  // 以前只取 pool[0]，若第一個組織的 /usage 全是 null 就什麼都讀不到，
-  // 所以改成逐一嘗試，取第一個真的有資料的組織。
-  let fallback = null, lastStatus = 0;
-  for (const org of pool.slice(0, 5)) {
-    const r = await fetch('/api/organizations/' + org.uuid + '/usage', { credentials: 'include' });
-    lastStatus = r.status;
-    if (!r.ok) continue;
-    let usage = null;
-    try { usage = await r.json(); } catch { continue; }
-    const hasData = usage && Object.values(usage).some(
-      v => v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length
-    );
-    if (hasData) return { usage, org: org.name };
-    if (!fallback) fallback = { usage, org: org.name };
+  let status = 0, empty = null;
+  for (const org of pool.slice(0,5)) {
+    const r = await request('/api/organizations/' + encodeURIComponent(org.uuid) + '/usage');
+    if (!r.ok) { status = r.status; continue; }
+    const raw = { usage: await r.json(), org: org.name };
+    if (parseClaude(raw).length) return raw;
+    empty = raw;
   }
-  if (fallback) return fallback;          // 全部都空，交給 parse 回報 EMPTY
-  throw new Error('HTTP_' + lastStatus);
+  if (empty) return empty;
+  throw new Error(status === 401 ? 'NOT_LOGGED_IN' : status === 403 ? 'ORG_DENIED' : 'HTTP_' + status);
 }
 
+function claudePage(a) {
+  const keys = Object.entries(KEY).map(([k,v]) => k + ':' + v).join(',');
+  return '(async()=>{const KEY={' + keys + '}, CLAUDE_LABELS=' + JSON.stringify(CLAUDE_LABELS) + ';' +
+    claudeWindow.toString() + '\n' + parseClaude.toString() + '\n' + claudeUsage.toString() +
+    '\nreturn claudeUsage(path=>fetch(path,{credentials:"include"}),' +
+    JSON.stringify(a.options?.org || '') + ',' + (a.type === 'claude-enterprise') +
+    ')})().catch(e=>({__error:String(e.message||e)}))';
+}
 // =============================================================
 //  api 模式：在主程序直接用該帳號分區的 cookie 呼叫網站 API，
 //  不必為每個帳號常駐一個隱藏網頁（一個 renderer 動輒上百 MB）。
@@ -71,34 +79,8 @@ async function sessionFetch(ses, base, p, init = {}) {
   return r;
 }
 
-async function claudeApi(ses, orgWanted) {
-  const B = 'https://claude.ai';
-  const want = (orgWanted || '').trim().toLowerCase();
-  const o = await sessionFetch(ses, B, '/api/organizations');
-  if (!o.ok) throw new Error('NOT_LOGGED_IN');
-  const orgs = await o.json();
-  if (!Array.isArray(orgs) || !orgs.length) throw new Error('NO_ORG');
-  const chat = orgs.filter(x => (x.capabilities || []).includes('chat'));
-  let pool = chat.length ? chat : orgs;
-  if (want) {
-    const m = pool.filter(x => (x.name || '').toLowerCase().includes(want));
-    if (m.length) pool = m;
-  }
-  let fallback = null, lastStatus = 0;
-  for (const org of pool.slice(0, 5)) {
-    const r = await sessionFetch(ses, B, '/api/organizations/' + org.uuid + '/usage');
-    lastStatus = r.status;
-    if (!r.ok) continue;
-    let usage = null;
-    try { usage = await r.json(); } catch { continue; }
-    const hasData = usage && Object.values(usage).some(
-      v => v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length
-    );
-    if (hasData) return { usage, org: org.name };
-    if (!fallback) fallback = { usage, org: org.name };
-  }
-  if (fallback) return fallback;
-  throw new Error('HTTP_' + lastStatus);
+function claudeApi(ses, a) {
+  return claudeUsage(path => sessionFetch(ses, 'https://claude.ai', path), a.options?.org, a.type === 'claude-enterprise');
 }
 
 async function codexApi(ses) {
@@ -481,19 +463,19 @@ const TYPES = {
     label: 'Claude 個人版（Pro / Max）',
     home: 'https://claude.ai/settings/usage',
     fields: [{ key: 'org', label: '組織名稱', placeholder: '可留空；同一帳號有多個組織時才需要' }],
-    api: (a, ses) => claudeApi(ses, a.options.org || ''),
-    page: a => inject(claudeUsage, a.options.org || ''),
+    api: (a, ses) => claudeApi(ses, a),
+    page: claudePage,
     parse: parseClaude
   },
   'claude-enterprise': {
     label: 'Claude 企業版（Team / Enterprise）',
     home: 'https://claude.ai/settings/usage',
     note: '用公司信箱或 SSO 單一登入。企業版若沒有設定固定額度，可能讀不到資料。',
-    fields: [{ key: 'org', label: '組織名稱', placeholder: '可留空；填公司名稱的一部分即可' }],
-    api: (a, ses) => claudeApi(ses, a.options.org || ''),
-    page: a => inject(claudeUsage, a.options.org || ''),
+    fields: [{ key: 'org', label: '組織名稱', placeholder: '多組織帳號請填公司完整組織名稱' }],
+    api: (a, ses) => claudeApi(ses, a),
+    page: claudePage,
     parse: parseClaude,
-    emptyHint: '這個組織的額度欄位全是空的。按「診斷」可匯出網站的原始回應確認。'
+    emptyHint: '已連上 Claude，但組織沒有回傳可辨識的額度。請確認企業用量頁是否顯示上限及所選組織。'
   },
   codex: {
     label: 'ChatGPT / Codex（Plus / Pro / Team）',

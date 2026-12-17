@@ -9,7 +9,7 @@
   "scripts": {
     "start": "electron .",
     "dist": "node vendor-assets.js && electron-builder --win nsis portable",
-    "test": "node test-providers.js && node test-api-mode.js && node test-autoquality.js && node test-insights.js && node test-games.js && node test-reliability.js && node test-connections.js && node test-main.js && node test-workspaces.js && node test-workspace-display.js && node test-v137.js && node test-v142.js && node test-v143.js && node test-v144.js && node test-v145.js",
+    "test": "node test-providers.js && node test-claude-org.js && node test-api-mode.js && node test-autoquality.js && node test-insights.js && node test-games.js && node test-reliability.js && node test-connections.js && node test-main.js && node test-workspaces.js && node test-workspace-display.js && node test-v137.js && node test-v142.js && node test-v143.js && node test-v144.js && node test-v145.js && node test-weather.js && node test-arcade.js && node test-agent-questions.js",
     "vendor": "node vendor-assets.js",
     "postinstall": "node vendor-assets.js",
     "test:ui": "electron test-ui.js"
@@ -47,6 +47,7 @@
       "privacy.js",
       "widget-dock.js",
       "agents.js",
+      "agent-questions.js",
       "token-usage.js",
       "cost.js",
       "agent-log.js",

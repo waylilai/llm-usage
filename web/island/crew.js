@@ -105,6 +105,24 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
   const SPH = geo('sph', () => new THREE.SphereGeometry(1, 24, 16));
   const SPH_LO = geo('sphlo', () => new THREE.SphereGeometry(1, 12, 8));
   const BOX = geo('box', () => new THREE.BoxGeometry(1, 1, 1));
+
+  // ---------- 天氣：雷雨時居民撐傘、出來走路（規則在 weather.js 的 IslandWeatherLogic，可獨立測試） ----------
+  const WL = window.IslandWeatherLogic || { wantUmbrella: () => false, rainWalkMode: (w, m) => m, applyUmbrellas() {} };
+  let weather = { storm: false, outdoor: true };
+  // 傘：半球傘面（角色代表色）＋傘柄，舉在頭上。幾何共用，只有傘面材質是每把自己的
+  function makeUmbrella(c) {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({ color: ROLE_COLOR[c.role] || '#db6a41', roughness: 0.7, side: THREE.DoubleSide });
+    const canopy = new THREE.Mesh(geo('umbrella-canopy', () => new THREE.SphereGeometry(0.15, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2)), mat);
+    const pole = new THREE.Mesh(geo('umbrella-pole', () => new THREE.CylinderGeometry(0.004, 0.004, 0.17, 6)),
+      geo('umbrella-pole-mat', () => new THREE.MeshStandardMaterial({ color: '#3a3a44', roughness: 0.6 })));
+    canopy.position.y = 0.165; pole.position.y = 0.085;
+    g.add(canopy, pole);
+    g.position.set(0.04, (c.gender && MODEL_H[c.gender]) || 0.45, 0);
+    g.rotation.z = 0.1;
+    c.root.add(g);
+    return { removeFromParent: () => g.removeFromParent(), dispose: () => mat.dispose() };
+  }
   const CYL = geo('cyl', () => new THREE.CylinderGeometry(1, 1, 1, 18));
   const capsule = (r, len) => geo(`cap${r}_${len}`, () => new THREE.CapsuleGeometry(r, len, 6, 14));
   const torus = (r, t, arc = Math.PI * 2) => geo(`tor${r}_${t}_${arc}`, () => new THREE.TorusGeometry(r, t, 8, 24, arc));
@@ -356,7 +374,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     const info = MODELS[c.gender] || MODELS[availableGenders[0]];
     if (c.inner) {                                   // 換性別時先清掉舊的
       c.body.remove(c.inner);
-      c.inner.traverse(o => { if (o.material && !o.material.userData.shared) o.material.dispose(); }); // 貼圖共用，不釋放
+      c.inner.traverse(releaseCharacter); // 貼圖共用，不釋放
     }
     const inst = info.src.clone(info.src.scene);
     applyShape(inst, c.gender);                      // 小孩：調整骨架比例
@@ -858,6 +876,15 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
       return c;
     });
     islands.set(sys, { sys, idx, group, chars, server, apis: [], level: 'unknown', rnd });
+    if (WL.wantUmbrella(weather)) WL.applyUmbrellas(chars, true, makeUmbrella);   // 雷雨中新建的島，居民也要有傘
+  }
+
+  // island.js 每當天氣（或室內外）改變就呼叫；{ storm, outdoor }
+  function setWeather(w) {
+    weather = { storm: !!(w && w.storm), outdoor: !w || w.outdoor !== false };
+    const all = [];
+    for (const isl of islands.values()) all.push(...isl.chars);
+    WL.applyUmbrellas(all, WL.wantUmbrella(weather), makeUmbrella);
   }
 
   function refreshName(c) {
@@ -868,6 +895,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
 
   function clear() {
     clearAgents();
+    for (const isl of islands.values()) WL.applyUmbrellas(isl.chars, false, makeUmbrella);   // 釋放傘的材質
     islands.clear();
     pickables.length = 0;
   }
@@ -953,6 +981,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
   let crewCull = 45;                       // 由畫質預設調整，見 setCrewCull
   function tick(dt, time, moving) {
     camera.getWorldPosition(camPos);
+    const raining = WL.wantUmbrella(weather);
     let visibleBubbles = 0;
     for (const isl of islands.values()) {
       const s = isl.server, m = mood(isl);
@@ -1031,9 +1060,10 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
           // 模式：work＝待在（或走向）自己的工作站；leaving＝直線走回步道；roam＝沿步道走動（原本的行為）。
           // 亮紅燈或被派去陪 AI 機器人時離開工作站；平常工作一陣子會出去走走再回來
           if (st) {
-            if (c.mode === 'roam' && !panic && c.roamLeft > 20) c.roamLeft = 3 + Math.random() * 5;    // 紅燈解除：很快回工作站
+            if (c.mode === 'roam' && !panic && !raining && c.roamLeft > 20) c.roamLeft = 3 + Math.random() * 5;    // 紅燈解除：很快回工作站
             if (c.mode === 'work' && (panic || c.duty)) c.mode = 'leaving';
-            else if (c.mode === 'roam' && !panic && !c.duty && c.roamLeft <= 0 && c.wait <= 0) c.mode = 'work';
+            else if (c.mode === 'roam' && !panic && !raining && !c.duty && c.roamLeft <= 0 && c.wait <= 0) c.mode = 'work';
+            c.mode = WL.rainWalkMode(weather, c.mode, true);     // 雷雨（室外）：撐傘出來走路，雨停才回工作站
           } else c.mode = 'roam';
           if (c.mode === 'work' || c.mode === 'leaving') {
             const px = c.root.position.x, pz = c.root.position.z;
@@ -1242,6 +1272,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     c.gender = gender;
     persist(sys);
     if (c.model) buildVisual(c);
+    if (c.umbrella) { WL.applyUmbrellas([c], false, makeUmbrella); WL.applyUmbrellas([c], true, makeUmbrella); }   // 身高變了，傘重新放在頭上
     return true;
   }
 
@@ -1293,17 +1324,24 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     pickables.push(c.hit);
     attachLabels(c, sys);
     isl.chars.push(c);
+    if (WL.wantUmbrella(weather)) WL.applyUmbrellas([c], true, makeUmbrella);     // 雷雨中新加入的居民也有傘
     persist(sys);
     return c;
   }
 
+  function releaseCharacter(o) {
+    if (o.isSkinnedMesh) o.skeleton?.dispose();
+    if (o.material && !o.material.userData.shared) o.material.dispose();
+  }
   function removeCrew(sys, id) {
     const isl = islands.get(sys);
     if (!isl || isl.chars.length <= 1) return false;
     const i = isl.chars.findIndex(c => c.id === id);
     if (i < 0) return false;
     const c = isl.chars[i];
+    WL.applyUmbrellas([c], false, makeUmbrella);        // 釋放這位居民的傘材質
     for (const o of [c.sayObj, c.tagObj, c.emoteObj]) { if (o) { o.element.remove(); c.root.remove(o); } }
+    c.root.traverse(releaseCharacter);
     isl.group.remove(c.root);
     const p = pickables.indexOf(c.hit);
     if (p >= 0) pickables.splice(p, 1);
@@ -1672,6 +1710,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
       const answer = a.state === 'waiting' && a.wait === 'answer';
       const stKey = b.leaving ? 'gone' : a.state === 'waiting' ? (answer ? 'answer' : 'waiting') : a.state === 'idle' ? 'idle' : a.state === 'thinking' ? 'thinking' : 'busy';
       const stTxt = { waiting: '🖐️ 等你批准', answer: '🙋 等你回答', thinking: '💭 思考中', busy: '⚙️ 工作中', idle: '💤 休息中', gone: '👋 下班' }[stKey];
+      if(a.decision)stTxt.answer='🙋 點我回答';
       const html = `<span class="st ${stKey}">${stTxt}</span><span class="ic">${icon}</span><span class="pj">${escapeHTML(a.project)}</span>${dist < 26 || isWait ? `<small>${escapeHTML(text)}${duty ? ` · ${duty[0]} ${escapeHTML(b.worker.name)} 代表上場` : ''}</small>` : ''}`;
       if (b.labelHtml !== html) { b.label.innerHTML = html; b.labelHtml = html; }
       b.label.className = 'isl-bot ' + (a.state || '') + (answer ? ' answer' : '') + (b.leaving ? ' gone' : '');
@@ -1731,7 +1770,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
       </div>
       ${duty ? `<div class="said">${duty[0]} ${escapeHTML(b.worker.role)} ${escapeHTML(b.worker.name)} 正在代表上場：${duty[1]}</div>` : ''}
       <div style="font-size:12px;color:#7a6a61;margin-top:10px;line-height:1.6">
-        ${a.via === 'log' ? '這位是從本機紀錄檔看出來的（沒有裝 Claude Code 即時事件，或是 Codex），只知道忙不忙。' : '狀態由 Claude Code hooks 即時送來，只有事件類型與工具名稱，沒有對話內容。'}
+        ${a.via === 'log' ? '這位是從本機紀錄檔看出來的（沒有裝 Claude Code 即時事件，或是 Codex），只知道忙不忙。' : (a.state==='waiting'&&!a.decision?'此請求沒有可回傳的選項，請回原視窗處理。':'選擇題只在本機暫存，未回答時會交回原視窗。')}
         「代表上場」是依檔案類型猜的演出，偶爾會派錯人；真正做事的只有這位 AI。
       </div>`;
   }
@@ -1757,7 +1796,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     ringPoint,                                                    // 步道上的位置（給資料封包繞行用）
     agentCount: () => [...bots.values()].filter(b => !b.leaving).length,
     agentSys: id => bots.get(id)?.sys ?? null,
-    addIsland, clear, setIslandState, tick, pickables, crewCard, serverCard,
+    addIsland, clear, setIslandState, setWeather, tick, pickables, crewCard, serverCard,
     rename, setGender, setRole, addCrew, removeCrew,
     setCrewCull: d => { crewCull = Math.max(8, Number(d) || 45); },
     focusPos: u => {

@@ -254,6 +254,21 @@ async function main() {
   fill.position.set(-20, 12, -10);
   scene.add(fill);
 
+  // 天氣取自關渡，與監控燈號分開。
+  // 白天亮度上限：閃電增亮不得超過它
+  const DAY_MAX = Math.max(...KEYS.map(k => k[7] * (0.85 - k[8] * 0.3)));
+  const weatherAudio = window.createWeatherAudio
+    ? window.createWeatherAudio({ AudioContextCtor: window.AudioContext || window.webkitAudioContext, storage: window.localStorage })
+    : null;
+  const weather = window.createWeather
+    ? window.createWeather({
+        THREE, scene, hemi, sun, audio: weatherAudio, dayMax: DAY_MAX,
+        indoor: () => !!(SCN && SCN.world && SCN.world.clouds === false)     // 室內場景：不畫雨，只變暗、閃電光、音效
+      })
+    : null;
+
+  let nightNow = 0, weatherKey = '', audioPaused = false, weatherTarget = 'clear';
+
   // ---------- 水 ----------
   const waterU = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
     uShallow: { value: new THREE.Color('#a4d4da') }, uDeep: { value: new THREE.Color('#6fa9b8') },
@@ -276,6 +291,8 @@ async function main() {
       uniform vec3 uShallow, uDeep; uniform float uTime, uNight, uLandSize, uFlat, uGScale, uGTexOn; uniform vec2 uCenter; uniform sampler2D uLand, uGTex; varying vec3 vW;
       #include <fog_pars_fragment>
       void main(){
+        vec3 c;
+        if (uFlat < .5) {
         float d = clamp(length(vW.xz - uCenter) / 34., 0., 1.);
         float w1 = sin(vW.x * .42 + uTime * .55) * sin(vW.z * .37 - uTime * .42);
         float w2 = sin((vW.x - vW.z) * .9 + uTime * 1.1) * sin(vW.z * 1.3 + uTime * .7);
@@ -285,16 +302,18 @@ async function main() {
         float tw = clamp(lt.g - lt.r, 0., 1.);  // 台灣輪廓（水下淺灘）
         float deep = clamp(d * .85 + w1 * .06 - smoothstep(.04, .45, land) * .8, 0., 1.);
         deep = max(deep, smoothstep(40., 120., length(vW.xz)) * .55); // 遠洋更深
-        vec3 c = mix(uShallow, uDeep, deep);
+        c = mix(uShallow, uDeep, deep);
         c = mix(c, uShallow * 1.07, smoothstep(.25, .6, land) * .6); // 海岸淺灘
         vec3 shoal = mix(vec3(.83, .93, .85), vec3(.10, .30, .36), uNight);
         c = mix(c, shoal, smoothstep(.2, .7, tw) * mix(.78, .55, uNight));   // 台灣淺灘
         c = mix(c, mix(vec3(1.), vec3(.35, .9, .85), uNight), smoothstep(.15, .35, tw) * (1. - smoothstep(.35, .6, tw)) * mix(.35, .22, uNight)); // 淺灘邊緣
         c += w2 > .93 ? vec3(.05) * (1. - uNight * .6) * (1. - uFlat) : vec3(0.);
+        } else {
         vec3 flatC = mix(uShallow, uDeep, clamp(length(vW.xz - uCenter) / 110., 0., 1.) * .8);   // 平坦地面：中間亮、遠處略暗
         vec3 gt = texture2D(uGTex, vW.xz * uGScale).rgb;
         flatC *= mix(vec3(1.), gt * 2., uGTexOn * (1. - smoothstep(60., 140., length(vW.xz - uCenter))));   // 地面貼圖：越遠越淡，避免遠處出現重複的格紋
-        c = mix(c, flatC, uFlat);
+        c = flatC;
+        }
         gl_FragColor = vec4(c, 1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -431,6 +450,7 @@ async function main() {
     const desks = [];
     put.sampleDesk = base => {
       const instance = sampleDesk.clone();
+      instance.userData.stationCopy = true;
       instance.applyMatrix4(base);
       desks.push(instance);
     };
@@ -622,6 +642,9 @@ async function main() {
   let selected = null;           // { type: 'island'|'api'|'crew'|'server'|'hub'|'agent', sys, id }
   let agentsMeta = {};           // 最近一次的 AI 員工資料（web/agents.js）
   let showPackets = true;
+  const packetSummary=document.createElement('strong');
+  packetSummary.className='packet-summary';
+  wrap.querySelector('.isl-legend').append(packetSummary);
 
   const axialToWorld = (q, r) => SHAPE.type === 'rect'
     ? new THREE.Vector3(q * 2 * SHAPE.hx * SHAPE.sp, 0, r * 2 * SHAPE.hz * SHAPE.sp)
@@ -644,6 +667,8 @@ async function main() {
   function disposeCity() {
     if (!city) return;
     city.group.traverse(o => {
+      if (o.isInstancedMesh) o.dispose();
+      if (o.isSkinnedMesh) o.skeleton?.dispose();
       if (o.isCSS2DObject && o.element) o.element.remove();
       if (o.geometry && !Object.values(G).includes(o.geometry) && !o.geometry.userData.shared) o.geometry.dispose();
       if (o.material && !o.material.userData.shared && o.material !== solidMat && o.material !== glowMat && o.material !== waterMat) {
@@ -653,6 +678,7 @@ async function main() {
     });
     life.clear();
     scene.remove(city.group);
+    lastShadow = -Infinity;
     pickables.length = 0;
     city = null;
   }
@@ -670,6 +696,8 @@ async function main() {
   const geoPool = new Map();
   function canonGeometry(g) {
     if (!g || !g.parameters) return g;           // 合併過的自訂幾何沒有 parameters，跳過
+    // Shape 內含每次重建都不同的 UUID，不可保留在永久快取。
+    if (g.parameters.shapes || g.parameters.path) return g;
     const key = g.type + '|' + JSON.stringify(g.parameters);
     const hit = geoPool.get(key);
     if (hit && hit !== g) { g.dispose(); return hit; }
@@ -680,6 +708,8 @@ async function main() {
 
   const matPool = new Map();
   function canonMaterial(m) {
+    // 場景專用貼圖由該場景管理，避免跨場景快取持續保留。
+    if (m.map) return m;
     const key = [m.type, m.color && m.color.getHexString(), m.roughness, m.metalness,
       m.flatShading, m.side, m.vertexColors, m.map && m.map.uuid, m.envMapIntensity,
       m.polygonOffset, m.polygonOffsetFactor].join('|');
@@ -701,6 +731,38 @@ async function main() {
     if (pickables.includes(o)) return false;
     return true;
   };
+
+  // 辦公桌複本共用同一份網格和材質。僅處理固定桌組，保留原材質及陰影設定。
+  function batchDesks(root) {
+    const batches = new Map();
+    root.updateMatrixWorld(true);
+    root.traverse(desk => {
+      if (!desk.userData.stationCopy) return;
+      desk.traverseVisible(o => {
+        if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || o.children.length ||
+            Array.isArray(o.material) || o.material.transparent || o.morphTargetInfluences ||
+            o.matrixWorld.determinant() <= 0) return;
+        const id = [o.geometry.uuid,o.material.uuid,o.castShadow,o.receiveShadow].join('/');
+        if (!batches.has(id)) batches.set(id,[]);
+        batches.get(id).push(o);
+      });
+    });
+    const inv = root.matrixWorld.clone().invert();
+    for (const parts of batches.values()) {
+      if (parts.length < 2) continue;
+      const sample = parts[0];
+      const mesh = new THREE.InstancedMesh(sample.geometry,sample.material,parts.length);
+      mesh.castShadow = sample.castShadow;
+      mesh.receiveShadow = sample.receiveShadow;
+      const mat = new THREE.Matrix4();
+      parts.forEach((o,i) => {
+        mesh.setMatrixAt(i,mat.multiplyMatrices(inv,o.matrixWorld));
+        o.removeFromParent();
+      });
+      mesh.computeBoundingSphere();
+      root.add(mesh);
+    }
+  }
 
   function instanceStatics(root) {
     root.updateMatrixWorld(true);
@@ -1392,6 +1454,7 @@ async function main() {
 
     // 所有島都蓋好之後，把重複的靜態裝飾合併成 InstancedMesh（整座城市一起做，
     // 同一款方塊不管在哪座島上都只畫一次）
+    batchDesks(group);
     const instSaved = instanceStatics(group);
     if (instSaved) console.info(`[監控島] 合併重複裝飾，省下 ${instSaved} 次繪製呼叫`);
 
@@ -1418,13 +1481,18 @@ async function main() {
     const rndP = mulberry32(4242);
     islands.forEach(isl => { for (let k = 0; k < 4; k++) pk.push({ kind: 'ring', isl, t: rndP(), speed: 0.035 + rndP() * 0.03, dir: rndP() < 0.5 ? 1 : -1 }); });
     links.forEach(L => { for (let k = 0; k < 3; k++) pk.push({ kind: 'link', L, t: rndP() * 2, speed: 0.12 + rndP() * 0.08 }); });
-    // 場景包可以宣告 packet: false＝不要資料封包（例如辦公室）：一顆都不放，📦 按鈕也就沒有東西可顯示
-    if (SCN && SCN.packet === false) pk.length = 0;
+    packets.visible=showPackets; packets.frustumCulled=false;
+
     packets.count = pk.length;
     group.add(packets);
 
     scene.add(group);
-    city = { group, islands, center, radius, packets, pk, links, hub };
+    const bounds = new THREE.Box3().setFromPoints(centers.map(c=>c.clone().sub(center)));
+    bounds.expandByVector(new THREE.Vector3(SHAPE.hx || R,0,SHAPE.hz || R));
+    bounds.min.y = TOP - .65; bounds.max.y = TOP + 2.2;
+    window.addSceneGarden(THREE,group,bounds,water.position.y,mulberry32(137),sceneId);
+    const arcade = window.buildArcadeCenter({T:THREE,CSS2DObject,group,pickables,bounds,top:TOP,enter:id=>games.enterRoom(id)});
+    city = { group, islands, center, radius, packets, pk, links, hub, bounds, arcade };
     life.setHub(hub.group, group);          // AI 員工從能量站出發，飛到對應的系統島
     terrain.setHole(radius + 0.8);
     tuneEnv(group);
@@ -1460,6 +1528,9 @@ async function main() {
   const tmpColor = new THREE.Color(), tmpColor2 = new THREE.Color();
   function applyStatus(list) {
     if (!city) return;
+    const counts={green:0,yellow:0,red:0,unknown:0};
+    for(const api of list) counts[Object.hasOwn(counts,api.level)?api.level:'unknown']++;
+    packetSummary.textContent=list.length+' API · 正常 '+counts.green+' · 注意 '+counts.yellow+' · 異常 '+counts.red+' · 待查 '+counts.unknown;
     const byId = new Map(list.map(m => [m.id, m]));
     for (const [sys, isl] of city.islands) {
       const apis = list.filter(m => sysOf(m) === sys);
@@ -1489,6 +1560,7 @@ async function main() {
         a.pinEl.querySelector('span').textContent = m ? m.name : '';
       }
     }
+
     refreshSelectionUI();
     dirty = true;
   }
@@ -1504,8 +1576,9 @@ async function main() {
     if (key !== structureKey) {
       structureKey = key;
       const keepSel = selected;
+      const refit = !camInit || (!selected && !flight && Math.abs(camera.position.distanceTo(controls.target)-overviewDistance)<.05);
       buildCity(list);
-      if (!camInit) { overview(true); camInit = true; }
+      if (refit) { overview(true); camInit = true; }
       selected = keepSel && city.islands.has(keepSel.sys) ? keepSel : null;
     }
     applyStatus(list);
@@ -1601,6 +1674,58 @@ async function main() {
       ${m.last && !m.last.ok ? `<div class="err">最近一次：${esc(m.last.err)}</div>` : ''}`;
   }
 
+  // 保留表單節點，避免監控輪詢重繪時遺失已選答案。
+  const forms = new Map();
+  function questionForm(agent) {
+    const decision = agent.decision;
+    if (forms.has(decision.id)) return forms.get(decision.id);
+    const form = document.createElement('form');
+    forms.set(decision.id,form);
+    form.className='robot-form';
+    const add=(parent,tag,text)=>{
+      const el=document.createElement(tag);
+      if(text)el.textContent=text;
+      parent.append(el);return el;
+    };
+    add(form,'strong',agentsMeta.demo?'示範題 · 不會傳送':'回覆這位機器人');
+    const rows=decision.questions.map((q,i)=>{
+      const group=add(form,'fieldset');
+      add(group,'legend',q.question+(q.multiSelect?'（可複選）':''));
+      return q.options.map((o,j)=>{
+        const label=add(group,'label');
+        const input=add(label,'input');
+        input.type=q.multiSelect?'checkbox':'radio'; input.name='q'+i;input.value=j;
+        const span=add(label,'span',o.label);
+        if(o.description)add(span,'small',o.description);
+        return input;
+      });
+    });
+    const msg=add(form,'div');msg.setAttribute('role','status');
+    const send=add(form,'button','送出回答');
+    const defer=add(form,'button','回原視窗回答');defer.type='button';defer.hidden=!!agentsMeta.demo;
+    let busy=false;
+    async function submit(skip) {
+      if(busy)return;
+      const picks=skip?null:rows.map(row=>row.filter(x=>x.checked).map(x=>+x.value));
+      if(picks?.some(row=>!row.length)){msg.textContent='請先回答每一題。';return;}
+      busy=true;msg.textContent='傳送中…';
+      const lock=on=>form.querySelectorAll('input,button').forEach(el=>el.disabled=on);
+      lock(true);
+      if(agentsMeta.demo){msg.textContent='示範完成，未傳送到 AI。';return;}
+      try {
+        const r=await fetch('/api/agent-answer',{method:'POST',
+          headers:{'content-type':'application/json','x-widget-action':'answer'},
+          body:JSON.stringify({agent:agent.id,id:decision.id,picks})});
+        if(r.status===409){msg.textContent='題目已失效或已回答，請查看原視窗。';return;}
+        if(!r.ok)throw Error();
+        msg.textContent=skip?'已交回原視窗。':'回答已交給本機轉接器。';
+        setTimeout(()=>window.dispatchEvent(new Event('robot-refresh')),1400);
+      }catch{busy=false;lock(false);msg.textContent='傳送失敗，請重試或回原視窗確認。';}
+    }
+    form.onsubmit=e=>{e.preventDefault();submit(false);};
+    defer.onclick=()=>submit(true);
+    return form;
+  }
   function refreshSelectionUI() {
     if (!city) return;
     life.setSelected(selected ? selected.sys : null);
@@ -1617,7 +1742,9 @@ async function main() {
       }
     }
     if (!selected) { if (!card.innerHTML.includes('NO SYSTEMS YET')) card.hidden = true; return; }
-    const scrollTop = card.scrollTop;
+    const agent=selected.type==='agent' && agentsMeta.agents?.find(a=>a.id===selected.id);
+    if(agent?.decision && !card.hidden && card.querySelector('.robot-form')===forms.get(agent.decision.id))return;
+    const scrollTop = agent?.decision ? 0 : card.scrollTop;
     if (selected.type === 'agent' && !life.agentCard(selected.id)) { selected = null; card.hidden = true; return; }   // 這位 AI 已經下班
     card.innerHTML = selected.type === 'api' ? apiCard(selected.id)
       : selected.type === 'agent' ? life.agentCard(selected.id)
@@ -1625,6 +1752,7 @@ async function main() {
       : selected.type === 'server' ? life.serverCard(selected.sys)
       : selected.type === 'hub' ? hubCard()
       : islandCard(selected.sys);
+    if(agent?.decision)card.querySelector('h3').after(questionForm(agent));
     card.hidden = false;
     card.scrollTop = scrollTop;
   }
@@ -1738,23 +1866,24 @@ async function main() {
     }
     flight = { t0: performance.now(), p0: camera.position.clone(), t0v: controls.target.clone(), p1: pos, t1: tgt };
   }
-  function overview(instant = false) {
-    if (!city) return;
+  function overview(instant = false, area = city?.bounds) {
+    if (!area) return;
     const aspect = stage.clientWidth / Math.max(1, stage.clientHeight);
-    const fov = THREE.MathUtils.degToRad(camera.fov);
-    let d = (city.radius * 1.05) / Math.tan(fov / 2);
-    if (aspect < 1) d /= Math.max(0.55, aspect);
-    else d *= 0.72;
-    d = THREE.MathUtils.clamp(d, 12, 68);
-    // A higher viewpoint separates the front and back rows in rectangular rooms.
-    const rect = SHAPE.type === 'rect';
-    const dir = rect ? new THREE.Vector3(0.21, 0.82, 0.88).normalize()
-                     : new THREE.Vector3(0.24, 0.48, 0.87).normalize();
-    if (rect) d = Math.max(12, d * (aspect > 1.35 ? 0.97 : 1));
-    overviewDistance = d;
+    const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov/2));
+    const tgt = area.getCenter(new THREE.Vector3());
+    const dir = new THREE.Vector3(.13,.85,1).normalize();
+    const right = new THREE.Vector3(dir.z,0,-dir.x).normalize();
+    const up = new THREE.Vector3().crossVectors(dir,right);
+    let d = 12;
+    for(const x of [area.min.x,area.max.x]) for(const z of [area.min.z,area.max.z])
+      for(const y of [area.min.y,area.max.y]) {
+        const v = new THREE.Vector3(x,y,z).sub(tgt);
+        d = Math.max(d,v.dot(dir)+Math.max(Math.abs(v.dot(right))/(aspect*.88),Math.abs(v.dot(up))/.86)/tan);
+      }
+    d = Math.min(d,170);
+    if (area === city.bounds) overviewDistance = d;
     selected = null; refreshSelectionUI();
     controls.minPolarAngle = POLAR_MIN;
-    const tgt = new THREE.Vector3(0, TOP, 0);
     const pos = tgt.clone().add(dir.multiplyScalar(d));
     if (instant || reduceMotion.matches) { camera.position.copy(pos); controls.target.copy(tgt); controls.update(); dirty = true; return; }
     flight = { t0: performance.now(), p0: camera.position.clone(), t0v: controls.target.clone(), p1: pos, t1: tgt };
@@ -1854,9 +1983,9 @@ async function main() {
   })();
 
   // ---------- 時鐘與日夜 ----------
-  let minutes = 1250; // 晚上 20:50 開始（夜色浮島）
-  let clockOn = false; // 預設停在夜晚；按「時鐘」讓時間流動
-  const clockEl = document.getElementById('islClock');
+  const taipeiMinute=()=>Math.floor(Date.now()/60000+480)%1440;
+  let minutes=taipeiMinute();
+
   const lerpHex = (a, b, t) => tmpColor.set('#' + a).lerp(new THREE.Color('#' + b), t);
   function applyTime() {
     const m = ((minutes % 1440) + 1440) % 1440;
@@ -1874,7 +2003,8 @@ async function main() {
     hemi.color.copy(lerpHex(A[5], B[5], t));
     hemi.groundColor.copy(lerpHex(A[6], B[6], t));
     const night = num(8);
-    hemi.intensity = num(7) * (0.85 - night * 0.3); // 有環境反射，半球光調低；夜晚再暗一點
+    nightNow = night;
+    hemi.intensity = num(7) * (0.85 - night * 0.3); // 有環境反射，半球光調低；夜晚再暗一點（天氣的調暗在 weather.tick 疊加）
     terrain.mesh.material.color.setRGB(1 - night * 0.55, 1 - night * 0.5, 1 - night * 0.38);
     skyU.uNight.value = night;
     waterU.uNight.value = night;
@@ -1903,8 +2033,7 @@ async function main() {
     sun.position.copy(dir).multiplyScalar(40);
     sun.target.position.set(0, 0, 0);
     skyU.uSunDir.value.copy(dir);
-    const hh = Math.floor(m / 60), mm = Math.floor(m % 60);
-    clockEl.textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+
     dirty = true;
   }
 
@@ -1943,6 +2072,7 @@ async function main() {
     SPACING = SHAPE.type === 'hex' && LY.spacing ? R * LY.spacing : SPACING_DEFAULT;
     const drop = LY.groundDrop != null ? LY.groundDrop : LY.groundFlush ? 0.04 : null;     // groundDrop：地面比區域地板低多少（例如整棟建築的地基）
     water.position.y = drop != null ? TOP - drop : WATER_Y;
+    if (waterU.uGTex.value && waterU.uGTex.value !== blankTex) waterU.uGTex.value.dispose();
     if (W.groundTex) {
       try { waterU.uGTex.value = canvasTex(W.groundTex.draw); waterU.uGScale.value = W.groundTex.scale || 0.12; waterU.uGTexOn.value = 1; }
       catch (e) { console.warn('[場景] 地面貼圖失敗，略過：', e); waterU.uGTex.value = blankTex; waterU.uGTexOn.value = 0; }
@@ -1961,10 +2091,13 @@ async function main() {
     }
     pkScale = (SCN && SCN.packet && SCN.packet.scale) || [0.075, 0.075, 0.075];
     life.setScene(SCN, H);
-    // 預設時間
-    minutes = SCN && SCN.minutes != null ? SCN.minutes : 1250;
-    const near = [...wrap.querySelectorAll('.isl-hud button[data-time]')].reduce((a, b) => Math.abs(b.dataset.time - minutes) < Math.abs(a.dataset.time - minutes) ? b : a);
-    wrap.querySelectorAll('.isl-hud button[data-time]').forEach(x => x.classList.toggle('on', x === near));
+    minutes=taipeiMinute();
+    const btn=wrap.querySelector('[data-act="packets"]');
+    const item=({office:'文件',island:'晶片',market:'票券',airport:'行李',cafe:'咖啡',park:'彩球'})[sceneId];
+    btn.title=item+'代表系統狀態，青色正常、黃色警告、紅色異常、灰色未監控';
+
+    btn.firstElementChild.textContent=({office:'📄',island:'💠',market:'🎟️',airport:'🧳',cafe:'☕',park:'🎈'})[sceneId];
+
     // 介面文字
     const brand = SCN && SCN.brand || DEFAULT_BRAND;
     const bt = document.getElementById('islBrandTitle'), bb = document.getElementById('islBrandBlurb');
@@ -1973,17 +2106,48 @@ async function main() {
     if (id === 'office') void loadOfficeDesk();
     studioLink.style.display = id === 'office' ? 'inline-block' : 'none';
     const sb = wrap.querySelector('button[data-act="scene"]');
-    if (sb) { sb.lastElementChild.textContent = SCN && SCN.name || '浮島'; sb.firstElementChild.textContent = SCN && SCN.icon || '🏝️'; }
+    if (sb) { sb.lastElementChild.textContent = (SCN && SCN.name || '浮島') + ' ▾'; sb.firstElementChild.textContent = SCN && SCN.icon || '🏝️'; }
+    window.islandSound.scene(sceneId);
     applyTime();
-    if (rebuild) { structureKey = '__scene__'; update(data); }
+    if (rebuild) { structureKey = '__scene__'; update(data); overview(true); }
     dirty = true;
+  }
+
+  const directory = document.createElement('dialog');
+  directory.className = 'room-directory';
+  directory.innerHTML = '<button class="leave" aria-label="關閉">✕</button><h3>選擇場景</h3><div class="destinations"></div><h3>♫ 音樂與音效</h3><div class="radio"></div>';
+  document.body.append(directory);
+  directory.querySelector('.leave').onclick = () => directory.close();
+  const lists = directory.querySelectorAll('.destinations');
+  function destination(list,id,label,enter) {
+    const button = document.createElement('button');
+    button.textContent = label;
+    button.dataset.destination = id;
+    button.onclick = () => { directory.close(); enter(); };
+    list.append(button);
+  }
+  for (const id of SCENE_IDS) {
+    const item = SCENES[id];
+    destination(lists[0],id,(item?.icon || '🏝️') + ' ' + (item?.name || '浮島'),() => applyScene(id));
+  }
+
+  function openDirectory() {
+    for (const b of lists[0].children) b.classList.toggle('active', b.dataset.destination === sceneId);
+    window.islandSound.controls(directory.querySelector('.radio'));
+    directory.showModal();
   }
 
   // ---------- 介面按鈕 ----------
   wrap.querySelector('.isl-tools').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     const act = b.dataset.act;
-    if (act === 'scene') applyScene(SCENE_IDS[(SCENE_IDS.indexOf(sceneId) + 1) % SCENE_IDS.length]);
+    if (act === 'scene') openDirectory();
+    if (act === 'next') window.islandSound.next();
+    if (act === 'center' && city?.arcade.anchors.length) {
+      const area = new THREE.Box3().setFromPoints(city.arcade.anchors);
+      area.expandByVector(new THREE.Vector3(2.2,1.3,2.3));
+      overview(false,area);
+    }
     if (act === 'overview') overview();
     if (act === 'bird') birdView();
     if (act === 'games') { games && games.toggle(); }
@@ -1999,15 +2163,30 @@ async function main() {
       dirty = true;
     }
     if (act === 'packets') { showPackets = !showPackets; b.classList.toggle('on', showPackets); if (city) city.packets.visible = showPackets; dirty = true; }
-    if (act === 'clock') { clockOn = !clockOn; b.classList.toggle('on', clockOn); }
+      if (act === 'packets') { packetSummary.hidden=!showPackets; b.setAttribute('aria-pressed',String(showPackets)); }
+    if (act === 'sound') { openDirectory(); directory.querySelector('select').focus(); }
   });
-  wrap.querySelector('.isl-hud').addEventListener('click', e => {
-    const b = e.target.closest('button[data-time]'); if (!b) return;
-    minutes = Number(b.dataset.time); applyTime();
-    wrap.querySelectorAll('.isl-hud button[data-time]').forEach(x => x.classList.toggle('on', x === b));
-  });
+  // 雷雨音效開關（記在 localStorage；瀏覽器要求先有點擊才能出聲，所以點一下頁面就解鎖）
+  function refreshSoundBtn() {
+    const sb = wrap.querySelector('button[data-act="sound"]');
+    if (!sb || !weatherAudio) return;
+    const m = weatherAudio.isMuted();
+    const toggle = directory.querySelector('.rain-toggle') || document.createElement('button');
+    toggle.className = 'rain-toggle';
+    toggle.style.marginTop = '12px';
+    toggle.textContent = m ? '🌧 雷雨音效已關閉' : '🌧 雷雨音效已開啟';
+    toggle.setAttribute('aria-pressed',String(!m));
+    toggle.onclick = () => { weatherAudio.unlock(); weatherAudio.setMuted(!m); refreshSoundBtn(); };
+    directory.append(toggle);
+  }
+  refreshSoundBtn();
+  for (const ev of ['pointerdown', 'keydown']) wrap.addEventListener(ev, () => { if (weatherAudio) weatherAudio.unlock(); }, { passive: true });
+  // 視窗隱藏時瀏覽器不再跑動畫迴圈，所以暫停聲音要在這裡做（恢復由 tick 負責）
+  document.addEventListener('visibilitychange', () => { if (document.hidden && weatherAudio && !audioPaused) { weatherAudio.pause(); audioPaused = true; } });
+
   addEventListener('keydown', e => {
     if (!inView) return;
+    if (gamesOpen || directory.open) return;
     if (e.key === 'Escape' && selected) deselect();
     if ((e.key === '+' || e.key === '=') && document.activeElement === renderer.domElement) zoomBy(1);
     if ((e.key === '-' || e.key === '_') && document.activeElement === renderer.domElement) zoomBy(-1);
@@ -2034,6 +2213,7 @@ async function main() {
     const hit = ray.intersectObjects([...life.botPickables, ...pickables], false).find(h => h.object.userData.type);
     if (!hit) return deselect();
     const u = hit.object.userData;
+    if (u.type === 'arcade') return games.enterRoom(u.id);
     if (u.type === 'agent') select({ type: 'agent', id: u.id });
     else if (u.type === 'api') select({ type: 'api', sys: u.sys, id: u.id });
     else if (u.type === 'crew') select({ type: 'crew', sys: u.sys, id: u.id });
@@ -2163,8 +2343,8 @@ async function main() {
   })();
 
   // 不在畫面上時暫停，省電
-  let inView = true;
-  new IntersectionObserver(es => { inView = es[0].isIntersecting; }, { threshold: 0.02 }).observe(wrap);
+  let inView = true, tickId = 0, lastShadow = -Infinity;
+  new IntersectionObserver(es => { inView = es[es.length-1].isIntersecting; stage.classList.toggle("out-of-view",!inView); scheduleScene(); }, { threshold: 0.02 }).observe(wrap);
 
   // ---------- 標籤避讓：重疊時先只留號碼 ----------
   // 標籤避讓。原本在迴圈裡「改 class → 量尺寸 → 再改 class → 再量」，
@@ -2237,25 +2417,35 @@ async function main() {
 
   // ---------- 動畫迴圈 ----------
   const clock = new THREE.Clock();
-  let time = 0, lastMinuteApplied = -1, frame = 0, rafCount = 0;
+  let time = 0, frame = 0, rafCount = 0;
   const m4 = new THREE.Matrix4(), v3 = new THREE.Vector3(), q4 = new THREE.Quaternion(), s3 = new THREE.Vector3();
   const pkColor = new THREE.Color();
   const eulerTumble = new THREE.Euler(), eulerFlat = new THREE.Euler();   // 封包的旋轉（原本每顆每幀 new 一個）
   let pkScale = [0.075, 0.075, 0.075];                                      // 封包大小（場景包可改）
 
-
+  function scheduleScene() {
+    if (!tickId && inView && !document.hidden && !gamesOpen &&
+        !document.body.matches('.dashboard-simple,.no-animation')) tickId = requestAnimationFrame(tick);
+  }
+  document.addEventListener('visibilitychange',scheduleScene);
+  new MutationObserver(scheduleScene).observe(document.body,{attributes:true,attributeFilter:['class']});
   function tick() {
-    requestAnimationFrame(tick);
+    tickId = 0;
+    scheduleScene();
     rafCount++;
     // 沒人操作、沒有鏡頭動畫、沒選取任何東西時降低更新頻率（動畫時間仍照實際經過的時間推進）：
     // 閒置 4 秒 → 每 2 幀畫一次（約 30fps）；閒置 20 秒或視窗沒有焦點 → 每 4 幀畫一次（約 15fps）
-    if (!flight && !selected && !perfOn) {
+    if (tickId && !flight && !selected && !perfOn) {
       const idle = performance.now() - lastActive;
       const stride = (idle > 20000 || !document.hasFocus()) ? 4 : idle > 4000 ? 2 : 1;
       if (rafCount % stride) return;
     }
     const dt = Math.min(clock.getDelta(), 0.08);
-    if (!inView || document.hidden || gamesOpen || document.body.classList.contains('dashboard-simple') || document.body.classList.contains('no-animation')) return;   // 玩遊戲時整個 3D 停住
+    if (!inView || document.hidden || gamesOpen || document.body.classList.contains('dashboard-simple') || document.body.classList.contains('no-animation')) {   // 玩遊戲時整個 3D 停住
+      if (weatherAudio && !audioPaused) { weatherAudio.pause(); audioPaused = true; }    // 畫面停住時，雷雨聲也停
+      return;
+    }
+    if (audioPaused) { audioPaused = false; if (weatherAudio) weatherAudio.resume(); }
     const moving = !reduceMotion.matches;
     if (moving) time += dt;
 
@@ -2288,12 +2478,21 @@ async function main() {
     sky.position.copy(camera.position);
     updateZoomUI(camDist);
 
-    if (clockOn && moving) {
-      minutes = (minutes + dt * 10) % 1440;
-      const mq = Math.floor(minutes);
-      if (mq !== lastMinuteApplied) { lastMinuteApplied = mq; applyTime(); }
-    }
+    const currentMinute=taipeiMinute();
+    if(minutes!==currentMinute){minutes=currentMinute;applyTime()}
 
+    if (weather) {
+      weatherTarget=window.guanduWeather || 'clear';
+      weather.setLevel(weatherTarget,performance.now());
+      weather.tick(dt, nightNow, controls.target);               // 減少動態時 dt 也要給，否則漸變永遠停在 0
+      if (weather.active()) dirty = true;                       // 下雨、閃電、漸變中：每幀都要重畫
+      const outdoor = !(SCN && SCN.world && SCN.world.clouds === false);
+      const wk = weather.level() + '|' + outdoor;
+      if (wk !== weatherKey) {                                  // 天氣或室內外改變 → 通知居民（撐傘、走路）
+        weatherKey = wk;
+        if (life.setWeather) life.setWeather({storm:['rain','storm'].includes(weather.level()),outdoor});
+      }
+    }
     if (city) life.tick(dt, time, moving);
     if (city && moving) {
       waterU.uTime.value = time;
@@ -2331,35 +2530,37 @@ async function main() {
           a.halo.scale.setScalar(hs);
         }
       }
-      // 封包
-      if (showPackets) {
+    }
+    if(city && showPackets && (moving || dirty)){
+      const step=moving?dt:0;
+
         city.pk.forEach((p, i) => {
           let x, y, z, lv;
           if (p.kind === 'ring') {
             lv = p.isl.level;
-            p.t += dt * p.speed * p.dir * (lv === 'red' ? 0.45 : 1);
+            p.t += step * p.speed * p.dir * (lv === 'red' ? 0.45 : 1);
             const [hx, hz] = life.ringPoint(p.t);       // 沿步道繞行（六角形或矩形，座標已含半徑）
-            x = p.isl.pos.x + hx; z = p.isl.pos.z + hz; y = TOP + 0.09;
+            x = p.isl.pos.x + hx; z = p.isl.pos.z + hz; y = TOP + 0.56 + p.isl.group.position.y;
           } else {
             const L = p.L;
             lv = L.isl.level;
-            p.t += dt * p.speed * (lv === 'red' ? 0.5 : 1);
+            p.t += step * p.speed * (lv === 'red' ? 0.5 : 1);
             const u = Math.abs(((p.t % 2) + 2) % 2 - 1); // 來回
             L.curve.getPointAt(u, v3);
             x = v3.x; z = v3.z; y = v3.y + 0.04;
           }
           const isRed = lv === 'red';
           const blink = isRed && Math.sin(time * 10 + i) > 0;
-          pkColor.set(isRed ? (blink ? '#ff5252' : '#ffd1d1') : lv === 'yellow' ? '#ffd166' : '#8ffff0');
+          pkColor.set(isRed ? (blink ? '#ff5252' : '#ffd1d1') : lv === 'yellow' ? '#ffbf36' : lv === 'green' ? '#49ffdf' : '#abb6c8');
           city.packets.setColorAt(i, pkColor);
           const spin = SCN && SCN.packet && SCN.packet.spin === false;     // 杯子、行李不要翻滾
           q4.setFromEuler(spin ? eulerFlat.set(0, time + i, 0) : eulerTumble.set(time * 1.5 + i, time + i, 0));
-          m4.compose(v3.set(x, y, z), q4, s3.set(pkScale[0], pkScale[1], pkScale[2]));
+          m4.compose(v3.set(x, y, z), q4, s3.set(pkScale[0], pkScale[1], pkScale[2]).multiplyScalar(3.15));
           city.packets.setMatrixAt(i, m4);
         });
         city.packets.instanceMatrix.needsUpdate = true;
         if (city.packets.instanceColor) city.packets.instanceColor.needsUpdate = true;
-      }
+
       dirty = true;
     }
 
@@ -2367,6 +2568,15 @@ async function main() {
     dirty = false;
     // 只有開光暈才走後製；光暈關閉時直接畫到畫面，省下 MSAA 渲染目標與全螢幕複製
     // （直接畫到畫面時，渲染器本身就會套用色調映射與 sRGB，結果和 OutputPass 一樣）
+    // 全景下保留陰影，靜置時重用深度圖。近景、鏡頭移動及高畫質仍逐幀更新。
+    const nowMs = performance.now();
+    const cacheShadow = presetName === 'balance' && distant && !flight && nowMs-lastActive > 1200;
+    renderer.shadowMap.autoUpdate = !cacheShadow;
+    if (!cacheShadow || nowMs-lastShadow >= 160) {
+      renderer.shadowMap.needsUpdate = true;
+      lastShadow = nowMs;
+    }
+    if (!reduceMotion.matches) city?.arcade.tick(performance.now()*.00065);
     if (composer && bloomPass && bloomPass.enabled) composer.render(); else renderer.render(scene, camera);
     labelRenderer.render(scene, camera);
     autoQuality(rafCount);
@@ -2378,9 +2588,9 @@ async function main() {
   let gamesOpen = false;
   const games = window.createIslandGames
     ? window.createIslandGames({
-      wrap,
-      onOpen: () => { gamesOpen = true; wrap.querySelector('[data-act="games"]').classList.add('on'); },
-      onClose: () => { gamesOpen = false; wrap.querySelector('[data-act="games"]').classList.remove('on'); dirty = true; }
+      wrap, THREE,     // 3D 街機遊戲需要 THREE（見 games3d.js）
+      onOpen: () => { gamesOpen = true; document.body.classList.add('playing-room'); wrap.querySelector('[data-act="games"]').classList.add('on'); },
+      onClose: () => { window.islandSound.scene(sceneId); gamesOpen = false; document.body.classList.remove('playing-room'); scheduleScene(); wrap.querySelector('[data-act="games"]').classList.remove('on'); dirty = true; }
     })
     : null;
 
@@ -2390,7 +2600,7 @@ async function main() {
   window.__islandDebug = { camera, controls, life, THREE, renderer, scene, setDirty: () => { dirty = true; } }; // 除錯用
 
   // ---------- 開始 ----------
-  { let saved = 'island'; try { saved = new URLSearchParams(location.search).get('scene') || localStorage.getItem('island-scene') || 'island'; } catch { /* 忽略 */ } applyScene(saved, { rebuild: false }); }
+  { let saved = 'office'; try { saved = new URLSearchParams(location.search).get('scene') || localStorage.getItem('island-scene') || 'office'; } catch { /* 忽略 */ } applyScene(saved, { rebuild: false }); }
   applyTime();
   const first = window.__monitorsData;
   update(first ? first.list : []);
@@ -2405,6 +2615,7 @@ async function main() {
   function applyAgents(d) {
     agentsMeta = d || {};
     const list = Array.isArray(agentsMeta.agents) ? agentsMeta.agents : [];
+    for(const id of forms.keys())if(!list.some(a=>a.decision?.id===id))forms.delete(id);
     life.setAgents(list);
     const busy = list.filter(a => a.state !== 'idle').length, waiting = list.filter(a => a.state === 'waiting').length;
     agentChip.innerHTML = list.length

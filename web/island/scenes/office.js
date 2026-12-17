@@ -532,7 +532,7 @@
     minutes: 1000,
     world: {
       terrain: false, noFireflies: true, noBob: true, clouds: false,
-      ground: { day: '#72968b', night: '#223b40', deepDay: '#51786f', deepNight: '#17292f' },
+      ground: { day: '#557f94', night: '#253b56', deepDay: '#364a75', deepNight: '#151f3d' },
       groundTex: { scale: 0.12, draw: grassStripes },
       backdrop
     },
@@ -604,7 +604,7 @@
       }
     },
     server, bot,
-    packet: false,
+    packet: { geo:'box', scale:[.105,.071,.038], spin:false },
     crew: {
       stations: (H) => { const { hx, hz } = H.SHAPE, sx = hx - 0.6, bz = -(hz - 0.6); return {
         PM: [{ x: -1.55, z: bz, yaw: Math.PI, act: '📋', label: '專案看板', sway: 'look', say: ['這張卡片要往右移一格', '進度條還差一點點', '誰認領這張便利貼？'] }],
