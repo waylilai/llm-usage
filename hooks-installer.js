@@ -57,8 +57,8 @@ function writeSettings(file, data) {
 function status({ settingsFile = settingsPathOf() } = {}) {
   try {
     const hooks = readSettings(settingsFile).hooks || {};
-    const installed = EVENTS.filter(ev => (hooks[ev] || []).some(isOurs));
-    const interactive=(hooks.PreToolUse||[]).some(g=>isOurs(g)&&g.hooks.some(h=>h.command?.endsWith(' --answer')));
+    const installed = EVENTS.filter(ev => Array.isArray(hooks[ev]) && hooks[ev].some(isOurs));
+    const interactive = Array.isArray(hooks.PreToolUse) && hooks.PreToolUse.some(g => isOurs(g) && Array.isArray(g.hooks) && g.hooks.some(h => h.command?.endsWith(' --answer')));
     return { ok: true, settingsFile, interactive, installed: installed.length === EVENTS.length, partial: installed.length > 0 && installed.length < EVENTS.length, claudeFound: fs.existsSync(path.dirname(settingsFile)) };
   } catch (e) { return { ok: false, settingsFile, error: e.message }; }
 }
@@ -99,7 +99,7 @@ function remove({ settingsFile = settingsPathOf() } = {}) {
   }
   if (!removed) return { ok: true, settingsFile, backup: null, removed: 0 };
   const backup = settingsFile + '.bak-llm-energy';
-  fs.copyFileSync(settingsFile, backup);
+  if (!fs.existsSync(backup)) fs.copyFileSync(settingsFile, backup);
   if (data.hooks && !Object.keys(data.hooks).length) delete data.hooks;
   writeSettings(settingsFile, data);
   return { ok: true, settingsFile, backup, removed };

@@ -667,10 +667,14 @@
     // 旋轉警示燈（玻璃罩＋裡面一顆發光核心＋旋轉光條）
     const lamp = new THREE.Group(); lamp.position.set(0.065, 0.14, -0.07); chassis.add(lamp);
     lamp.add(mesh(CYL, dark, [0, 0.008, 0], [0.026, 0.016, 0.026], [0, 0, 0], false));
+    const coverMat = new THREE.MeshStandardMaterial({ color: '#ff9a2e', transparent: true, opacity: 0.55, roughness: 0.2 });
+    coverMat.userData.owned = true;
     const cover = mesh(h.geo('airport-dome', () => new THREE.SphereGeometry(1, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2)),
-      mat('#ff9a2e', { transparent: true, opacity: 0.55, roughness: 0.2 }), [0, 0.016, 0], [0.026, 0.034, 0.026], [0, 0, 0], false);
+      coverMat, [0, 0.016, 0], [0.026, 0.034, 0.026], [0, 0, 0], false);
     lamp.add(cover);
-    const bar = mesh(BOX, new THREE.MeshBasicMaterial({ color: '#ffe9b0' }), [0, 0.03, 0], [0.04, 0.012, 0.008], [0, 0, 0], false);
+    const barMat = new THREE.MeshBasicMaterial({ color: '#ffe9b0' });
+    barMat.userData.owned = true;
+    const bar = mesh(BOX, barMat, [0, 0.03, 0], [0.04, 0.012, 0.008], [0, 0, 0], false);
     lamp.add(bar);
     const tip = mesh(SPH_LO, mat(pl.eye, { emissive: pl.eye, emissiveIntensity: 1.6 }), [0, 0.03, 0], [0.012, 0.012, 0.012], [0, 0, 0], false);
     lamp.add(tip);
@@ -727,7 +731,7 @@
     agentHome: 'hub',
     minutes: 1100,
     world: {
-      terrain: false, noFireflies: true, noBob: true, clouds: false,
+      terrain: false, noFireflies: true, noBob: true, clouds: true,
       ground: { day: '#a9afb8', night: '#38445e', deepDay: '#9aa0a9', deepNight: '#252e44' },
       groundTex: { scale: 0.1, draw: groundTex },
       backdrop

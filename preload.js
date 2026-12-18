@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('usageAPI', {
 // 帳號管理視窗用
 contextBridge.exposeInMainWorld('accountsAPI', {
   get: () => ipcRenderer.invoke('accounts:get'),
+  onImported: cb => ipcRenderer.on('accounts-imported', () => cb()),
   retry: id => ipcRenderer.invoke('accounts:retry', id),
   save: acct => ipcRenderer.invoke('accounts:save', acct),
   remove: id => ipcRenderer.invoke('accounts:remove', id),

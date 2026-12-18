@@ -1,5 +1,5 @@
 // =============================================================
-//  桌面小工具邏輯：電電俠能量 + 每個額度的油量表
+//  桌面小工具邏輯：剩餘額度與各帳號的重置時間
 // =============================================================
 (() => {
   const C = window.UsageCommon;
@@ -12,54 +12,43 @@
   $('#heroName').textContent = C.cfg.heroName;
 
   const HERO_MSG = {
-    ok: '能量充足，隨時可以出任務！',
-    warn: '有點累了…省著點用喔',
-    danger: '快沒電了！只能執行小任務',
-    empty: '能量耗盡，無法執行任何任務…',
-    unknown: '還沒連上能量站，先登入一下吧'
+    ok: '額度充足', warn: '額度偏低', danger: '額度即將用盡', empty: '額度已用盡', unknown: '等待帳號資料'
   };
 
-  // 移除已刪除的帳號，並照帳號順序排列（順序沒變就不動，避免動畫重播）
-  function syncSections(box, list, sel) {
-    const ids = list.map(p => p.id);
-    box.querySelectorAll(sel).forEach(el => { if (!ids.includes(el.dataset.prov)) el.remove(); });
-    const now = [...box.querySelectorAll(sel)].map(el => el.dataset.prov);
-    const want = ids.filter(id => now.includes(id));
-    if (now.join() !== want.join()) {
-      want.forEach(id => box.appendChild(box.querySelector(`${sel}[data-prov="${id}"]`)));
-    }
-  }
-
-  // ---------- 油量表 ----------
+  // 220° 現代弧形計量表：弧長 r=40（半徑 40，角度從 160° 到 380°）
+  // 圓周 2*PI*40 = 251.327，220/360 * 251.327 = 153.59
+  const ARC_LEN = 153.6;
   function gaugeSVG() {
     let ticks = '';
-    for (let i = 0; i <= 10; i++) {
-      const a = Math.PI * (1 - i / 10);
-      const major = i % 5 === 0;
-      const r1 = major ? 34 : 37, r2 = 42;
-      const x1 = 60 + r1 * Math.cos(a), y1 = 62 - r1 * Math.sin(a);
-      const x2 = 60 + r2 * Math.cos(a), y2 = 62 - r2 * Math.sin(a);
+    for (let i = 0; i <= 8; i++) {
+      const deg = 160 + (220 * i) / 8;
+      const rad = (deg * Math.PI) / 180;
+      const major = i % 2 === 0;
+      const r1 = major ? 31.5 : 33.5, r2 = 36;
+      const x1 = 56 + r1 * Math.cos(rad), y1 = 54 + r1 * Math.sin(rad);
+      const x2 = 56 + r2 * Math.cos(rad), y2 = 54 + r2 * Math.sin(rad);
       ticks += `<line class="g-tick${major ? ' major' : ''}" x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`;
     }
-    return `
-      <svg class="g-svg" viewBox="0 0 120 76">
-        <path class="g-track" d="M12 62 A48 48 0 0 1 108 62"/>
-        <path class="g-arc" d="M12 62 A48 48 0 0 1 108 62"/>
-        ${ticks}
-        <text class="g-t" x="4" y="75">E</text>
-        <text class="g-t" x="56" y="10">½</text>
-        <text class="g-t" x="109" y="75">F</text>
-        <text class="g-pump" x="53" y="50">⛽</text>
-        <g class="g-needle"><line x1="60" y1="62" x2="60" y2="24"/></g>
-        <circle class="g-hub" cx="60" cy="62" r="6"/>
-      </svg>`;
+    // 起點 160°: (56 + 40*cos160, 54 + 40*sin160) = (18.41, 67.68)
+    // 終點 380°(20°): (56 + 40*cos20, 54 + 40*sin20) = (93.59, 67.68)
+    const d = 'M 18.4 67.7 A 40 40 0 1 1 93.6 67.7';
+    return `<svg class="g-svg" viewBox="0 0 112 82" aria-hidden="true">
+      <path class="g-bg" d="${d}"/>
+      <path class="g-fill" d="${d}" pathLength="100"/>
+      ${ticks}
+      <circle class="g-knob" cx="18.4" cy="67.7" r="4.2"/>
+    </svg>`;
   }
 
   function createGauge() {
     const el = document.createElement('div');
     el.className = 'gauge';
-    el.innerHTML = `${gaugeSVG()}
-      <div class="g-val"><span class="num">0</span><small>%</small></div>
+    el.innerHTML = `<div class="g-dial">${gaugeSVG()}
+        <div class="g-center">
+          <div class="g-val"><span class="num">0</span><small>%</small></div>
+          <span class="g-sub">剩餘</span>
+        </div>
+      </div>
       <div class="g-lbl"></div>
       <div class="g-cd" data-reset=""></div>`;
     return el;
@@ -70,18 +59,38 @@
     el.dataset.level = C.levelOf(left);
     el.style.setProperty('--left', left / 100);
     el.style.setProperty('--c', C.colorOf(left));
-    el.querySelector('.g-lbl').textContent = w.label;
+    const fill = el.querySelector('.g-fill');
+    if (fill) fill.style.strokeDashoffset = (100 - left).toFixed(2);
+    const knob = el.querySelector('.g-knob');
+    if (knob) {
+      const deg = 160 + (220 * left) / 100;
+      const rad = (deg * Math.PI) / 180;
+      knob.setAttribute('cx', (56 + 40 * Math.cos(rad)).toFixed(1));
+      knob.setAttribute('cy', (54 + 40 * Math.sin(rad)).toFixed(1));
+    }
+    const lbl = el.querySelector('.g-lbl');
+    lbl.textContent = w.label;
+    lbl.title = w.label;
     const cd = el.querySelector('.g-cd');
     cd.dataset.reset = w.resetAt || '';
     cd.textContent = C.countdown(w.resetAt);
     C.animateNumber(el.querySelector('.num'), Math.round(left));
   }
 
+  const cssEsc = s => (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(String(s)) : String(s).replace(/["\\]/g, '\\$&');
   function renderGauges() {
     const box = $('#gauges');
-    syncSections(box, data, '.prov');
-    data.forEach(p => {
-      let sec = box.querySelector(`[data-prov="${p.id}"]`);
+    const present = new Set(data.map(p => p.id));
+    box.querySelectorAll('.prov').forEach(el => { if (!present.has(el.dataset.prov)) el.remove(); });
+    box.querySelector('.empty')?.remove();
+    if (!data.length) {
+      const empty = document.createElement('p');
+      empty.className = 'empty';
+      empty.textContent = rawData.length ? '目前沒有符合情境的帳號' : '可在下方「帳號」新增服務或登入';
+      box.append(empty);
+    }
+    data.forEach((p, index) => {
+      let sec = box.querySelector(`[data-prov="${cssEsc(p.id)}"]`);
       if (!sec) {
         sec = document.createElement('div');
         sec.className = 'prov';
@@ -89,35 +98,39 @@
         sec.innerHTML = `<h3><span class="dot"></span><span class="pname"></span></h3><div class="g-row"></div>`;
         box.appendChild(sec);
       }
+      if (box.children[index] !== sec) box.insertBefore(sec, box.children[index] || null);
       sec.querySelector('.pname').textContent = p.name;
       const row = sec.querySelector('.g-row');
 
+      const wins = Array.isArray(p.windows) ? p.windows : [];
       if (!p.ok) {
         sec.style.setProperty('--c', '#94a3b8');
-        row.innerHTML = `<div class="prov-error"><span>😵 ${esc(p.error)}</span>
-          ${api ? `<button data-login="${p.id}">${p.needsSetup ? '設定' : '登入'}</button>` : ''}</div>`;
+        row.innerHTML = `<div class="prov-error"><span>${esc(p.error)}</span>
+          ${api ? `<button data-login="${esc(p.id)}">${p.needsSetup ? '設定' : '登入'}</button>` : ''}</div>`;
         const b = row.querySelector('button');
-        if (b) b.onclick = () => api.login(p.id);
+        if (b) {
+          if (p.code === 'LOADING') b.remove();
+          else if (p.needsSetup) b.onclick = () => api.openAccounts(p.id);
+          else if (['NETWORK','TIMEOUT'].includes(p.code)) { b.textContent = '重試'; b.onclick = () => window.accountsAPI.retry(p.id); }
+          else b.onclick = () => api.login(p.id);
+        }
         return;
       }
       row.querySelector('.prov-error')?.remove();
 
-      const minLeft = Math.min(...p.windows.map(C.leftOf));
+      const minLeft = wins.length ? Math.min(...wins.map(C.leftOf)) : 100;
       sec.style.setProperty('--c', C.colorOf(minLeft));
 
       const gauges = [...row.querySelectorAll('.gauge')];
-      p.windows.forEach((w, i) => {
+      wins.forEach((w, i) => {
         let g = gauges[i];
         if (!g) {
           g = createGauge();
           row.appendChild(g);
-          // 下兩幀再設定數值，指標才會從 E 掃到目標位置
-          requestAnimationFrame(() => requestAnimationFrame(() => updateGauge(g, w)));
-        } else {
-          updateGauge(g, w);
         }
+        updateGauge(g, w);
       });
-      gauges.slice(p.windows.length).forEach(g => g.remove());
+      gauges.slice(wins.length).forEach(g => g.remove());
     });
   }
 
@@ -133,9 +146,9 @@
   function buildPicker() {
     const groups = data.filter(p => p.ok).map(p =>
       `<optgroup label="${esc(p.name)}">` +
-      p.windows.map((w, i) => `<option value="${p.id}:${i}">${esc(p.name)} · ${esc(w.label)}</option>`).join('') +
+      (p.windows || []).map((w, i) => `<option value="${esc(p.id)}:${i}">${esc(p.name)} · ${esc(w.label)}</option>`).join('') +
       '</optgroup>').join('');
-    const html = '<option value="auto">⚡ 自動（最吃緊的額度）</option>' + groups;
+    const html = '<option value="auto">自動選擇最低額度</option>' + groups;
     if (pick.dataset.html !== html) {       // 選項有變才重建，避免下拉選單被打斷
       pick.innerHTML = html;
       pick.dataset.html = html;
@@ -165,31 +178,24 @@
     buildPicker();
     const b = selectedTarget();
     const state = b ? C.levelOf(b.left) : 'unknown';
-    $('#heroMsg').textContent = state === 'unknown' && rawData.length && currentProfile ? '目前沒有符合情境的可用額度' : HERO_MSG[state];
-    if (zone.dataset.state !== state || !zone.dataset.init) {
-      zone.dataset.init = '1';
-      zone.dataset.state = state;
-      const msg = $('#heroMsg');
-      msg.textContent = state === 'unknown' && rawData.length && currentProfile ? '目前沒有符合情境的可用額度' : HERO_MSG[state];
-      msg.style.animation = 'none'; void msg.offsetWidth; msg.style.animation = '';
-    }
+    zone.dataset.state = state;
+    $('#heroMsg').textContent = b ? b.provider.name + ' · ' + b.win.label : rawData.length && !currentProfile ? '請檢查帳號狀態' : HERO_MSG.unknown;
+    $('#heroMsg').title = $('#heroMsg').textContent;
+    $('#heroPct').title = HERO_MSG[state];
     const cd = $('#heroCd');
     if (!b) {
       zone.style.setProperty('--e', 0);
-      $('#heroPct').textContent = '--';
+      zone.style.removeProperty('--c');
+      C.animateNumber($('#heroPct'), null);
       cd.textContent = '';
       delete cd.dataset.reset;
-      delete cd.dataset.prefix;
       return;
     }
     zone.style.setProperty('--e', b.left / 100);
     zone.style.setProperty('--c', C.colorOf(b.left));
     C.animateNumber($('#heroPct'), Math.round(b.left));
-    // 自動模式時標出是哪個額度最吃緊
-    const who = b.auto ? `最低：${b.provider.name} ${b.win.label}` : `${b.provider.name} ${b.win.label}`;
     cd.dataset.reset = b.win.resetAt || '';
-    cd.dataset.prefix = who;
-    cd.textContent = `${who} · ${C.countdown(b.win.resetAt)}`;
+    cd.textContent = C.countdown(b.win.resetAt);
   }
 
   // 視窗看不到時（隱藏到系統匣、被蓋住）暫停動畫與倒數，省 CPU／GPU
@@ -200,23 +206,34 @@
   function tickCountdowns() {
     if (document.hidden) return;
     const cd = $('#heroCd');
-    if (cd.dataset.prefix && cd.dataset.reset !== undefined) {
-      cd.textContent = `${cd.dataset.prefix} · ${C.countdown(Number(cd.dataset.reset) || null)}`;
+    if (cd.dataset.reset !== undefined) {
+      cd.textContent = C.countdown(cd.dataset.reset || null);
     }
     document.querySelectorAll('.g-cd[data-reset]').forEach(el => {
-      el.textContent = C.countdown(Number(el.dataset.reset) || null);
+      el.textContent = C.countdown(el.dataset.reset || null);
     });
   }
   setInterval(tickCountdowns, 1000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tickCountdowns(); });
 
+  function syncStatus() {
+    const stale = data.filter(p => p.ok && p.lastSuccess && Date.now() - p.lastSuccess > C.staleLimit(p));
+    const st = $('#status');
+    if (stale.length) {
+      st.dataset.stale = 'true';
+      st.textContent = '資料過期：' + stale.map(p => p.name).join('、') + '；請重試';
+      return;
+    }
+    delete st.dataset.stale;
+    const latest = Math.max(0, ...rawData.map(p => p.lastSuccess || p.updated || 0));
+    st.textContent = `${C.modeLabel(true)} · 來源更新 ${latest ? new Date(latest).toLocaleTimeString() : '未知'}${currentProfile ? ` · 符合 ${data.length}/${rawData.length}` : ''}`;
+  }
   function onData(d) {
     rawData = Array.isArray(d) ? d : [];
     data = rawData.filter(p => !currentProfile || currentProfile.filter === 'all' || (currentProfile.filter === 'favorite' ? p.favorite : !p.ok || p.windows?.some(w => C.leftOf(w) <= C.cfg.warnAt)));
     renderHero();
     renderGauges();
-    const latest = Math.max(0, ...rawData.map(p => p.lastSuccess || p.updated || 0));
-    $('#status').textContent = `${C.modeLabel(true)} · 來源更新 ${latest ? new Date(latest).toLocaleTimeString() : '未知'}${currentProfile ? ` · 符合 ${data.length}/${rawData.length}` : ''}`;
+    syncStatus();
   }
 
   // ---------- 按鈕 ----------
@@ -240,17 +257,16 @@
       if(currentProfile?.system) list = list.filter(m => String(m.system).toLowerCase() === currentProfile.system.toLowerCase());
       if(currentProfile?.filter === 'favorite') list = list.filter(m => m.favorite);
       if(currentProfile?.filter === 'bad') list = list.filter(m => ['red','yellow'].includes(m.current || m.level) || ['red','yellow'].includes(m.level));
+      strip.title = '';
       if (!list.length) {
-        strip.innerHTML = monitorData.length ? '🩺 <span class="muted">目前沒有符合情境的 API</span>' : '🩺 <span class="muted">還沒有 API 監控，點這裡新增</span>';
+        strip.innerHTML = monitorData.length ? '<span class="muted">目前沒有符合情境的 API</span>' : '<span class="muted">還沒有 API 監控，點這裡新增</span>';
         return;
       }
       const n = lv => list.filter(m => (m.current || m.level) === lv).length;
-      const red = list.filter(m => (m.current || m.level) === 'red').map(m => m.name);
-      strip.innerHTML = `🩺 API
-        <span class="lt g"><i></i>${n('green')}</span>
-        <span class="lt y"><i></i>${n('yellow')}</span>
-        <span class="lt r"><i></i>${n('red')}</span>
-        ${red.length ? `<span class="muted">· ${esc(red.slice(0, 2).join('、'))}${red.length > 2 ? '…' : ''}</span>` : ''}`;
+      const labels = [['green','g','正常'],['yellow','y','注意'],['red','r','異常'],['paused','','暫停'],['unknown','','等待']];
+      const counts = labels.filter(([lv]) => n(lv)).map(([lv,cls,label]) =>
+        `<span class="lt ${cls}"><i></i>${n(lv)} ${label}</span>`).join('');
+      strip.innerHTML = `<strong>API 監控</strong>${counts}`;
       strip.title = list.map(m => `${m.name}：1 小時異常 ${m.fails} 次`).join('\n');
     };
     api.onMonitors(list => { monitorData = list; renderMonitors(list); });
@@ -262,9 +278,6 @@
 
   window.addEventListener('settings-data', event => { currentProfile = window.Workspaces.resolve(event.detail.workspaces); document.body.classList.toggle('no-animation', !!currentProfile?.noMotion); onData(rawData); renderMonitors(monitorData); });
   if(window.__widgetSettings) { currentProfile = window.Workspaces.resolve(window.__widgetSettings.workspaces); document.body.classList.toggle('no-animation', !!currentProfile?.noMotion); }
-  setInterval(() => {
-    const stale = data.filter(p => p.ok && p.lastSuccess && Date.now() - p.lastSuccess > C.staleLimit(p));
-    if (stale.length) $('#status').textContent = '⚠ 資料過期：' + stale.map(p => p.name).join('、') + '；請重試';
-  }, 15000);
+  setInterval(() => { if (!document.hidden) syncStatus(); }, 15000);
   C.connect(onData);
 })();

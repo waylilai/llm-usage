@@ -5,9 +5,11 @@
   const bar = document.createElement('div'); bar.className = 'workspace-control no-drag';
   const label = document.createElement('label'); label.textContent = '工作情境 ';
   const select = document.createElement('select'); select.id = 'workspaceSelect'; select.setAttribute('aria-label', '切換工作情境'); label.append(select);
-  const edit = document.createElement('button'); edit.type = 'button'; edit.textContent = '自訂…'; edit.title = '建立或修改自己的工作情境';
+  const edit = document.createElement('button'); edit.type = 'button'; edit.textContent = '自訂'; edit.title = '建立或修改自己的工作情境';
   const status = document.createElement('span'); status.className = 'workspace-status'; status.setAttribute('role', 'status');
-  bar.append(label, edit, status); host.after(bar);
+  bar.append(label, edit, status);
+  if (U) host.after(bar);
+  else host.querySelector('.preferences').before(bar);
   let state = W.normalize();
   const notificationText = { all: '依通知設定提醒', critical: '僅提醒重要事件', none: '通知靜音，持續監控' };
   function update(settings) {
@@ -20,7 +22,8 @@
     }
     select.value = state.active;
     const profile = W.resolve(state);
-    status.textContent = profile ? notificationText[profile.notifications] : '保留個別顯示與通知設定';
+    status.textContent = profile ? notificationText[profile.notifications] : '';
+    status.title = status.textContent;
     bar.title = '情境會同步顯示方式、關注篩選、通知程度與小工具收合；不會暫停監控。';
   }
   select.onchange = async () => {
@@ -42,5 +45,5 @@
   };
   window.addEventListener('settings-data', event => update(event.detail));
   update();
-  if (U) U.health().then(h => C.applySettings(h.settings)).catch(e => { status.textContent = e.message; });
+
 })();

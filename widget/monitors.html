@@ -11,8 +11,8 @@
 <body>
   <header class="top">
     <div>
-      <h1>🩺 API 監控</h1>
-      <p>統計每個 API「最近 1 小時」的異常次數：沒有異常亮綠燈，達到黃燈門檻亮黃燈，超過紅燈門檻亮紅燈。</p>
+      <h1>API 監控</h1>
+      <p>查看連線狀態、近一小時成功率與回應時間。</p>
     </div>
     <button id="btnAdd" class="primary">＋ 新增監控</button>
   </header>
@@ -23,7 +23,7 @@
     <section id="editor" class="editor" hidden>
       <h2 id="edTitle">新增監控</h2>
 
-      <label class="field"><span>系統別（同一個系統的 API 會分在同一組，也是 3D 監控島上的同一座島）</span>
+      <label class="field"><span>系統別</span>
         <input id="fSystem" list="systemList" maxlength="30" placeholder="例如：OneCMS（留空 = 未分類）">
         <datalist id="systemList"></datalist>
       </label>
@@ -56,17 +56,17 @@
         <label class="field"><span>超過幾毫秒算太慢（0 = 不檢查）</span><input id="fSlow" type="number" min="0" placeholder="0"></label>
       </div>
 
-      <h3 class="sec">目前故障判定</h3><div class="grid2"><label class="field"><span>連續失敗幾次通知</span><input id="fFailStreak" type="number" min="1" max="20" value="2"></label><label class="field"><span>連續成功幾次通知恢復</span><input id="fRecoverStreak" type="number" min="1" max="20" value="2"></label></div><label><input type="checkbox" id="fSessionOnly"> 本次使用：不儲存此監控與標頭，關閉程式後消失</label><label><input type="checkbox" id="fFavorite"> 收藏</label><label><input type="checkbox" id="fEnabled"> 儲存後啟用定期檢查</label><p id="requestPreview" class="note"></p><button type="button" id="healthTemplate">套用 HEAD 健康檢查範本</button><h3 class="sec">燈號與頻率</h3>
+      <h3 class="sec">目前故障判定</h3><div class="grid2"><label class="field"><span>連續失敗幾次通知</span><input id="fFailStreak" type="number" min="1" max="20" value="2"></label><label class="field"><span>連續成功幾次通知恢復</span><input id="fRecoverStreak" type="number" min="1" max="20" value="2"></label></div><label class="check"><input type="checkbox" id="fSessionOnly"> 本次使用：不儲存此監控與標頭，關閉程式後消失</label><label class="check"><input type="checkbox" id="fFavorite"> 收藏</label><label class="check"><input type="checkbox" id="fEnabled"> 儲存後啟用定期檢查</label><p id="requestPreview" class="note"></p><button type="button" id="healthTemplate">套用 HEAD 健康檢查範本</button><h3 class="sec">燈號與頻率</h3>
       <div class="grid3">
         <label class="field"><span>每幾秒檢查一次</span><input id="fInterval" type="number" min="10" placeholder="60"></label>
-        <label class="field"><span>🟡 異常達幾次亮黃燈</span><input id="fYellow" type="number" min="1" placeholder="1"></label>
-        <label class="field"><span>🔴 異常超過幾次亮紅燈</span><input id="fRed" type="number" min="0" placeholder="5"></label>
+        <label class="field"><span>異常達幾次亮黃燈</span><input id="fYellow" type="number" min="1" placeholder="1"></label>
+        <label class="field"><span>異常超過幾次亮紅燈</span><input id="fRed" type="number" min="0" placeholder="5"></label>
       </div>
       <p class="note" id="lightHint"></p>
 
       <div id="testResult" class="test" hidden></div>
       <div class="row-end">
-        <button id="edTest" class="ghost">⚡ 測試連線</button>
+        <button id="edTest" class="ghost">測試連線</button>
         <span class="spacer"></span>
         <button id="edCancel" class="ghost">取消</button>
         <button id="edSave" class="primary">儲存</button>
@@ -74,10 +74,11 @@
     </section>
   </main>
 
-  <footer class="hint">檢查由桌面程式在背景執行；網頁版左側會即時顯示燈號。轉成紅燈和恢復綠燈時會跳出 Windows 通知。</footer>
+  <footer class="hint">燈號依近一小時異常次數顯示。故障與恢復通知依各監控的連續檢查次數判定。</footer>
 
   <script src="../web/config.js"></script>
   <script src="../web/common.js"></script>
   <script src="monitors.js"></script>
-<script src="enhance.js"></script></body>
+<script src="../web/controls.js"></script>
+  <script src="enhance.js"></script></body>
 </html>

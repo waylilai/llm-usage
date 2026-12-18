@@ -20,10 +20,22 @@
     return cfg.colors[lv === 'empty' ? 'danger' : lv];
   };
 
+  function parseResetTs(ts) {
+    if (ts == null || ts === '') return null;
+    if (typeof ts === 'number') return Number.isFinite(ts) && ts > 0 ? ts : null;
+    const n = Number(ts);
+    if (Number.isFinite(n) && n > 0) return n;
+    const parsed = Date.parse(String(ts));
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }
+
   function countdown(ts) {
-    if (!ts) return '重置時間未知';
-    let s = Math.max(0, Math.floor((ts - Date.now()) / 1000));
-    if (s === 0) return '即將重置';
+    const t = parseResetTs(ts);
+    if (!t) return '重置時間未知';
+    const diffSec = Math.floor((t - Date.now()) / 1000);
+    if (diffSec <= -30) return '等待更新';
+    if (diffSec <= 0) return '即將重置';
+    let s = diffSec;
     const d = Math.floor(s / 86400); s %= 86400;
     const h = Math.floor(s / 3600); s %= 3600;
     const m = Math.floor(s / 60); s %= 60;
@@ -31,28 +43,38 @@
     return d > 0 ? `${d} 天 ${h} 小時後重置` : `${p(h)}:${p(m)}:${p(s)} 後重置`;
   }
 
-  // 每秒更新所有帶 data-reset 的元素
+  // 每秒更新所有帶 data-reset 的元素（單例、隱藏頁簽自動暫停）
+  let countdownTimer = null;
   function startCountdowns() {
-    setInterval(() => {
+    if (countdownTimer) return;
+    countdownTimer = setInterval(() => {
+      if (pageHidden()) return;
       document.querySelectorAll('[data-reset]').forEach(el => {
-        el.textContent = countdown(Number(el.dataset.reset) || null);
+        const next = countdown(el.dataset.reset || null);
+        if (el.textContent !== next) el.textContent = next;
       });
     }, 1000);
   }
 
   // 數字滾動動畫
-  function animateNumber(el, to, dur = 1200) {
-    if (document.body.classList.contains('no-animation') || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { el.dataset.num = to; el.textContent = Math.round(to); return; }
-    const from = Number(el.dataset.num || 0);
+  const animations = new WeakMap();
+  function animateNumber(el, to, dur = 500) {
+    if (animations.has(el)) cancelAnimationFrame(animations.get(el));
+    animations.delete(el);
+    if (to == null) { delete el.dataset.num; el.textContent = '--'; return; }
+    if (document.hidden || !el.dataset.num || document.body.classList.contains('no-animation') || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { el.dataset.num = to; el.textContent = Math.round(to); return; }
+    const from = Number(el.textContent) || 0;
+    if (from === to) return;
     el.dataset.num = to;
     const start = performance.now();
     const step = t => {
       const k = Math.min(1, (t - start) / dur);
       const eased = 1 - Math.pow(1 - k, 3);
       el.textContent = Math.round(from + (to - from) * eased);
-      if (k < 1) requestAnimationFrame(step);
+      if (k < 1) animations.set(el, requestAnimationFrame(step));
+      else animations.delete(el);
     };
-    requestAnimationFrame(step);
+    animations.set(el, requestAnimationFrame(step));
   }
 
   // 找出所有額度中剩餘最少的那一個（電電俠的能量就看它）
@@ -83,10 +105,13 @@
     window.dispatchEvent(new CustomEvent('connection-state', { detail: connections }));
   };
   function applySettings(settings) {
+    if (!settings || typeof settings !== 'object') return;
     window.__widgetSettings = settings;
-    if (!settings || !Array.isArray(settings.thresholds)) return;
-    cfg.warnAt = settings.thresholds[0]; cfg.dangerAt = settings.thresholds[settings.thresholds.length - 1];
-    cfg.staleAfterMs = Math.max(120000, (settings.usageRefreshSec || 60) * 2500);
+    if (Array.isArray(settings.thresholds) && settings.thresholds.length) {
+      cfg.warnAt = settings.thresholds[0];
+      cfg.dangerAt = settings.thresholds[settings.thresholds.length - 1];
+    }
+    cfg.staleAfterMs = Math.max(120000, (Number(settings.usageRefreshSec) || 60) * 2500);
     window.dispatchEvent(new CustomEvent('settings-data', { detail: settings }));
   }
   async function fetchJSON(url, init = {}) {
@@ -104,11 +129,15 @@
     }
     if (location.protocol.startsWith('http') && !new URLSearchParams(location.search).has('demo')) {
       mode = 'server';
+      let polling = false;
       const poll = async () => {
+        if (polling) return;
+        polling = true;
         try {
           const [data, status] = await Promise.all([fetchJSON('/api/usage'), fetchJSON('/api/status')]);
           applySettings(status.settings); setConnection('usage', true); onData(data);
         } catch(e) { setConnection('usage', false, e.message); }
+        finally { polling = false; }
       };
       await poll();
       if (typeof EventSource === 'function') {
@@ -148,9 +177,13 @@
   // ---------- API 監控資料 ----------
   async function connectMonitors(onData) {
     if (location.protocol.startsWith('http') && !new URLSearchParams(location.search).has('demo')) {
+      let monPolling = false;
       const poll = async () => {
+        if (monPolling) return;
+        monPolling = true;
         try { const d = await fetchJSON('/api/monitors'); setConnection('monitors', true); onData(d, 'server'); }
         catch(e) { setConnection('monitors', false, e.message); }
+        finally { monPolling = false; }
       };
       await poll();
       setInterval(() => pageHidden() ? undefined : poll(), 15000);
@@ -167,7 +200,7 @@
   // current／streak 看的是最新幾次檢查；沒有這兩個欄位（示範資料）就維持原本的 level。
   // 1 小時異常次數（fails）、成功率等統計不變。要看「1 小時燈號」的地方（dashboard）請用原始資料。
   const RECOVER_STREAK = 2;
-  const recovered = m => !!m && (m.level === 'red' || m.level === 'yellow') && m.current === 'green' && (m.streak || 0) >= RECOVER_STREAK;
+  const recovered = m => !!m && (m.level === 'red' || m.level === 'yellow') && m.current === 'green' && (m.streak || 0) >= (m.recoverStreak || RECOVER_STREAK);
   const settleLevels = list => (Array.isArray(list) ? list : []).map(m => recovered(m) ? { ...m, level: 'green', hourLevel: m.level } : m);
 
   window.UsageCommon = {

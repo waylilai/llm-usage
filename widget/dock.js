@@ -29,7 +29,7 @@
     applyLayout();
     T('state', { collapsed: next.collapsed, edge: next.edge });
     document.body.classList.toggle('dock-edge', !!next.edge);
-    $('btnCollapse').textContent = next.edge ? '⇤' : '⇥';
+    $('btnCollapse').setAttribute('aria-label', next.edge ? '保持展開' : '收合到桌邊');
     $('btnCollapse').title = next.edge ? '保持展開，關閉滑鼠離開後自動收合' : '收合到桌邊；滑鼠靠近暫時展開';
     $('dockAlert').textContent = next.alertTitle ? '需要留意：' + next.alertTitle : '';
     $('btnPin').classList.toggle('on', next.top !== false);
@@ -39,8 +39,8 @@
     const relevant = monitors.filter(m => (!profile?.system || String(m.system).toLowerCase() === profile.system.toLowerCase()) && (profile?.filter !== 'favorite' || m.favorite));
     const selected = usage.filter(p => profile?.filter !== 'favorite' || p.favorite);
     const active = relevant.filter(m => m.enabled !== false && (m.current || m.level) !== 'paused');
-    const current = selected.filter(p => p.ok && p.lastSuccess && Date.now() - p.lastSuccess <= C.staleLimit(p));
-    const b = C.bottleneck(current), red = relevant.some(m => (m.current || m.level) === 'red') || !!(b && b.left <= C.cfg.dangerAt);
+    const current = selected.filter(p => p.ok && (!p.lastSuccess || Date.now() - p.lastSuccess <= C.staleLimit(p)));
+    const b = C.bottleneck(current), red = active.some(m => (m.current || m.level) === 'red') || !!(b && b.left <= C.cfg.dangerAt);
     const warn = active.some(m => ['yellow', 'unknown'].includes(m.current || m.level) || m.stale) || selected.length > current.length || !!(b && b.left <= C.cfg.warnAt);
     $('dockPct').textContent = b ? Math.round(b.left) + '%' : '—';
     $('dockHealth').textContent = red ? '異常' : warn ? '注意' : !current.length && !active.length ? (relevant.length ? '暫停' : '等待') : '正常';
@@ -48,21 +48,25 @@
     $('dockBar').dataset.level = red ? 'danger' : warn ? 'warn' : 'ok';
     $('dockOpen').setAttribute('aria-label', `展開小工具；${$('dockHealth').textContent}，最低額度 ${$('dockPct').textContent}`);
   }
+  let settleLeaveTimer = 0;
+  const formFocused = () => !!document.querySelector('dialog[open]') || ['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName);
+  const tryLeave = () => { if (state.edge && !formFocused() && !document.body.matches(':hover')) call('leave'); };
   $('btnCollapse').onclick = () => call(state.edge ? 'expand' : 'dock');
-  $('dockBar').onmouseenter = () => { if (!settling()) call('peek'); };
-  $('dockOpen').onclick = () => call('expand');
-  $('dockOpen').onfocus = () => call('peek');
-  document.body.addEventListener('mouseenter', () => { if (state.edge && !settling()) call('peek'); });
+  $('dockBar').onmouseenter = () => { clearTimeout(settleLeaveTimer); if (!settling()) call('peek'); };
+  $('dockOpen').onclick = () => { clearTimeout(settleLeaveTimer); call('expand'); };
+  $('dockOpen').onfocus = e => { if (e.target.matches(':focus-visible') && state.collapsed) call('peek'); };
+  document.body.addEventListener('mouseenter', () => { clearTimeout(settleLeaveTimer); if (state.edge && !settling()) call('peek'); });
   document.body.addEventListener('mouseleave', () => {
-    if (settling()) return;
-    if (!document.querySelector('dialog[open]') && !['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName)) call('leave');
+    clearTimeout(settleLeaveTimer);
+    if (settling()) { settleLeaveTimer = setTimeout(tryLeave, 340); return; }
+    if (!formFocused()) call('leave');
   });
-  window.addEventListener('blur', () => { if (state.edge) call('leave'); });
+  window.addEventListener('blur', () => { if (state.edge && !settling() && !formFocused()) call('leave'); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && state.edge) call('dock'); });
   applyLayout();
   U.onDock(update); U.dockState().then(update).catch(() => {});
   U.onUpdate(data => { usage = data; render(); }); U.onMonitors(data => { monitors = data; render(); });
   window.addEventListener('settings-data', e => { profile = W.resolve(e.detail.workspaces); render(); });
   if(window.__widgetSettings) profile = W.resolve(window.__widgetSettings.workspaces);
-  setInterval(render, 15000);
+  setInterval(() => { if (!document.hidden) render(); }, 15000);
 })();

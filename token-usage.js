@@ -127,7 +127,10 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
   // Codex：Windows 在檔案還開著寫入時不一定更新「修改時間」，忙不忙要看紀錄內容本身（只看每行開頭）
   function codexHead(head, rec) {
     const at = head.indexOf('"timestamp":"');
-    if (at >= 0) rec.stamp = head.slice(at + 13, head.indexOf('"', at + 13));
+    if (at >= 0) {
+      const end = head.indexOf('"', at + 13);
+      if (end > at + 13) rec.stamp = head.slice(at + 13, end);
+    }
     if (head.includes('"type":"task_started"')) rec.open = true;
     else if (head.includes('"type":"task_complete"') || head.includes('"type":"turn_aborted"')) rec.open = false;
   }
@@ -148,17 +151,28 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
     if (source === 'claude') claudeLine(d, rec, seen); else codexLine(d, rec);
   }
 
+  const MAX_LINE_BYTES = 16 * 1024 * 1024;
   async function readFile(file, rec, source, size) {
     const seen = new Set(rec.seen || []);
     const fh = await fsp.open(file, 'r');
     try {
-      let pos = rec.off || 0, rest = Buffer.alloc(0), n = 0;
+      let pos = rec.off || 0, rest = Buffer.alloc(0), n = 0, skipping = false;
       const buf = Buffer.allocUnsafe(Math.min(CHUNK, Math.max(1, size - pos)));   // 整個檔案共用同一塊緩衝區
       while (pos < size) {
         const len = Math.min(buf.length, size - pos);
         const { bytesRead } = await fh.read(buf, 0, len, pos);
         if (!bytesRead) break;
-        let data = rest.length ? Buffer.concat([rest, buf.subarray(0, bytesRead)]) : buf.subarray(0, bytesRead);
+        const slice = buf.subarray(0, bytesRead);
+        if (skipping) {
+          const nl = slice.indexOf(10);
+          pos += bytesRead;
+          if (nl < 0) { rec.off = pos; continue; }
+          skipping = false;
+          rest = Buffer.from(slice.subarray(nl + 1));
+          rec.off = pos - rest.length;
+          continue;
+        }
+        let data = rest.length ? Buffer.concat([rest, slice]) : slice;
         const base = pos - rest.length;
         pos += bytesRead;
         let start = 0, nl;
@@ -169,8 +183,15 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
           start = nl + 1;
           if (++n % yieldEvery === 0) await new Promise(r => setImmediate(r));
         }
-        rest = Buffer.from(data.subarray(start));          // 緩衝區下一輪會被覆寫，殘行要複製出來
-        rec.off = base + start;                         // 寫到一半的最後一行：下次再讀
+        const remLen = data.length - start;
+        if (remLen > MAX_LINE_BYTES) {
+          rest = Buffer.alloc(0);
+          skipping = true;
+          rec.off = pos;
+        } else {
+          rest = Buffer.from(data.subarray(start));          // 緩衝區下一輪會被覆寫，殘行要複製出來
+          rec.off = base + start;                         // 寫到一半的最後一行：下次再讀
+        }
       }
     } finally { await fh.close(); }
     rec.seen = [...seen].slice(-4000);
@@ -210,7 +231,7 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
         for (const [file, rec] of Object.entries(files)) {
           const gone = !listed.has(file);
           if (rec.source === source && path.resolve(file).startsWith(prefix) && !!rec.gone !== gone) {
-            files[file] = { ...rec, gone }; changed = true;
+            files[file] = gone ? { ...rec, gone: true, seen: [] } : { ...rec, gone: false }; changed = true;
           }
         }
       }
@@ -310,9 +331,10 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
   }
   function flush() { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; save(); } }
 
-  // 摘要的結果只在資料或日期變動時重算；「掃描中」「更新時間」每次都取最新值
+  const priceStamp = () => { try { return JSON.stringify(prices() || ''); } catch { return ''; } };
+  // 摘要的結果只在資料、日期或自訂單價變動時重算；「掃描中」「更新時間」每次都取最新值
   function summary(days = 14) {
-    const base = cached('summary:' + days, rev + ':' + localDay(new Date(now())), () => computeSummary(days));
+    const base = cached('summary:' + days, rev + ':' + localDay(new Date(now())) + ':' + priceStamp(), () => computeSummary(days));
     return { ...base, updated, scanning: !!scanning };
   }
   function computeSummary(days) {
@@ -349,7 +371,8 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
           }
           if (day === today) {
             fold((totals.today[src] ||= blank()), b);
-            fold((hours[Number(hour.slice(11, 13))][src] ||= blank()), b);
+            const hi = Number(hour.slice(11, 13));
+            if (Number.isInteger(hi) && hi >= 0 && hi < 24) fold((hours[hi][src] ||= blank()), b);
             if (u != null) { addTo(usd.today, src, u); todayTotal += u; }
           }
         }
@@ -370,7 +393,7 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
   }
 
   // 每個工作階段的估算花費：'source:session' → 美元（給 AI 員工卡片用）
-  const sessionCosts = () => cached('session-costs', rev, () => {
+  const sessionCosts = () => cached('session-costs', rev + ':' + priceStamp(), () => {
     const out = {}, overrides = prices();
     for (const [file, r] of Object.entries(files)) {
       const key = (r.source || 'other') + ':' + (r.sid || sidOf(file, r.source));

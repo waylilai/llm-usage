@@ -21,6 +21,9 @@ async function scenario({fail=false,search='',protocol='http:',usage=[]}={}){
     const mk=o=>({id:'x',level:'red',current:'green',streak:2,fails:3,...o});
     const input=[mk(),mk({streak:1}),mk({current:'yellow',streak:1}),mk({level:'yellow'}),mk({level:'green'}),mk({current:undefined,streak:undefined}),mk({level:'paused',current:'paused'}),mk({current:'unknown'})];
     const out=C.settleLevels(input);
+    assert.equal(C.settleLevels([mk({recoverStreak:3})])[0].level,'red');
+    assert.equal(C.settleLevels([mk({recoverStreak:1,streak:1})])[0].level,'green');
+    console.log('✓ per-monitor recovery settings override the two-success default');
     assert.equal(out[0].level,'green');assert.equal(out[0].hourLevel,'red');assert.equal(out[0].fails,3);
     assert.equal(out[1].level,'red');assert.equal(out[1].hourLevel,undefined);                       // 只成功 1 次：還不算恢復
     assert.equal(out[2].level,'red');                                                                // 最新一次失敗：不算恢復

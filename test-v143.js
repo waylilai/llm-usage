@@ -107,30 +107,30 @@ const claudeLine = (id, model, i, o, ts = '2026-12-10T10:00:00+08:00') => JSON.s
   const shown = []; let clock = NOW;
   const mkIns = extra => createInsights({ dir: () => insDir, encrypt: v => v, decrypt: v => v, fetchImpl: async () => ({ status: 200 }), desktopNotify: (t, b) => shown.push([t, b]), now: () => clock, ...extra });
   let ins = mkIns({ dailyExtra: () => ['AI 用量（今天）：測試'] });
-  ins.load();
-  await check('花費預算：80% 與 100% 各提醒一次，重開程式也不重複；隔天重新計算', () => {
-    ins.saveSettings({ costBudget: { on: true, dailyUsd: 10, monthlyUsd: 0 } });
+  await ins.load();
+  await check('花費預算：80% 與 100% 各提醒一次，重開程式也不重複；隔天重新計算', async () => {
+    await ins.saveSettings({ costBudget: { on: true, dailyUsd: 10, monthlyUsd: 0 } });
     assert.deepEqual(ins.checkCost({ todayTotal: 5, month: 5 }), []);
     assert.deepEqual(ins.checkCost({ todayTotal: 8.5, month: 8.5 }), ['d80']);
     assert.deepEqual(ins.checkCost({ todayTotal: 9, month: 9 }), []);
     assert.deepEqual(ins.checkCost({ todayTotal: 12, month: 12 }), ['d100']);
     assert.deepEqual(ins.checkCost({ todayTotal: 13, month: 13 }), []);
     assert(shown.some(([t]) => t.includes('接近預算')) && shown.some(([t]) => t.includes('超過預算')));
-    ins = mkIns(); ins.load();
+    ins = mkIns(); await ins.load();
     assert.deepEqual(ins.checkCost({ todayTotal: 13, month: 13 }), []);          // 重開後狀態還在
     clock += 24 * 3600e3;
     assert.deepEqual(ins.checkCost({ todayTotal: 11, month: 30 }), ['d100']);    // 新的一天
-    ins.saveSettings({ costBudget: { on: false, dailyUsd: 10 } });
+    await ins.saveSettings({ costBudget: { on: false, dailyUsd: 10 } });
     assert.deepEqual(ins.checkCost({ todayTotal: 99, month: 99 }), []);          // 關掉就不提醒
   });
-  await check('預算與單價設定：數字會被清乾淨，單價覆寫只收合法格式', () => {
-    const s = ins.saveSettings({ costBudget: { on: true, dailyUsd: '-3', monthlyUsd: 'abc' }, prices: { good: [1, 2], bad: ['x'], '': [1, 2], neg: [-1, 2] }, agentAlerts: false });
+  await check('預算與單價設定：數字會被清乾淨，單價覆寫只收合法格式', async () => {
+    const s = await ins.saveSettings({ costBudget: { on: true, dailyUsd: '-3', monthlyUsd: 'abc' }, prices: { good: [1, 2], bad: ['x'], '': [1, 2], neg: [-1, 2] }, agentAlerts: false });
     assert.deepEqual(s.costBudget, { on: true, dailyUsd: 0, monthlyUsd: 0 });
     assert.deepEqual(s.prices, { good: [1, 2] });
     assert.equal(s.agentAlerts, false);
   });
-  await check('AI 員工等你批准：走通知出口、同一個工作階段 60 秒內只提醒一次、可關閉', () => {
-    ins.saveSettings({ agentAlerts: true });
+  await check('AI 員工等你批准：走通知出口、同一個工作階段 60 秒內只提醒一次、可關閉', async () => {
+    await ins.saveSettings({ agentAlerts: true });
     const n = shown.length;
     assert.equal(ins.agentWaiting({ id: 'claude:s1', source: 'claude', project: 'proj-z' }), true);
     assert.equal(ins.agentWaiting({ id: 'claude:s1', source: 'claude', project: 'proj-z' }), false);
@@ -138,7 +138,7 @@ const claudeLine = (id, model, i, o, ts = '2026-12-10T10:00:00+08:00') => JSON.s
     assert.equal(ins.agentWaiting({ id: 'claude:s1', source: 'claude', project: 'proj-z' }), true);
     assert.equal(shown.length, n + 2);
     assert(ins.listEvents(5).some(e => e.kind === 'agent-waiting' && e.body.includes('proj-z')));
-    ins.saveSettings({ agentAlerts: false });
+    await ins.saveSettings({ agentAlerts: false });
     assert.equal(ins.agentWaiting({ id: 'claude:other', source: 'claude', project: 'x' }), false);
   });
 

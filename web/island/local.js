@@ -2,7 +2,7 @@
 (() => {
   const clock=document.getElementById('islClock'), label=document.getElementById('guandu');
   const taipei=new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'});
-  const tick=()=>{clock.textContent=taipei.format(Date.now())};
+  const tick=()=>{if(!document.hidden && clock)clock.textContent=taipei.format(Date.now())};
   tick();setInterval(tick,1000);
   const key='guandu-weather-v1', ttl=15*60000;
   let busy=false, last=0, saved;
@@ -33,7 +33,7 @@
   }
   refresh();setInterval(refresh,60000);document.addEventListener('visibilitychange',refresh);
   const palettes=[
-    ['翡翠星夜','101927','253c56','152c30','91e4cf'],
+    ['翡翠星夜','101923','20344b','162934','83e5cc'],
     ['海灣藍','08182c','215998','142e50','81dfff'],
     ['紫藤花','1b142c','5c4184','33264b','d9b2ff'],
     ['櫻花莓果','291420','85405d','442638','ffb5ca'],

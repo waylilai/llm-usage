@@ -52,10 +52,11 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
   const state = {};        // key -> { left, predictedFor }
   let lastDailyDay = '';
   let lastTeamsFail = 0;
+  let teamsUrlSet = false; // 公開設定只需知道網址是否可用，不保留解密後的 Webhook
   let lastResults = [];
 
   // ---------- 設定 ----------
-  function load() {
+  async function load({ settingsOnly = false } = {}) {
     const s = readJSON('settings.json', {});
     settings = {
       ...DEFAULTS, ...s,
@@ -68,6 +69,8 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
     };
     settings.thresholds = cleanThresholds(settings.thresholds);
     settings.workspaces = Workspaces.normalize(settings.workspaces);
+    teamsUrlSet = !!(await teamsUrl());
+    if (settingsOnly) return;
     history = readJSON('usage-history.json', {});
     if (!history || typeof history !== 'object' || Array.isArray(history)) history = {};
     events = readJSON('events.json', []);
@@ -103,13 +106,13 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
     usageRefreshSec: settings.usageRefreshSec || 60,
     workspaces: Workspaces.normalize(settings.workspaces),
     quiet: { ...settings.quiet },
-    teams: { on: !!settings.teams.on, usage: !!settings.teams.usage, api: !!settings.teams.api, daily: !!settings.teams.daily, urlSet: !!(settings.teams.urlEnc && decrypt(settings.teams.urlEnc)) },
+    teams: { on: !!settings.teams.on, usage: !!settings.teams.usage, api: !!settings.teams.api, daily: !!settings.teams.daily, urlSet: teamsUrlSet },
     daily: { ...settings.daily },
     shortcut: { ...settings.shortcut },
     costBudget: { ...settings.costBudget }, agentAlerts: settings.agentAlerts !== false, prices: { ...settings.prices }
   });
 
-  function saveSettings(input = {}, commit = true) {
+  async function saveSettings(input = {}, commit = true) {
     const next = JSON.parse(JSON.stringify(settings));
     if (input.workspaces !== undefined) next.workspaces = Workspaces.normalize(input.workspaces);
     for (const k of ['snoozeUntil', 'maintenanceUntil']) if (input[k] !== undefined) {
@@ -147,11 +150,12 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
         let ok = false;
         try { ok = new URL(u).protocol === 'https:'; } catch { /* 格式不對 */ }
         if (!ok) throw new Error('Teams Webhook 網址必須是 https:// 開頭的完整網址');
-        next.teams.urlEnc = encrypt(u, !!input.teams.temporary);
+        next.teams.urlEnc = await encrypt(u, !!input.teams.temporary);
       }
     }
     if (!commit) return next;
     writeJSON('settings.json', next);
+    if (next.teams.urlEnc !== settings.teams.urlEnc) teamsUrlSet = !!next.teams.urlEnc;
     settings = next;
     return publicSettings();
   }
@@ -255,7 +259,7 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
         if (span < 10 * MIN || maxGap > 30 * MIN || t - item.sampleTo > 15 * MIN) { item.confidence = 'low'; continue; }
         const rate = (s[s.length - 1][1] - s[0][1]) / (span / HOUR);     // 每小時用掉幾 %
         item.ratePerHour = Math.round(rate * 10) / 10;
-        if (rate < 0.2) { item.state = 'steady'; continue; }
+        if (rate < 0.2 || w.used >= 100) { item.state = 'steady'; continue; }
         const eta = t + (100 - w.used) / rate * HOUR;
         item.etaAt = Math.round(eta);
         item.beforeReset = !!(w.resetAt && eta < w.resetAt);
@@ -275,7 +279,10 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
     return a < b ? (m >= a && m < b) : (m >= a || m < b);     // 跨午夜（22:00–08:00）也要對
   }
 
-  const teamsUrl = () => { try { return settings.teams.urlEnc ? decrypt(settings.teams.urlEnc) : ''; } catch { return ''; } };
+  async function teamsUrl() {
+    try { return settings.teams.urlEnc ? await decrypt(settings.teams.urlEnc) : ''; }
+    catch { return ''; }
+  }
 
   // Teams 的「工作流程」Webhook（以及舊版連接器）都吃這種 Adaptive Card 包法
   function teamsPayload(title, body, level) {
@@ -298,7 +305,7 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
   }
 
   async function sendTeams(title, body, level) {
-    const url = teamsUrl();
+    const url = await teamsUrl();
     if (!url) return { ok: false, error: '還沒設定 Teams Webhook 網址' };
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 10e3);
@@ -332,7 +339,7 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
         saveEvents();
         if (r.ok || now() - lastTeamsFail < HOUR) return;      // 失敗一小時內只記一次，免得洗版
         lastTeamsFail = now();
-        events.push({ t: now(), kind: 'teams-fail', level: 'warn', title: 'Teams 通知沒送出去', body: r.error, muted: false });
+        events.push({ id: require('crypto').randomUUID(), t: now(), kind: 'teams-fail', level: 'warn', title: 'Teams 通知沒送出去', body: r.error, muted: false, acknowledged: false });
         saveEvents();
       });
     }
@@ -427,27 +434,30 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
   }
 
   // ---------- AI 花費預算（估算值）：每個期間 80%、100% 各提醒一次，狀態存檔，重開程式不會重複提醒 ----------
+  let costState = null;
   function checkCost({ todayTotal = 0, month = 0 } = {}) {
     const b = settings.costBudget;
     if (!b || !b.on) return [];
     const d = new Date(now());
     const day = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, ym = day.slice(0, 7);
-    let st = readJSON('cost-state.json', {});
-    if (st.day !== day) st = { ...st, day, d80: false, d100: false };
-    if (st.ym !== ym) st = { ...st, ym, m80: false, m100: false };
+    let st = costState || readJSON('cost-state.json', {});
+    let dirtyCost = !costState && (st.day !== day || st.ym !== ym);
+    if (st.day !== day) { st = { ...st, day, d80: false, d100: false }; dirtyCost = true; }
+    if (st.ym !== ym) { st = { ...st, ym, m80: false, m100: false }; dirtyCost = true; }
     const fired = [];
     for (const [p, limit, used, label] of [['d', b.dailyUsd, todayTotal, '今天'], ['m', b.monthlyUsd, month, '本月']]) {
       if (!(limit > 0)) continue;
       const ratio = used / limit, text = `${label}估算花費約 $${used.toFixed(2)}（預算 $${limit}）`;
       if (ratio >= 1 && !st[p + '100']) {
-        st[p + '100'] = st[p + '80'] = true; fired.push(p + '100');
+        st[p + '100'] = st[p + '80'] = true; fired.push(p + '100'); dirtyCost = true;
         alert({ kind: 'cost-over', level: 'bad', channel: 'usage', title: '💸 AI 花費超過預算', body: text });
       } else if (ratio >= 0.8 && ratio < 1 && !st[p + '80']) {
-        st[p + '80'] = true; fired.push(p + '80');
+        st[p + '80'] = true; fired.push(p + '80'); dirtyCost = true;
         alert({ kind: 'cost-near', level: 'warn', channel: 'usage', title: '💰 AI 花費接近預算', body: text + `，已用 ${Math.round(ratio * 100)}%` });
       }
     }
-    writeJSON('cost-state.json', st);
+    costState = st;
+    if (dirtyCost) writeJSON('cost-state.json', st);
     return fired;
   }
 
@@ -517,7 +527,7 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
 
   async function testTeams() {
     const r = await sendTeams('✅ 測試通知', '如果你在 Teams 看到這則訊息，代表 LLM 能量站的通知設定成功。', 'good');
-    events.push({ t: now(), kind: 'test', level: r.ok ? 'good' : 'warn', title: 'Teams 測試' + (r.ok ? '成功' : '失敗'), body: r.ok ? '' : r.error, muted: false });
+    events.push({ id: require('crypto').randomUUID(), t: now(), kind: 'test', level: r.ok ? 'good' : 'warn', title: 'Teams 測試' + (r.ok ? '成功' : '失敗'), body: r.ok ? '' : r.error, muted: false, acknowledged: false });
     saveEvents();
     return r;
   }

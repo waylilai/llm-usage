@@ -7,13 +7,13 @@ window.WIDGET_CONFIG = {
   dangerAt: 5,
 
   // 顏色：充足 / 注意 / 危險
-  colors: { ok: '#4ade80', warn: '#fbbf24', danger: '#f87171' },
+  colors: { ok: '#7ee1c5', warn: '#f5be71', danger: '#ff898a' },
 
   // 網頁版多久向桌面程式要一次新資料（秒）
   webPollSeconds: 30,
 
-  // 網頁版預設風格：'miner' 礦工挖礦 / 'canal' 運河船閘 / 'rocket' 火箭升空
-  defaultTheme: 'miner',
+  // 網頁版預設風格：'overview' 額度總覽 / 'miner' 礦工挖礦 / 'canal' 運河船閘 / 'rocket' 火箭升空
+  defaultTheme: 'overview',
 
   // 桌面小工具上那位超級英雄的名字
   heroName: '電電俠',
@@ -101,12 +101,14 @@ window.WIDGET_CONFIG = {
         return { ok: !bad, ms: bad ? 10000 : Math.round(base * (.7 + rnd() * .6)), t: now - (30 - i) * 60e3, err: bad ? '逾時' : '' };
       });
       const fails = failAt.length, ok = recent.filter(r => r.ok);
+      const latency = ok.map(r => r.ms).sort((a,b) => a-b);
       const level = fails > redAbove ? 'red' : fails >= 1 ? 'yellow' : 'green';
       return {
         id: system + ':' + name, system, name, host, method, level, enabled: true, fails, checks: 60,
         yellowFrom: 1, redAbove, intervalSec: 60,
         uptime: Math.round((60 - fails) / 60 * 1000) / 10,
         avgMs: ok.length ? Math.round(ok.reduce((s, r) => s + r.ms, 0) / ok.length) : null,
+        p95Ms: latency[Math.ceil(latency.length * .95) - 1] ?? null,
         last: recent[recent.length - 1], recent
       };
     };

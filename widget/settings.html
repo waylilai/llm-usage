@@ -11,17 +11,18 @@
 <body>
   <header class="top">
     <div>
-      <h1>🔔 告警與通知</h1>
-      <p>決定什麼時候提醒你、用什麼方式提醒。所有提醒都會留在下方的事件紀錄裡。</p>
+      <h1>通知與備份</h1>
+      <p>管理工作情境、提醒規則和本機資料。</p>
     </div>
     <button id="btnSave" class="primary">儲存</button>
   </header>
 
   <main>
-    <p id="msg" class="msg" hidden></p>
+    <p role="status" id="msg" class="msg" hidden></p>
 
-    <section class="card" id="appTools"><h2>資料、備份與維護</h2><p id="healthState"></p><label class="field"><span>額度抓取間隔（30–3600 秒）</span><input type="number" id="fUsageRefresh" min="30" max="3600" value="60"></label><p id="thresholdPreview"></p><div class="row"><button id="configExport">匯出設定（不含憑證）</button><button id="configImport">預覽匯入設定</button></div><div class="row"><button id="snooze">暫停通知 30 分鐘</button><button id="maintenance">維護模式 1 小時</button><button id="resumeAlerts">恢復通知</button></div><p id="configResult" role="status"></p></section><section class="card">
+    <section class="card" data-page="資料與事件" id="appTools"><h2>資料、備份與維護</h2><p id="healthState"></p><label class="field"><span>額度抓取間隔（30–3600 秒）</span><input type="number" id="fUsageRefresh" min="30" max="3600" value="60"></label><div class="row"><button id="configExport">匯出設定（不含憑證）</button><button id="configImport">預覽匯入設定</button></div><div class="row"><button id="snooze">暫停通知 30 分鐘</button><button id="maintenance">維護模式 1 小時</button><button id="resumeAlerts">恢復通知</button></div><p id="configResult" role="status"></p></section><section class="card" data-page="告警規則">
       <h2>額度告警</h2>
+      <p id="thresholdPreview"></p>
       <label class="field"><span>剩餘百分比低於這些值時各提醒一次（用逗號分開，由高到低）</span>
         <input id="fThresholds" placeholder="20, 5" inputmode="numeric">
       </label>
@@ -30,7 +31,7 @@
       <p class="hint">預測需要累積至少 10 分鐘的資料，剛啟動的前幾分鐘不會有結果。</p>
     </section>
 
-    <section class="card">
+    <section class="card" data-page="告警規則">
       <h2>AI 花費預算與員工提醒</h2>
       <label class="check"><input type="checkbox" id="fCostOn"><span>AI 花費（依本機 token 用量與公開單價換算的估算值）到達預算的 80%、100% 時各提醒一次</span></label>
       <div class="grid2">
@@ -41,7 +42,7 @@
       <label class="check"><input type="checkbox" id="fAgentWait"><span>AI 員工（Claude Code）進入「等你批准」時通知（需安裝 Claude Code 即時事件）</span></label>
     </section>
 
-    <section class="card">
+    <section class="card" data-page="通知方式">
       <h2>安靜時段</h2>
       <label class="check"><input type="checkbox" id="fQuietOn">
         <span>這段時間內不彈通知、不發 Teams（事件仍會記錄）</span></label>
@@ -51,7 +52,7 @@
       </div>
     </section>
 
-    <section class="card">
+    <section class="card" data-page="通知方式">
       <h2>Microsoft Teams</h2>
       <label class="check"><input type="checkbox" id="fTeamsOn"><span>把提醒同步發到 Teams 頻道</span></label>
       <label class="field"><span>Webhook 網址 <em id="urlState"></em></span>
@@ -78,20 +79,20 @@
       </details>
     </section>
 
-    <section class="card">
+    <section class="card" data-page="通知方式">
       <h2>每日摘要</h2>
       <label class="check"><input type="checkbox" id="fDailyOn"><span>每天固定時間整理過去 24 小時的用量高點與異常次數</span></label>
       <label class="field narrow"><span>時間</span><input id="fDailyTime" type="time"></label>
     </section>
 
-    <section class="card">
+    <section class="card" data-page="工作情境">
       <h2>全域快捷鍵</h2>
       <label class="check"><input type="checkbox" id="fScOn"><span>在任何程式裡按下快捷鍵就顯示／隱藏小工具</span></label>
       <label class="field narrow"><span>按鍵組合</span><input id="fScKey" placeholder="Control+Alt+L" spellcheck="false"></label>
       <p class="hint">寫法範例：Control+Alt+L、Alt+Shift+E、F9。已被其他程式占用的組合會註冊失敗。</p>
     </section>
 
-    <section class="card">
+    <section class="card" data-page="資料與事件">
       <div class="head">
         <h2>事件紀錄</h2>
         <button id="btnCsv">匯出 CSV</button>
@@ -101,5 +102,6 @@
   </main>
 
   <script src="../web/workspaces.js"></script><script src="workspace-settings.js"></script><script src="settings.js"></script>
-<script src="enhance.js"></script></body>
+<script src="../web/controls.js"></script>
+  <script src="enhance.js"></script></body>
 </html>

@@ -4,9 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LLM 能量站</title>
-  
-  
-  
+  <link rel="icon" href="station.svg">
   <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="dashboard.css">
   <link rel="stylesheet" href="insights.css">
   <link rel="stylesheet" href="api-side.css">
@@ -25,7 +23,7 @@
   </script>
   <link rel="stylesheet" href="finish.css">
 </head>
-<body class="theme-miner">
+<body class="theme-overview">
   <div class="backdrop" aria-hidden="true"></div>
 
   <!-- 人物圖案共用的漸層（三種風格都會用到） -->
@@ -51,15 +49,27 @@
 
   <header class="topbar">
     <div class="brand">
-      <span class="logo">⚡</span>
+      <img class="logo" src="station.svg" alt="" width="37" height="37">
       <div>
         <h1>LLM 能量站</h1>
         <p id="status">連線中…</p>
       </div>
     </div>
-    <label class="palette-label">配色<select id="pagePalette"></select></label>
-    <nav class="switcher" id="switcher" aria-label="切換風格"></nav>
-    <button id="btnRefresh" class="icon-btn" title="立即重新整理">⟳</button>
+    <details class="preferences">
+      <summary title="顯示與桌面設定" data-icon="settings"><span>偏好設定</span></summary>
+      <div class="pref-menu">
+        <h2>額度樣式</h2>
+        <nav class="switcher" id="switcher" aria-label="切換額度樣式"></nav>
+        <label class="palette-label">介面配色<select id="pagePalette"></select></label>
+        <button id="motionMode">關閉動畫</button>
+        <hr>
+        <button data-open="accounts" data-icon="users">管理帳號</button>
+        <button data-open="monitors" data-icon="pulse">API 監控設定</button>
+        <button data-open="settings" data-icon="bell">通知與備份</button>
+        <a id="demoLink" href="?demo=1">查看示範</a>
+      </div>
+    </details>
+    <button id="btnRefresh" data-icon="refresh" class="icon-btn" title="立即重新整理"></button>
   </header>
 
   <div class="layout">
@@ -71,7 +81,7 @@
 
       <div class="isl-brand">
         <div class="eyebrow">LIVE · SYSTEM ISLANDS</div>
-        <h2 id="islBrandTitle">🏝️ 系統監控島</h2>
+        <h2 id="islBrandTitle">系統監控島</h2>
         <details><summary>場景說明</summary><p id="islBrandBlurb">每座島是一個系統別，每棟建物是一支 API。燈號即時反映最近 1 小時的狀況。</p></details>
       </div>
 
@@ -106,15 +116,15 @@
       </div>
 
       <div class="isl-loading" id="islLoading">
-        <div class="big">🏝️</div>
+        <img class="big" src="station.svg" alt="" width="44" height="44">
         <div>正在組合系統監控島…</div>
       </div>
       </section>
     <!-- 監控島下方：API 監控燈號 -->
     <section class="api-side" id="apiSide" aria-label="API 監控">
       <div class="side-head">
-        <h2>🩺 API 監控</h2>
-        <div class="side-rule">🟢 正常　🟡 1 小時內有異常　🔴 異常太多</div>
+        <h2>API 監控</h2>
+        <div class="side-rule">最近 1 小時</div>
         <div class="side-count" id="sideCount"></div>
       </div>
       <div id="apiList"></div>
@@ -128,6 +138,7 @@
 
     <!-- 右側：訂閱額度（寬度可拖拉） -->
     <div class="content">
+      <div class="quota-head"><h2>訂閱額度</h2><span>剩餘百分比</span></div>
       <main id="scene"></main>
       <footer class="legend" id="legend"></footer>
       <!-- 趨勢與預測、事件紀錄（資料由桌面版記錄，見 insights.js） -->
@@ -140,6 +151,7 @@
   <script src="config.js"></script>
   <script src="common.js"></script><script src="workspaces.js"></script><script src="workspace-ui.js"></script>
   <script src="api-side.js"></script>
+  <script src="themes/overview.js"></script>
   <script src="themes/miner.js"></script>
   <script src="themes/canal.js"></script>
   <script src="themes/rocket.js"></script>
@@ -171,5 +183,6 @@
   <script src="island/scenes/airport.js"></script>
   <script src="island/scenes/park.js"></script>
   <script src="dashboard.js"></script>
+  <script src="controls.js"></script>
 </body>
 </html>

@@ -20,7 +20,7 @@ function activityStats(events) {
     sessions.add(e.id);
     if (e.e === 'tool') tools[e.k || 'other'] = (tools[e.k || 'other'] || 0) + 1;
     const prev = last.get(e.id);
-    if (prev && prev.busy) busyMs += Math.min(10 * 60e3, e.t - prev.t);   // 兩個事件間隔超過 10 分鐘不算一直在忙
+    if (prev && prev.busy) busyMs += Math.max(0, Math.min(10 * 60e3, e.t - prev.t));   // 兩個事件間隔超過 10 分鐘不算一直在忙
     last.set(e.id, { t: e.t, busy: e.e === 'tool' || e.e === 'prompt' || e.e === 'subagent_start' || e.e === 'tool_done' });
   }
   return { tools, sessions: sessions.size, busyMinutes: Math.round(busyMs / 60e3) };

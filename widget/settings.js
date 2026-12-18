@@ -8,7 +8,7 @@
     return;
   }
   const $ = s => document.querySelector(s);
-  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   let clearUrl = false;
 
   function say(text, kind) {
@@ -25,8 +25,9 @@
     $('#fQuietOn').checked = s.quiet.on; $('#fQuietFrom').value = s.quiet.from; $('#fQuietTo').value = s.quiet.to;
     $('#fTeamsOn').checked = s.teams.on; $('#fTeamsUsage').checked = s.teams.usage;
     $('#fTeamsApi').checked = s.teams.api; $('#fTeamsDaily').checked = s.teams.daily;
+    $('#fTeamsTemp').checked = !!s.teams.temporary;
     $('#fTeamsUrl').value = '';
-    $('#urlState').textContent = s.teams.urlSet ? '✓ 已設定' : '（尚未設定）';
+    $('#urlState').textContent = s.teams.urlSet ? '已設定' : '尚未設定';
     $('#fDailyOn').checked = s.daily.on; $('#fDailyTime').value = s.daily.time;
     $('#fScOn').checked = s.shortcut.on; $('#fScKey').value = s.shortcut.key;
     const cb = s.costBudget || {};
@@ -51,7 +52,12 @@
   }
 
   async function save() {
-    const r = await A.save(collect());
+    if ($('#btnSave').disabled) return false;
+    $('#btnSave').disabled = true;
+    let r;
+    try { r = await A.save(collect()); }
+    catch (e) { say('無法儲存：' + e.message, 'bad'); return false; }
+    finally { $('#btnSave').disabled = false; }
     if (!r.ok) { say('沒有儲存：' + r.error, 'bad'); return false; }
     fill(r.settings);
     say(r.warn ? '已儲存，但' + r.warn : '已儲存', r.warn ? 'warn' : '');
@@ -70,19 +76,25 @@
   $('#btnSave').onclick = save;
   $('#btnClearUrl').onclick = () => { clearUrl = true; $('#fTeamsUrl').value = ''; $('#urlState').textContent = '（按儲存後清除）'; };
   $('#btnTest').onclick = async () => {
-    // 先存，測的才是畫面上這份設定
-    if (!(await save())) return;
-    say('傳送中…');
-    const r = await A.testTeams();
-    say(r.ok ? '已送出，請到 Teams 頻道確認有沒有收到' : '沒送成功：' + r.error, r.ok ? '' : 'bad');
-    loadEvents();
+    if ($('#btnTest').disabled) return;
+    $('#btnTest').disabled = true;
+    try {
+      if (!(await save())) return;
+      say('傳送中…');
+      const r = await A.testTeams();
+      say(r.ok ? '已送出，請到 Teams 頻道確認有沒有收到' : '沒送成功：' + r.error, r.ok ? '' : 'bad');
+      loadEvents();
+    } catch (e) { say('測試失敗：' + e.message, 'bad'); }
+    finally { $('#btnTest').disabled = false; }
   };
   $('#btnCsv').onclick = async () => {
     const r = await A.exportCsv();
     if (r.ok) say('已匯出到 ' + r.file); else if (r.error) say('匯出失敗：' + r.error, 'bad');
   };
 
-  A.get().then(fill);
-  loadEvents();
-  setInterval(loadEvents, 30e3);
+  window.addEventListener('config-imported',e=>fill(e.detail));
+  $('#btnSave').disabled=true;
+  A.get().then(s=>{fill(s);$('#btnSave').disabled=false;}).catch(e=>say('無法載入設定：'+e.message,'bad'));
+  loadEvents().catch(() => {});
+  setInterval(() => { if (!document.hidden) loadEvents().catch(() => {}); }, 30e3);
 })();

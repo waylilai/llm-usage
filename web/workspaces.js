@@ -16,7 +16,7 @@
       simple: input.simple === true, noMotion: input.noMotion === true,
       filter: choice(input.filter, ['all', 'bad', 'favorite'], 'all'), system: String(input.system || '').trim().slice(0, 60),
       notifications: choice(input.notifications, ['all', 'critical', 'none'], 'all'),
-      widget: choice(input.widget, ['edge', 'expanded'], 'expanded'), theme: choice(input.theme, ['miner', 'canal', 'rocket'], 'miner') };
+      widget: choice(input.widget, ['edge', 'expanded'], 'expanded'), theme: choice(input.theme, ['overview', 'miner', 'canal', 'rocket'], 'miner') };
   }
   function normalize(input = {}) {
     const custom = Array.isArray(input?.custom) ? input.custom.filter(x => x && /^custom-[a-z0-9-]+$/.test(x.id)).slice(0, 8).map(profile) : [];

@@ -1,7 +1,7 @@
 // 驗證小遊戲的規則本身沒有壞掉：不需要瀏覽器，用假的畫布把每一款實際跑一輪。
 // 重點檢查「玩得完嗎」這類看畫面看不出來的問題（關卡無解、牌排到畫布外…）。
 const fs = require('fs'), path = require('path');
-const src = fs.readFileSync(path.join(__dirname, 'web/island/games.js'), 'utf8');
+const src = fs.readFileSync(path.join(__dirname, 'web/island/games.js'), 'utf8').replace(/\r\n/g, '\n');
 let bad = 0; const ok = (c, l, e = '') => { console.log(c ? '✓' : '✗', l, e); if (!c) bad++; };
 
 // 假的瀏覽器環境

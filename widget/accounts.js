@@ -17,11 +17,14 @@
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+  const cssEsc = s => (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(String(s)) : String(s).replace(/["\\]/g, '\\$&');
   let state = { accounts: [], types: {}, results: [] };
   let editing = null; // null = 新增，否則是帳號 id
+  const busyActs = new Map(); // id -> 'retry' | 'diag' | 'busy'
 
   async function load() {
     state = await A.get();
+    $('#btnAdd').disabled = false;
     renderList();
   }
 
@@ -29,9 +32,9 @@
     const r = state.results.find(x => x.id === id);
     if (!r || r.code === 'LOADING') return { cls: '', text: '讀取中…' };
     const action = ['NOT_LOGGED_IN','NO_ORG'].includes(r.code) ? '請重新登入' : ['BAD_TOKEN','NEED_SETUP','NO_URL'].includes(r.code) ? '請編輯設定或檢查權限' : ['NETWORK','TIMEOUT'].includes(r.code) ? '請檢查網路後重試' : '可先重試；持續失敗請產生診斷';
-    if (!r.ok) return { cls: 'bad', text: '⚠️ ' + r.error + ' · ' + action + (r.lastSuccess ? '（上次成功：' + new Date(r.lastSuccess).toLocaleString() + '）' : '') };
-    const parts = r.windows.map(w => `${w.label} 剩 ${Math.round(100 - w.used)}%`);
-    return { cls: 'ok', text: '✓ ' + parts.join(' · ') + (r.lastSuccess ? ' · 成功於 ' + new Date(r.lastSuccess).toLocaleTimeString() : '') };
+    if (!r.ok) return { cls: 'bad', text: r.error + ' · ' + action + (r.lastSuccess ? '（上次成功：' + new Date(r.lastSuccess).toLocaleString() + '）' : '') };
+    const parts = (r.windows || []).map(w => `${w.label} 剩 ${Math.round(100 - w.used)}%`);
+    return { cls: 'ok', text: parts.join(' · ') };
   }
 
   function renderList() {
@@ -44,7 +47,7 @@
       const t = state.types[a.type] || { label: a.type };
       const s = statusOf(a.id);
       return `
-        <div class="acct" data-id="${a.id}">
+        <div class="acct" data-id="${esc(a.id)}" data-search="${esc([a.name,t.label,a.options.org].join(' '))}" data-favorite="${!!a.favorite}" data-bad="${s.cls==='bad'}">
           <span class="dot ${s.cls}"></span>
           <div>
             <div class="name">${esc(a.name)}${t.experimental ? '<span class="badge exp">實驗性</span>' : ''}</div>
@@ -53,9 +56,9 @@
           </div>
           <div class="btns">
             <button class="primary" data-act="login">${t.tokenOnly ? '設定' : '登入'}</button>
-            <button data-act="retry">重試</button><button data-act="edit">編輯</button>
+            <button data-act="retry" ${busyActs.get(a.id) === 'retry' ? 'disabled' : ''}>${busyActs.get(a.id) === 'retry' ? '重試中…' : '重試'}</button><button data-act="edit">編輯</button>
             ${t.tokenOnly ? '' : '<button data-act="logout" title="清除這個帳號的登入資料">登出</button>'}
-            ${t.tokenOnly ? '' : '<button data-act="diag" title="讀不到額度時，把網站的原始回應存成檔案">診斷</button>'}
+            ${t.tokenOnly ? '' : `<button data-act="diag" title="讀不到額度時，把網站的原始回應存成檔案" ${busyActs.get(a.id) === 'diag' ? 'disabled' : ''}>${busyActs.get(a.id) === 'diag' ? '讀取中…' : '診斷'}</button>`}
             <button class="icon" data-act="up" title="往上移" ${i === 0 ? 'disabled' : ''}>↑</button>
             <button class="icon" data-act="down" title="往下移" ${i === state.accounts.length - 1 ? 'disabled' : ''}>↓</button>
             <button class="danger" data-act="remove">移除</button>
@@ -66,40 +69,48 @@
 
   $('#list').onclick = async e => {
     const b = e.target.closest('button[data-act]');
-    if (!b) return;
-    const id = b.closest('.acct').dataset.id;
+    if (!b || b.disabled) return;
+    const id = b.closest('.acct')?.dataset.id;
     const a = state.accounts.find(x => x.id === id);
-    const t = state.types[a.type];
-    switch (b.dataset.act) {
-      case 'login': t.tokenOnly ? openEditor(a) : U.login(id); break;
-      case 'edit': openEditor(a); break;
-      case 'retry': b.disabled = true; try { await A.retry(id); } finally { b.disabled = false; } break;
-      case 'logout':
-        if (confirm(`要登出「${a.name}」嗎？之後需要重新登入。`)) { await A.logout(id); load(); }
-        break;
-      case 'diag': {
-        b.disabled = true; const old = b.textContent; b.textContent = '讀取中…';
-        const r = await A.diagnose(id);
-        b.disabled = false; b.textContent = old;
-        if (!r.ok) { alert('診斷失敗：' + r.error); break; }
-        const s = r.summary || {};
-        if (confirm(
-          `診斷完成\n\n` +
-          Object.entries(s).map(([k, v]) => `${k}：${v}`).join('\n') + `\n\n` +
-          `原始回應已存成：\n${r.file}\n\n` +
-          `（已移除組織名稱、uuid 與長字串憑證；檔案內容可自行開啟確認）\n\n` +
-          `要開啟存放資料夾嗎？`
-        )) await A.openDiagFolder();
-        break;
-      }
-      case 'up': await A.move(id, -1); load(); break;
-      case 'down': await A.move(id, 1); load(); break;
-      case 'remove':
-        if (confirm(`確定要移除「${a.name}」嗎？這個帳號的登入資料也會一起清除。`)) {
-          await A.remove(id); closeEditor(); load();
+    if (!a) return;
+    const t = state.types[a.type] || { label: a.type };
+    try {
+      switch (b.dataset.act) {
+        case 'login': t.tokenOnly ? openEditor(a) : U.login(id); break;
+        case 'edit': openEditor(a); break;
+        case 'retry':
+          if (busyActs.has(id)) return;
+          busyActs.set(id, 'retry'); b.disabled = true; b.textContent = '重試中…';
+          try { await A.retry(id); } finally { busyActs.delete(id); renderList(); }
+          break;
+        case 'logout':
+          if (confirm(`要登出「${a.name}」嗎？之後需要重新登入。`)) { await A.logout(id); await load(); }
+          break;
+        case 'diag': {
+          if (busyActs.has(id)) return;
+          busyActs.set(id, 'diag'); b.disabled = true; b.textContent = '讀取中…';
+          let r;
+          try { r = await A.diagnose(id); } finally { busyActs.delete(id); renderList(); }
+          if (!r.ok) { alert('診斷失敗：' + r.error); break; }
+          const s = r.summary || {};
+          if (confirm(
+            `診斷完成\n\n` +
+            Object.entries(s).map(([k, v]) => `${k}：${v}`).join('\n') + `\n\n` +
+            `原始回應已存成：\n${r.file}\n\n` +
+            `（已移除組織名稱、uuid 與長字串憑證；檔案內容可自行開啟確認）\n\n` +
+            `要開啟存放資料夾嗎？`
+          )) await A.openDiagFolder();
+          break;
         }
-        break;
-    }
+        case 'up': await A.move(id, -1); await load(); break;
+        case 'down': await A.move(id, 1); await load(); break;
+        case 'remove':
+          if (confirm(`確定要移除「${a.name}」嗎？這個帳號的登入資料也會一起清除。`)) {
+            await A.remove(id); closeEditor(); await load();
+          }
+          break;
+      }
+    } catch (err) { alert('操作失敗：' + (err.message || err)); }
   };
 
   // ---------- 編輯器 ----------
@@ -112,7 +123,7 @@
   }
 
   function renderFields(typeKey, acct) {
-    const t = state.types[typeKey];
+    const t = state.types[typeKey] || { label: typeKey, fields: [] };
     $('#edNote').textContent = t.note || '';
     $('#edFields').innerHTML = (t.fields || []).map(f => {
       const isSet = acct && acct.secretsSet && acct.secretsSet[f.key];
@@ -122,14 +133,17 @@
         <label class="field">
           <span>${esc(f.label)}${f.required ? ' *' : ''}</span>
           <div class="sub">
-            <input data-key="${f.key}" ${f.secret ? 'type="password" autocomplete="off"' : ''}
+            <input data-key="${esc(f.key)}" ${f.secret ? 'type="password" autocomplete="off"' : ''}
                    value="${esc(val)}" placeholder="${esc(ph)}">
-            ${f.secret && isSet ? `<button type="button" class="ghost" data-clear="${f.key}">清除</button>` : ''}
+            ${f.secret && isSet ? `<button type="button" class="ghost" data-clear="${esc(f.key)}">清除</button>` : ''}
           </div>
         </label>`;
     }).join('');
+    $('#edFields').querySelectorAll('input').forEach(inp => inp.addEventListener('input', () => { inp.style.borderColor = ''; }));
     $('#edFields').querySelectorAll('[data-clear]').forEach(b => b.onclick = () => {
-      const inp = $(`#edFields input[data-key="${b.dataset.clear}"]`);
+      const inp = $(`#edFields input[data-key="${cssEsc(b.dataset.clear)}"]`);
+      if (!inp) return;
+      inp.value = '';
       inp.dataset.cleared = '1';
       inp.placeholder = '將會清除';
       b.remove();
@@ -144,7 +158,7 @@
     const typeKey = acct ? acct.type : Object.keys(state.types)[0];
     buildTypeOptions(typeKey, !!acct);
     $('#edName').value = acct ? acct.name : '';
-    $('#edName').placeholder = state.types[typeKey].label;
+    $('#edName').placeholder = (state.types[typeKey] || { label: typeKey }).label;
     renderFields(typeKey, acct);
     $('#editor').hidden = false;
     $('#editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -158,9 +172,10 @@
 
   $('#edType').onchange = () => {
     const k = $('#edType').value;
-    $('#edName').placeholder = state.types[k].label;
+    $('#edName').placeholder = (state.types[k] || { label: k }).label;
     renderFields(k, null);
   };
+  $('#btnAdd').disabled = true;
   $('#btnAdd').onclick = () => openEditor(null);
   $('#edCancel').onclick = closeEditor;
 
@@ -171,7 +186,7 @@
     for (const f of t.fields || []) {
       const inp = $(`#edFields input[data-key="${f.key}"]`);
       let v = inp.value.trim();
-      if (f.secret) v = inp.dataset.cleared ? '' : (v || (editing ? null : ''));
+      if (f.secret && !v) v = editing && !inp.dataset.cleared ? null : '';
       values[f.key] = v;
       const acct = state.accounts.find(x => x.id === editing);
       const hasOld = f.secret && acct && acct.secretsSet[f.key] && !inp.dataset.cleared;
@@ -182,7 +197,10 @@
       }
     }
     const isNew = !editing;
+    if ($('#edSave').disabled) return;
+    $('#edSave').disabled = true;
     let saved; try { saved = await A.save({ id: editing, type, name: $('#edName').value.trim() || t.label, temporarySecrets: document.getElementById('edTemporarySecrets').checked, favorite: document.getElementById('edFavorite').checked, monthlyCost: document.getElementById('edCost').value, currency: document.getElementById('edCurrency').value, values }); } catch (e) { alert('無法儲存：' + e.message); return; }
+    finally { $('#edSave').disabled = false; }
     closeEditor();
     await load();
     // 新增的網頁登入型帳號 → 直接打開登入視窗
@@ -191,15 +209,16 @@
 
   // ---------- 即時狀態 ----------
   U.onUpdate(results => { state.results = results; renderList(); });
+  A.onImported(load);
   A.onFocus(id => flash(id));
 
   function flash(id) {
-    const el = document.querySelector(`.acct[data-id="${id}"]`);
+    const el = document.querySelector(`.acct[data-id="${cssEsc(id)}"]`);
     if (!el) return;
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
     const a = state.accounts.find(x => x.id === id);
-    if (a && state.types[a.type].tokenOnly) openEditor(a);
+    if (a && (state.types[a.type]?.tokenOnly || a.type === 'custom')) openEditor(a);
   }
 
   load().then(() => {

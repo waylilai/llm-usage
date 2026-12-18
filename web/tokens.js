@@ -61,7 +61,7 @@
   const usd = v => v == null || !Number.isFinite(v) ? '' : v >= 100 ? '$' + Math.round(v) : v >= 1 ? '$' + v.toFixed(2) : '$' + v.toFixed(3);
   function costLine(d) {
     const c = d.costs; if (!c) return '';
-    return `<p class="ins-note" title="依公開單價換算，訂閱方案實際不是照 token 計費，不等於帳單">💲 估算花費：今天 <b>${usd(c.todayTotal) || '$0'}</b> · 本月 <b>${usd(c.month) || '$0'}</b>${(d.unpriced || []).length ? `（${esc(d.unpriced.join('、'))} 沒有單價，未計入）` : ''}</p>`;
+    return `<p class="ins-note" title="依公開單價換算，訂閱方案實際不是照 token 計費，不等於帳單">估算花費：今天 <b>${usd(c.todayTotal) || '$0'}</b> · 本月 <b>${usd(c.month) || '$0'}</b>${(d.unpriced || []).length ? `（${esc(d.unpriced.join('、'))} 沒有單價，未計入）` : ''}</p>`;
   }
 
   function rateText(rate) {
@@ -75,9 +75,9 @@
   function render(d) {
     last = d;
     const has = d && d.days && d.days.some(x => Object.keys(x.src).length);
-    root.innerHTML = `<div class="ins-head"><h2>🔢 本機 token 用量</h2>
-      <a href="replay.html" target="_blank" rel="noopener" class="tk-link" title="把最近的 AI 員工工作過程拖曳回放">🎞️ 回放</a>
-      <a href="/api/report?days=7" target="_blank" rel="noopener" class="tk-link" title="最近 7 天的 AI 工作報告（Markdown，可貼到 Teams 或信件）">📝 週報</a>
+    root.innerHTML = `<div class="ins-head"><h2>本機 token 用量</h2>
+      <a href="replay.html" target="_blank" rel="noopener" class="tk-link" title="把最近的 AI 員工工作過程拖曳回放">回放</a>
+      <a href="/api/report?days=7" target="_blank" rel="noopener" class="tk-link" title="最近 7 天的 AI 工作報告（Markdown，可貼到 Teams 或信件）">週報</a>
       <div class="ins-range" role="group" aria-label="計算方式">
         <button data-mode="all" class="${mode === 'all' ? 'on' : ''}" title="輸入＋輸出＋快取讀寫">全部</button>
         <button data-mode="fresh" class="${mode === 'fresh' ? 'on' : ''}" title="不含快取讀取，比較接近實際新消耗">不含快取</button>
@@ -98,7 +98,7 @@
 
   async function load() {
     if (new URLSearchParams(location.search).has('demo') || location.protocol === 'file:') {
-      root.innerHTML = '<div class="ins-head"><h2>🔢 本機 token 用量</h2></div><p class="ins-empty">示範模式不讀取本機紀錄。請從桌面程式開啟即時儀表板查看。</p>';
+      root.innerHTML = '<div class="ins-head"><h2>本機 token 用量</h2></div><p class="ins-empty">示範模式不讀取本機紀錄。請從桌面程式開啟即時儀表板查看。</p>';
       return;
     }
     try {
@@ -106,7 +106,7 @@
       if (!r.ok) throw new Error(r.status);
       render(await r.json());
     } catch {
-      root.innerHTML = '<div class="ins-head"><h2>🔢 本機 token 用量</h2></div><p class="ins-empty">這一區需要桌面版在執行才有資料。</p>';
+      root.innerHTML = '<div class="ins-head"><h2>本機 token 用量</h2></div><p class="ins-empty">這一區需要桌面版在執行才有資料。</p>';
     }
   }
   root.addEventListener('click', e => {

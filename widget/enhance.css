@@ -1,1 +1,191 @@
-.app-nav,.manage-tools{display:flex;flex-wrap:wrap;gap:8px;padding:12px 20px;background:#19192f}.app-nav button{flex:1}.manage-tools input{flex:1;min-width:140px}.onboarding{padding:16px;margin:16px;border:1px solid #64748b;border-radius:12px;line-height:1.8}.onboarding ol{padding-left:24px}.filtered-out{display:none!important}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #60a5fa;outline-offset:3px}#requestPreview{overflow-wrap:anywhere}details p{font-size:12px}#healthState{white-space:pre-wrap;color:#fbbf24}
+/* 三個管理視窗（帳號／API 監控／通知與備份）共用現代化設計語言 */
+:root{
+  color-scheme:dark;
+  --bg:#0e1720;--panel:#15222e;--surface:rgba(255,255,255,.032);--surface-hover:rgba(255,255,255,.055);
+  --line:rgba(255,255,255,.085);--line-strong:rgba(255,255,255,.16);
+  --text:#edf2f7;--muted:#96a8b7;--dim:#6f8291;
+  --accent:#83e5cc;--warn:#f5be71;--ok:#7ee1c5;--bad:#ff8586;
+  --font-sans:"Segoe UI Variable Text","Segoe UI","Microsoft JhengHei UI",system-ui,sans-serif;
+  --font-mono:"Cascadia Code","Cascadia Mono",Consolas,ui-monospace,monospace;
+}
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-button{display:none}
+::-webkit-scrollbar-thumb{background:rgba(255,255,255,.16);border-radius:999px}
+::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.3)}
+
+body{
+  background:
+    radial-gradient(ellipse 80% 34% at 0 0,rgba(28,62,74,.55),transparent 72%),
+    var(--bg);
+  color:var(--text);
+  font:400 14px/1.55 var(--font-sans);
+  font-variant-numeric:tabular-nums;
+}
+
+button{
+  border-radius:8px;padding:7px 12px;font:500 13px/1.35 var(--font-sans);
+  color:var(--text);background:rgba(255,255,255,.05);border:1px solid var(--line);
+  transition:background .15s ease,border-color .15s ease,color .15s ease,box-shadow .15s ease;
+}
+button:hover:not(:disabled){background:rgba(255,255,255,.09);border-color:var(--line-strong)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#0b181c;font-weight:600}
+button.primary:hover:not(:disabled){background:#9eedd9;border-color:#9eedd9}
+button:disabled{opacity:.42;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{
+  outline:none;box-shadow:0 0 0 2.5px rgba(131,229,204,.35);border-color:rgba(131,229,204,.6);
+}
+
+/* ---------- 頂部導覽 ---------- */
+.app-nav,.settings-tabs,.manage-tools{display:flex;align-items:center;gap:8px}
+.app-nav{height:52px;padding:0 20px;border-bottom:1px solid var(--line);background:rgba(14,23,32,.65);overflow-x:auto;scrollbar-width:none}
+.app-nav::-webkit-scrollbar{display:none}
+.app-nav button,.settings-tabs button{
+  display:flex;align-items:center;justify-content:center;gap:6px;
+  color:var(--muted);background:none;padding:6px 10px;border:none;white-space:nowrap;border-radius:7px;
+}
+.app-nav button[aria-current]{color:var(--accent);background:rgba(131,229,204,.1)}
+.app-nav button:hover,.settings-tabs button:hover{color:var(--text);background:rgba(255,255,255,.05)}
+.app-nav button:last-child{margin-left:auto}
+.ui-icon{width:16px;height:16px;flex:none}
+
+.top{padding:20px 24px 16px;align-items:center}
+.top:has(#btnSave){
+  position:sticky;top:0;z-index:4;
+  background:rgba(14,23,32,.92);
+  border-bottom:1px solid var(--line);
+}
+.top h1{font-weight:600;font-size:20px;line-height:1.35;letter-spacing:.01em}
+.top .primary{padding:8px 16px}
+.top p,.hint{font-size:13px;line-height:1.6;color:var(--muted)}
+main{padding:12px 24px 20px;gap:0}
+footer.hint{padding:14px 24px 22px;border-top:1px solid var(--line);margin-top:8px;font-size:12px;color:var(--dim)}
+
+/* ---------- 引導與搜尋工具列 ---------- */
+.onboarding{
+  border:1px solid var(--line);background:var(--surface);border-radius:12px;
+  padding:14px 16px;margin:0 0 16px;
+}
+.onboarding>div{display:flex;align-items:center;justify-content:space-between}
+.onboarding [data-dismiss]{border:none;background:none;color:var(--muted);font-size:12px;padding:4px 6px}
+.onboarding ol{list-style:none;display:flex;gap:12px;margin-top:8px;counter-reset:step;flex-wrap:wrap}
+.onboarding li{display:flex;align-items:center;gap:6px;counter-increment:step;flex:1 1 110px}
+.onboarding li::before{content:counter(step);display:grid;place-items:center;color:var(--accent);font-size:11.5px;font-weight:600;width:21px;height:21px;border-radius:50%;border:1px solid rgba(131,229,204,.4);flex:none}
+.onboarding [data-step]{border:none;background:none;padding:4px 0;color:var(--text)}
+.onboarding [data-step]:hover{color:var(--accent);text-decoration:underline}
+#setupStatus,#configResult,#sceneMessage{font-size:12.5px;color:var(--accent);overflow-wrap:anywhere;margin-top:6px;display:block}
+
+.manage-tools{margin-bottom:16px;flex-wrap:wrap}
+.manage-tools input{min-width:160px;flex:1 1 180px}
+.manage-tools button{white-space:nowrap;height:36px}
+.manage-tools :is(input,select),.field :is(input,select,textarea){
+  color:var(--text);font:inherit;font-size:13px;
+  border:1px solid var(--line-strong);background:rgba(10,17,24,.78);
+  border-radius:8px;padding:8px 11px;min-width:0;
+  transition:border-color .15s,box-shadow .15s,background .15s;
+}
+.manage-tools :is(input,select):hover,.field :is(input,select,textarea):hover{border-color:rgba(255,255,255,.26)}
+.field textarea{font-family:var(--font-mono);font-size:12.5px}
+.manage-tools select,.manage-tools input{height:36px;padding-block:6px}
+.field select option,.field select optgroup{background:var(--panel);color:var(--text)}
+::placeholder{color:var(--dim)}
+input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
+.filtered-out{display:none!important}
+
+/* ---------- 清單項目與按鈕分層 ---------- */
+.list{display:flex;flex-direction:column;gap:8px}
+.list .acct,.editor,.card{animation:none;box-shadow:none;background:none;border:0;border-radius:0}
+.list .acct{
+  border:1px solid var(--line);background:var(--surface);border-radius:12px;
+  padding:14px 16px;display:grid;grid-template-columns:10px minmax(0,1fr);gap:8px 12px;align-items:start;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.035);
+  transition:background .15s ease,border-color .15s ease;
+}
+.list .acct:hover{background:var(--surface-hover);border-color:var(--line-strong)}
+.list .dot,.list .light{height:8px;width:8px;margin-top:7px;box-shadow:none;animation:none}
+.list .dot.ok,.list .light.green{background:var(--ok)}
+.list .dot.bad,.list .light.red{background:var(--bad)}
+.list .light.yellow{background:var(--warn)}
+.list .acct>div{min-width:0;overflow-wrap:anywhere}
+.acct .name{font-size:15px;font-weight:600;color:var(--text)}
+.acct .meta{color:var(--muted);font-size:12px;margin-top:2px}
+.acct .status{font-size:12.5px;margin-top:4px}.acct .status.ok{color:var(--ok)}.acct .status.bad{color:var(--bad)}
+.list .acct .btns{display:flex;align-items:center;flex-wrap:wrap;gap:6px;grid-column:2;margin-top:4px}
+.acct .btns button{padding:5px 10px;border:1px solid transparent;background:transparent;color:var(--muted);font-size:12.5px;border-radius:7px}
+.acct .btns button:not(:disabled):hover{color:var(--text);background:rgba(255,255,255,.08);border-color:var(--line)}
+.acct .btns button.primary{color:var(--accent);background:rgba(131,229,204,.1);border-color:rgba(131,229,204,.26);font-weight:500}
+.acct .btns button.primary:not(:disabled):hover{background:rgba(131,229,204,.18);color:#c2f8ea}
+.acct .btns .icon{min-width:28px;padding:5px 7px;background:rgba(255,255,255,.03);border-color:var(--line)}
+.acct .btns .danger{color:var(--bad);margin-left:auto}
+.acct .btns .danger:not(:disabled):hover{background:rgba(255,133,134,.14);border-color:rgba(255,133,134,.3);color:#ffb0b1}
+
+.group-head{margin:14px 0 6px;color:var(--muted);font-size:12.5px;font-weight:600;letter-spacing:.02em;display:flex;align-items:center;gap:8px}
+.group-head:first-child{margin-top:2px}
+.group-head::after,.bars:empty{display:none}
+.group-head .cnt{display:inline-flex;align-items:center;gap:4px}
+.group-head .cnt span{background:none;font-size:12px;font-weight:500;min-width:unset;padding-inline:4px}
+.group-head .cnt .g{color:var(--ok)}.group-head .cnt .r{color:var(--bad)}.group-head .cnt .y{color:var(--warn)}
+.group-head .cnt span::before{content:"●";font-size:7px;margin-right:4px;vertical-align:2px}
+.acct .stats{margin:8px 0;font-size:12.5px;color:var(--muted)}
+.acct .stats b{color:var(--text);font-weight:600}
+.acct details{margin-top:7px;font-size:12.5px}
+details summary{cursor:pointer;color:var(--accent);font-size:12.5px;font-weight:500}
+details p{font-size:12px;color:var(--muted);margin-top:4px}
+
+/* ---------- 編輯器與表單 ---------- */
+body:has(#editor:not([hidden])) :is(.top,.manage-tools,.onboarding,#list,.empty,footer){display:none}
+.editor{padding:8px 0;margin-top:8px}
+.editor h2{font-size:19px;font-weight:600;margin-bottom:16px;overflow-wrap:anywhere}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 12px}
+.editor .check{display:flex;gap:8px;align-items:center;margin:9px 0;font-size:13px;color:var(--text)}
+.field>span,.field .sub{min-width:0;font-size:12.5px;color:var(--muted)}
+.editor .sec{font-weight:600;color:var(--text);margin-top:20px;border-top:1px solid var(--line);padding-top:16px;font-size:14.5px}
+.note{padding:6px 0;background:none;color:var(--muted);line-height:1.6;font-size:12.5px}
+.row-end{position:sticky;bottom:0;background:rgba(14,23,32,.95);border-top:1px solid var(--line);padding:12px 0 8px;margin-top:20px}
+.row-end button{min-width:78px}
+
+/* ---------- 通知與備份設定頁 ---------- */
+.settings-tabs{border-bottom:1px solid var(--line);padding:0 20px;gap:2px}
+.settings-tabs button{flex:1;border-radius:0;border-bottom:2px solid transparent;padding-block:11px;font-size:13px;font-weight:500}
+.settings-tabs button[aria-pressed=true]{color:var(--accent);border-bottom-color:var(--accent);background:none}
+.card{padding:20px 0}
+.card:has(~.card:not([hidden])){border-bottom:1px solid var(--line)}
+.card .hint{padding:0;margin:4px 0 12px;color:var(--muted);font-size:12.5px}
+.card h2{font-size:15.5px;font-weight:600}
+.card .row{gap:8px;flex-wrap:wrap}
+.card .field{margin:11px 0}
+.card .field>span{margin:0 0 4px}.card .check{align-items:center;line-height:1.6;font-size:13px}
+.card summary{padding-block:6px}
+.msg{margin-top:12px;padding:10px 12px;border-radius:9px;border:1px solid rgba(131,229,204,.3);background:rgba(131,229,204,.08);color:var(--accent);font-size:13px}
+.msg.bad{border-color:rgba(255,133,134,.35);background:rgba(255,133,134,.1);color:var(--bad)}
+.msg.warn{border-color:rgba(245,190,113,.35);background:rgba(245,190,113,.1);color:var(--warn)}
+.test{padding:9px 12px;border-radius:9px;border:1px solid var(--line);background:var(--surface);font-size:13px;margin-top:10px}
+.test.ok{border-color:rgba(126,225,197,.35);background:rgba(126,225,197,.09);color:var(--ok)}
+.test.bad{border-color:rgba(255,133,134,.35);background:rgba(255,133,134,.1);color:var(--bad)}
+.events{display:flex;flex-direction:column;gap:8px;max-height:320px;overflow:auto;padding-right:2px}
+.ev{
+  display:grid;grid-template-columns:76px minmax(0,1fr);gap:8px;
+  padding:10px 12px;border-radius:9px;border:1px solid var(--line);border-left:2px solid var(--dim);
+  background:var(--surface);font-size:12.5px;
+}
+.ev.good{border-left-color:var(--ok)}.ev.warn{border-left-color:var(--warn)}.ev.bad{border-left-color:var(--bad)}
+.ev time{color:var(--dim);font-size:11.5px;padding-top:1px}
+.ev b{display:block;font-weight:600;color:var(--text)}
+.ev span{display:block;color:var(--muted);margin-top:2px;overflow-wrap:anywhere}
+.ev button{margin-top:6px;padding:4px 9px;font-size:12px}
+
+#requestPreview,#healthState{overflow-wrap:anywhere}
+#healthState{white-space:pre-line;font-size:12.5px;color:var(--ok);padding:10px 12px;border-radius:9px;background:rgba(126,225,197,.07);border:1px solid rgba(126,225,197,.22)}
+#healthState.attention{color:var(--warn);background:rgba(245,190,113,.08);border-color:rgba(245,190,113,.28)}
+#thresholdPreview{font-size:12.5px;color:var(--accent);margin-top:4px}
+
+@media(max-width:540px){
+  .grid2,.grid3{grid-template-columns:1fr}
+  .app-nav,.settings-tabs{gap:4px;padding-inline:12px}
+  .app-nav button{padding-inline:6px;font-size:12.5px}.ui-icon{width:15px;height:15px}
+  main,.top{padding-inline:16px}
+  .acct .btns button,.manage-tools button{padding-inline:8px}
+  .ev{grid-template-columns:1fr;gap:3px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}

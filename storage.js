@@ -2,6 +2,16 @@
 const fs = require('fs');
 const path = require('path');
 const issues = [];
+// 讀取、等待系統加密、寫回設定必須依序完成，避免兩次修改用同一份舊資料互相覆蓋。
+let pendingWrite = Promise.resolve();
+function configChange(handler) {
+  return (...args) => {
+    const result = pendingWrite.then(() => handler(...args));
+    pendingWrite = result.catch(() => {}); // 錯誤交給呼叫端，下一次儲存仍可執行
+    return result;
+  };
+}
+
 function report(file, error) {
   const item = { file: path.basename(file), message: String(error.message || error), at: Date.now() };
   issues.push(item);
@@ -59,4 +69,4 @@ function transaction(dir, entries) {
   write(path.join(dir, 'config-import.pending.json'), entries);
   recover(dir);
 }
-module.exports = { read, write, issues, transaction, recover };
+module.exports = { read, write, issues, transaction, recover, configChange };

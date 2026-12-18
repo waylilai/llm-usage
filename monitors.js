@@ -36,23 +36,32 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
   let dirty = false;
 
   // ---------- 存取 ----------
-  function load() {
-    list = storage.read(listFile(), [], Array.isArray);
-    if (!Array.isArray(list)) list = [];
-    history = storage.read(histFile(), {}, x => x && typeof x === 'object' && !Array.isArray(x));
-    list = list.map(m => ({ ...m, url: m.urlEnc ? decrypt(m.urlEnc) : m.url, body: m.bodyEnc ? decrypt(m.bodyEnc) : m.body || '' }));
+  async function load(reloading = false) {
+    const entries = storage.read(listFile(), [], Array.isArray);
+    const saved = await Promise.all(entries.map(async m => ({
+      ...m,
+      url: m.urlEnc ? await decrypt(m.urlEnc) : m.url,
+      body: m.bodyEnc ? await decrypt(m.bodyEnc) : m.body || ''
+    })));
+    // 匯入不會結束這次工作階段，保留未寫回的檢查紀錄與暫存監控。
+    list = reloading ? saved.concat(list.filter(m => m.sessionOnly)) : saved;
+    if (!reloading) history = storage.read(histFile(), {}, x => x && typeof x === 'object' && !Array.isArray(x));
     trim();
   }
-  const serialize = entries => entries.filter(m => !m.sessionOnly).map(m => {
+  const serialize = entries => Promise.all(entries.filter(m => !m.sessionOnly).map(async m => {
+    m.urlEnc ||= await encrypt(m.url);
+    if (m.body) m.bodyEnc ||= await encrypt(m.body);
     const { url, body, ...rest } = m;
-    m.urlEnc = m.urlEnc && decrypt(m.urlEnc) === url ? m.urlEnc : encrypt(url);
-    m.bodyEnc = body ? m.bodyEnc && decrypt(m.bodyEnc) === body ? m.bodyEnc : encrypt(body) : undefined;
-    return { ...rest, urlEnc: m.urlEnc, bodyEnc: m.bodyEnc };
-  });
-  const saveList = () => storage.write(listFile(), serialize(list));
+    return rest;
+  }));
+  async function saveList(next) {
+    storage.write(listFile(), await serialize(next));
+    list = next;
+  }
   function saveHistory() {
     if (!dirty) return;
-    storage.write(histFile(), history, { compact: true });   // 歷史檔很大，不縮排
+    const saved = Object.fromEntries(list.filter(m => !m.sessionOnly && history[m.id]).map(m => [m.id, history[m.id]]));
+    storage.write(histFile(), saved, { compact: true });
     dirty = false;
   }
   let lastTrim = 0;
@@ -75,7 +84,12 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
     const cut = Math.floor((t - RAW_KEEP_MS) / HOUR) * HOUR;
     let i = 0;
     while (i < arr.length && arr[i].t < cut) i++;
-    if (i === 0 || (i === 1 && arr[0].agg)) return arr;
+    if (i === 0) return arr;
+    let alreadyCompact = true;
+    for (let k = 0; k < i; k++) {
+      if (!arr[k].agg || (k > 0 && arr[k].t === arr[k - 1].t)) { alreadyCompact = false; break; }
+    }
+    if (alreadyCompact) return arr;
     const buckets = new Map(), out = [];
     for (let k = 0; k < i; k++) {
       const r = arr[k], hr = Math.floor(r.t / HOUR) * HOUR;
@@ -201,7 +215,7 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
     });
     return {
       id: m.id, name: m.name, system: m.system || UNGROUPED, host: safeUrl(m.url), method: m.method || 'GET',
-      enabled: !!m.enabled, level, current, stale, streak, periods, favorite: !!m.favorite, p95Ms: sorted.length ? sorted[Math.ceil(sorted.length * .95)-1] : null, timeline: h.slice(-200).filter(r => !r.ok).map(r => ({ t: r.t, err: r.err })), fails, checks: hour.length,
+      enabled: !!m.enabled, level, current, stale, streak, recoverStreak: m.recoverStreak || 2, periods, favorite: !!m.favorite, p95Ms: sorted.length ? sorted[Math.ceil(sorted.length * .95)-1] : null, timeline: h.slice(-200).filter(r => !r.ok).map(r => ({ t: r.t, err: r.err })), fails, checks: hour.length,
       yellowFrom: Number(m.yellowFrom ?? DEFAULTS.yellowFrom),
       redAbove: Number(m.redAbove ?? DEFAULTS.redAbove),
       intervalSec: Number(m.intervalSec) || DEFAULTS.intervalSec,
@@ -221,9 +235,10 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
   const summaries = () => list.map(m => remember(m, summary(m)));
 
   function check(m) {
-    if (inFlight.has(m.id)) return inFlight.get(m.id);
+    // 同一版設定共用請求。編輯會建立新物件，避免新網址誤用舊回應。
+    if (inFlight.has(m)) return inFlight.get(m);
     const task = (async () => {
-      const rec = await runCheck(m, decrypt(m.headersEnc));
+      const rec = await runCheck(m, await decrypt(m.headersEnc));
       if (!list.includes(m)) return rec;
       (history[m.id] = history[m.id] || []).push(rec);
       dirty = true; trimSoon();
@@ -238,28 +253,32 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       }
       lastLevel[m.id] = s.level;
       onChange(list.map(x => x === m ? s : cachedSummary(x))); return rec;
-    })().finally(() => inFlight.delete(m.id));
-    inFlight.set(m.id, task); return task;
+    })().finally(() => inFlight.delete(m));
+    inFlight.set(m, task); return task;
   }
 
   // ---------- 排程 ----------
+  const timerGen = {};
   function schedule(m, delay = 0) {
     clearTimeout(timers[m.id]);
+    const gen = (timerGen[m.id] = (timerGen[m.id] || 0) + 1);
     if (!m.enabled) return;
     timers[m.id] = setTimeout(async function tick() {
+      if (timerGen[m.id] !== gen) return;
       const cur = list.find(x => x.id === m.id);
       if (!cur || !cur.enabled) return;
       try { await check(cur); } catch (e) { console.error(e); }
-      if (list.find(x => x.id === m.id) === cur && cur.enabled) {
+      if (timerGen[m.id] === gen && list.find(x => x.id === m.id) === cur && cur.enabled) {
         timers[m.id] = setTimeout(tick, Math.max(10, Number(cur.intervalSec) || DEFAULTS.intervalSec) * 1000);
       }
     }, delay);
   }
 
-  function start() {
-    load();
+  async function start() {
+    await load();
     list.forEach((m, i) => schedule(m, 800 + i * 400)); // 錯開，避免一次全部打出去
-    setInterval(() => { try { saveHistory(); } catch (e) { console.error(e.message); } }, SAVE_EVERY_MS);
+    const saveIv = setInterval(() => { try { saveHistory(); } catch (e) { console.error(e.message); } }, SAVE_EVERY_MS);
+    if (saveIv.unref) saveIv.unref();
     app.on('before-quit', saveHistory);
   }
 
@@ -273,13 +292,12 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
   });
 
   function clean(input, old = {}) {
-    const n = (v, d, min = 0) => { const x = Number(v); return Number.isFinite(x) && x >= min ? x : d; };
+    const n = (v, d, min = 0) => { if (v == null || v === '') return d; const x = Number(v); return Number.isFinite(x) && x >= min ? x : d; };
     let url = String(input.url || '').trim();
     if (/^[a-z][a-z\d+.-]*:/i.test(url) && !/^https?:\/\//i.test(url)) throw new Error('只接受 HTTP / HTTPS 網址');
     if (url && !/^https?:\/\//i.test(url)) url = 'https://' + url;
     try { if (!['http:', 'https:'].includes(new URL(url).protocol)) throw new Error(); } catch { throw new Error('網址格式不正確，只接受 HTTP / HTTPS'); }
     if (input.expectStatus && !/^\d{3}(-\d{3})?(\s*,\s*\d{3}(-\d{3})?)*$/.test(String(input.expectStatus))) throw new Error('狀態碼格式不正確');
-    if (Number(input.yellowFrom) > Number(input.redAbove) && Number(input.redAbove) > 0) throw new Error('黃燈門檻不可大於紅燈門檻');
     const m = {
       ...old,
       name: String(input.name || '').trim().slice(0, 40) || safeUrl(url),
@@ -299,61 +317,64 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       failStreak: Math.max(1, Math.min(20, Math.round(Number(input.failStreak) || 2))), recoverStreak: Math.max(1, Math.min(20, Math.round(Number(input.recoverStreak) || 2))),
       enabled: input.enabled === undefined ? old.enabled !== false : !!input.enabled
     };
-    // 標頭可能含 Token：null = 不變、'' = 清除
-    if (input.headers === '') delete m.headersEnc;
-    else if (typeof input.headers === 'string') m.headersEnc = encrypt(input.headers, m.sessionOnly);
+    if (m.redAbove > 0 && m.yellowFrom > m.redAbove) throw new Error('黃燈門檻不可大於紅燈門檻');
+    // 沿用未更動欄位的密文，避免每次儲存都要解密整份清單。
+    if (m.url !== old.url) delete m.urlEnc;
+    if (m.body !== old.body) delete m.bodyEnc;
     return m;
   }
 
   function registerIpc(ipcMain) {
-    const original = ipcMain;
-    ipcMain = { handle(name, fn) {
-      original.handle(name, (...args) => {
-        if (!['monitors:save','monitors:remove','monitors:toggle','monitors:move'].includes(name)) return fn(...args);
-        const before = structuredClone(list), beforeHistory = { ...history };
-        try { return fn(...args); }
-        catch (e) { list = before; history = beforeHistory; list.forEach(m => schedule(m, 1000)); throw e; }
-      });
-    } };
     ipcMain.handle('monitors:get', () => ({ monitors: list.map(publicMonitor), summaries: summaries() }));
 
-    ipcMain.handle('monitors:save', (_, input) => {
-      const i = list.findIndex(m => m.id === input.id);
-      const m = clean(input, i >= 0 ? list[i] : { id: crypto.randomUUID().slice(0, 8) });
-      if (i >= 0) {
-        if (list[i].url !== m.url || list[i].method !== m.method) delete history[m.id]; // 換了目標就重新統計
-        list[i] = m;
-      } else {
-        list.push(m);
+    ipcMain.handle('monitors:save', storage.configChange(async (_, input) => {
+      const old = list.find(m => m.id === input.id);
+      const m = clean(input, old || { id: crypto.randomUUID().slice(0, 8) });
+      // 標頭可能含 Token：null = 不變、'' = 清除
+      if (input.headers === '') delete m.headersEnc;
+      else if (typeof input.headers === 'string') m.headersEnc = await encrypt(input.headers, m.sessionOnly);
+      else if (old?.sessionOnly && !m.sessionOnly && m.headersEnc) {
+        const headers = await decrypt(m.headersEnc);
+        if (!headers) throw new Error('無法讀取暫存標頭，請重新填寫或清除標頭');
+        m.headersEnc = await encrypt(headers);
       }
-      saveList();
+      await saveList(old ? list.map(x => x === old ? m : x) : [...list, m]);
+      if (old && old.sessionOnly !== m.sessionOnly) dirty = true;
+      if (old && (old.url !== m.url || old.method !== m.method)) {
+        delete history[m.id];
+        delete incidents[m.id];
+        dirty = true;
+      }
       schedule(m, 300);
       onChange(summaries());
       return publicMonitor(m);
-    });
+    }));
 
-    ipcMain.handle('monitors:remove', (_, id) => {
-      list = list.filter(m => m.id !== id);
-      clearTimeout(timers[id]); delete timers[id]; delete history[id]; delete lastLevel[id];
-      dirty = true; saveList(); onChange(summaries());
+    ipcMain.handle('monitors:remove', storage.configChange(async (_, id) => {
+      await saveList(list.filter(m => m.id !== id));
+      clearTimeout(timers[id]); delete timers[id]; timerGen[id] = (timerGen[id] || 0) + 1; delete history[id]; delete lastLevel[id]; delete incidents[id];
+      dirty = true; onChange(summaries());
       return true;
-    });
+    }));
 
-    ipcMain.handle('monitors:toggle', (_, id) => {
-      const m = list.find(x => x.id === id);
-      if (!m) return false;
-      m.enabled = !m.enabled;
-      saveList(); schedule(m, 300); onChange(summaries());
+    ipcMain.handle('monitors:toggle', storage.configChange(async (_, id) => {
+      const old = list.find(x => x.id === id);
+      if (!old) return false;
+      const m = { ...old, enabled: !old.enabled };
+      await saveList(list.map(x => x === old ? m : x));
+      schedule(m, 300); onChange(summaries());
       return m.enabled;
-    });
+    }));
 
-    ipcMain.handle('monitors:move', (_, id, dir) => {
+    ipcMain.handle('monitors:move', storage.configChange(async (_, id, dir) => {
       const i = list.findIndex(x => x.id === id), j = i + (dir < 0 ? -1 : 1);
       if (i < 0 || j < 0 || j >= list.length) return false;
-      [list[i], list[j]] = [list[j], list[i]];
-      saveList(); onChange(summaries());
+      const next = list.slice();
+      [next[i], next[j]] = [next[j], next[i]];
+      await saveList(next);
+      onChange(summaries());
       return true;
-    });
+    }));
 
     // 立即檢查一個已存在的項目（會計入統計）
     ipcMain.handle('monitors:checkNow', async (_, id) => {
@@ -365,13 +386,20 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
     ipcMain.handle('monitors:test', async (_, input) => {
       const old = list.find(m => m.id === input.id);
       const m = clean(input, old || {});
-      const headers = typeof input.headers === 'string' ? input.headers : decrypt(m.headersEnc);
+      const headers = typeof input.headers === 'string' ? input.headers : await decrypt(m.headersEnc);
       return runCheck(m, headers);
     });
   }
 
-  return { exportConfig: () => list.map(m => ({ ...publicMonitor(m), url: new URL(m.url).origin + new URL(m.url).pathname, body: '', headersSet: false, enabled: false, sessionOnly: false })),
+  const exportUrl = u => { try { const p = new URL(u); return p.origin + p.pathname; } catch { return ''; } };
+  return { exportConfig: () => list.filter(m => !m.sessionOnly).map(m => ({ ...publicMonitor(m), url: exportUrl(m.url), body: '', headersSet: false, enabled: false, sessionOnly: false })),
     prepareImport: entries => serialize([...list, ...entries.map(input => clean({ ...input, enabled: false, sessionOnly: false, headers: '', body: '' }, { id: crypto.randomUUID().slice(0,8) }))]),
-    reload: () => { Object.values(timers).forEach(clearTimeout); load(); list.forEach((m,i) => schedule(m, 800+i*400)); onChange(summaries()); },
+    reload: async () => {
+      for (const id of Object.keys(timers)) { clearTimeout(timers[id]); delete timers[id]; }
+      for (const id of new Set([...Object.keys(timerGen), ...list.map(m => m.id)])) timerGen[id] = (timerGen[id] || 0) + 1;
+      await load(true);
+      list.forEach((m, i) => schedule(m, 800 + i * 400));
+      onChange(summaries());
+    },
     start, summaries, registerIpc, statusOk, parseHeaders, safeUrl, _check: check, _list: () => list };
 };

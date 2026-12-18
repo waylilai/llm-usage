@@ -40,7 +40,8 @@ window.createWeatherAudio = function createWeatherAudio({ AudioContextCtor, stor
 
   return {
     unlock() {
-      if (ctx || !AudioContextCtor) return;
+      if (ctx) { if (ctx.state === 'suspended' && ctx.resume) ctx.resume(); return; }
+      if (!AudioContextCtor) return;
       ctx = new AudioContextCtor();
       master = ctx.createGain(); master.connect(ctx.destination);
       noise = makeNoise();

@@ -76,9 +76,12 @@ function logError(e) {
 process.on('uncaughtException', logError);
 process.on('unhandledRejection', logError);
 
-// 去掉 User-Agent 裡的 Electron 字樣，減少被網站當成機器人的機會
-app.userAgentFallback = app.userAgentFallback
-  .replace(/\s(Electron|llm-usage-widget)\/\S+/g, '');
+// 去掉 User-Agent 裡的 Electron 與產品名稱字樣，減少被網站當成機器人的機會
+const cleanUA = ua => String(ua || '')
+  .replace(/\s(Electron|llm-usage-widget)\/\S+/g, '')
+  .replace(/ Electron\/[\d.]+/g, '')
+  .replace(/\(KHTML, like Gecko\)[\s\S]*?(?=Chrome\/)/, '(KHTML, like Gecko) ');
+app.userAgentFallback = cleanUA(app.userAgentFallback);
 
 // ---------- 帳號清單（存在 %APPDATA%\llm-usage-widget\accounts.json） ----------
 const DEFAULT_ACCOUNTS = [
@@ -92,53 +95,105 @@ const partitionOf = a => LEGACY_PARTITION[a.id] || `persist:acct-${a.id}`;
 let accounts = [];
 const accountsFile = () => path.join(app.getPath('userData'), 'accounts.json');
 
-function loadAccounts() {
+async function loadAccounts() {
   try {
     const list = storage.read(accountsFile(), DEFAULT_ACCOUNTS, Array.isArray);
-    accounts = Array.isArray(list) ? list.filter(a => a && TYPES[a.type]).map(a => ({ ...a, options: { ...(a.options || {}), ...((a.options || {}).urlEnc ? { url: decrypt(a.options.urlEnc) } : {}) } })) : DEFAULT_ACCOUNTS;
+    accounts = await Promise.all(list.filter(a => a && TYPES[a.type]).map(async a => {
+      const options = { ...a.options };
+      if (options.urlEnc) options.url = await decrypt(options.urlEnc);
+      return { ...a, options };
+    }));
   } catch {
     accounts = JSON.parse(JSON.stringify(DEFAULT_ACCOUNTS));
   }
 }
+function releaseTemp(v) {
+  if (typeof v === 'string' && v.startsWith('temp:')) volatileSecrets.delete(v);
+}
 function serializeAccounts(entries) {
-  return entries.map(a => {
+  return Promise.all(entries.map(async a => {
     const options = { ...(a.options || {}) };
     if (options.url) {
-      options.urlEnc = options.urlEnc && decrypt(options.urlEnc) === options.url ? options.urlEnc : encrypt(options.url, a.temporarySecrets);
-      a.options.urlEnc = options.urlEnc;
+      if (a.temporarySecrets) {
+        if (!options.urlEnc || !options.urlEnc.startsWith('temp:')) {
+          releaseTemp(options.urlEnc);
+          a.options.urlEnc = await encrypt(options.url, true);
+        }
+        delete options.urlEnc;
+      } else {
+        if (!options.urlEnc || options.urlEnc.startsWith('temp:')) {
+          const prev = options.urlEnc;
+          options.urlEnc = await encrypt(options.url, false);
+          a.options.urlEnc = options.urlEnc;
+          releaseTemp(prev);
+        }
+      }
       delete options.url;
+    } else if (a.temporarySecrets) {
+      delete options.urlEnc;
     }
-    const secrets = Object.fromEntries(Object.entries(a.secrets || {}).map(([k,v]) => [k, typeof v === 'string' && v.startsWith('raw:') ? encrypt(decrypt(v), a.temporarySecrets) : v]));
+    const secrets = {};
+    for (const [key, value] of Object.entries(a.secrets || {})) {
+      if (typeof value !== 'string' || !value) continue;
+      if (value.startsWith('raw:')) {
+        const encVal = await encrypt(value.slice(4), a.temporarySecrets);
+        a.secrets[key] = encVal;
+        if (!a.temporarySecrets) secrets[key] = encVal;
+      } else if (value.startsWith('temp:')) {
+        if (a.temporarySecrets) continue; // 暫存憑證不寫入磁碟
+        const plain = await decrypt(value);
+        if (!plain) throw new Error('無法讀取暫存憑證，請重新填寫或清除');
+        const encVal = await encrypt(plain, false);
+        a.secrets[key] = encVal;
+        releaseTemp(value);
+        secrets[key] = encVal;
+      } else if (a.temporarySecrets) {
+        const plain = await decrypt(value);
+        if (plain) a.secrets[key] = await encrypt(plain, true);
+      } else {
+        secrets[key] = value;
+      }
+    }
     return { ...a, options, secrets };
-  });
+  }));
 }
-function saveAccounts() {
-  fs.mkdirSync(path.dirname(accountsFile()), { recursive: true });
-  storage.write(accountsFile(), serializeAccounts(accounts));
+async function saveAccounts(next) {
+  storage.write(accountsFile(), await serializeAccounts(next));
+  accounts = next;
 }
 
 // Token / API 金鑰用 Windows 的資料保護加密後才存檔
 const volatileSecrets = new Map();
-const encrypt = (v, temporary = false) => {
+async function encryptionAvailable() {
+  try { return await safeStorage.isAsyncEncryptionAvailable(); }
+  catch { return false; }
+}
+const encrypt = async (v, temporary = false) => {
   if (temporary) { const key = 'temp:' + crypto.randomUUID(); volatileSecrets.set(key, v); return key; }
-  if (!safeStorage.isEncryptionAvailable()) throw new Error('系統加密不可用，未儲存憑證。請修復 Windows 加密後重試。');
-  return 'enc:' + safeStorage.encryptString(v).toString('base64');
+  if (!await encryptionAvailable()) throw new Error('系統加密不可用，未儲存憑證。請修復 Windows 加密後重試。');
+  const encrypted = await safeStorage.encryptStringAsync(v);
+  return 'enc:' + encrypted.toString('base64');
 };
-const decrypt = v => {
+const decrypt = async v => {
   if (typeof v !== 'string' || !v) return '';
   if (v.startsWith('temp:')) return volatileSecrets.get(v) || '';
   try {
-    if (v.startsWith('enc:')) return safeStorage.decryptString(Buffer.from(v.slice(4), 'base64'));
+    if (v.startsWith('enc:')) {
+      const { result } = await safeStorage.decryptStringAsync(Buffer.from(v.slice(4), 'base64'));
+      return result;
+    }
     if (v.startsWith('raw:')) return v.slice(4);
   } catch { /* 換了電腦就解不開 */ }
   return '';
 };
-const secretsOf = a => Object.fromEntries(Object.entries(a.secrets || {}).map(([k, v]) => [k, decrypt(v)]));
+const secretsOf = async a => Object.fromEntries(await Promise.all(
+  Object.entries(a.secrets || {}).map(async ([k, v]) => [k, await decrypt(v)])
+));
 
 // 給設定視窗看的版本：不含密碼本身，只告訴它「有沒有設定」
-const publicAccount = a => ({
+const publicAccount = async a => ({
   id: a.id, type: a.type, name: a.name, favorite: !!a.favorite, monthlyCost: a.monthlyCost || 0, currency: a.currency || 'TWD', temporarySecrets: !!a.temporarySecrets, options: a.options || {},
-  secretsSet: Object.fromEntries(Object.keys(a.secrets || {}).map(k => [k, !!decrypt(a.secrets[k])]))
+  secretsSet: Object.fromEntries(Object.entries(await secretsOf(a)).map(([k, v]) => [k, !!v]))
 });
 
 // ---------- 狀態 ----------
@@ -155,6 +210,10 @@ let lastMonitors = [];
 let lastResults = [];
 let refreshing = null;
 const workers = {};      // 帳號 id -> { win, born }
+const loginWins = new Map();
+let webServer = null;
+let refreshTimer = null;
+let scheduleRefresh = () => {};
 const configStreams = new Set();
 let lastWebConfig = '';
 function publishWebConfig(cfg) {
@@ -173,19 +232,25 @@ function createWidget() {
   const { workArea } = screen.getPrimaryDisplay();
   const W = 360, H = Math.min(760, workArea.height - 24);
   const savedWindow = storage.read(path.join(app.getPath('userData'), 'window.json'), {}, x => x && typeof x === 'object' && !Array.isArray(x));
-  const area = screen.getDisplayMatching({ x: Number(savedWindow.x) || workArea.x, y: Number(savedWindow.y) || workArea.y, width: W, height: H }).workArea;
-  const bounds = { x: Math.max(area.x, Math.min(Number.isFinite(savedWindow.x) ? savedWindow.x : area.x + area.width - W - 12, area.x + area.width - W)), y: Math.max(area.y, Math.min(Number.isFinite(savedWindow.y) ? savedWindow.y : area.y + area.height - H - 12, area.y + area.height - Math.min(H, area.height))), height: Math.min(Math.max(420, Number(savedWindow.height) || H), area.height) };
+  const hasX = Number.isFinite(savedWindow.x), hasY = Number.isFinite(savedWindow.y), hasH = Number.isFinite(savedWindow.height);
+  const probeBounds = { x: Math.round(hasX ? savedWindow.x : workArea.x), y: Math.round(hasY ? savedWindow.y : workArea.y), width: W, height: Math.round(hasH ? savedWindow.height : H) };
+  const area = screen.getDisplayMatching(probeBounds).workArea;
+  const height = Math.round(Math.min(Math.max(420, hasH ? savedWindow.height : H), area.height));
+  const width = Math.round(Math.min(W, area.width));
+  const bounds = {
+    x: Math.round(Math.max(area.x, Math.min(hasX ? savedWindow.x : area.x + area.width - width - 12, area.x + area.width - width))),
+    y: Math.round(Math.max(area.y, Math.min(hasY ? savedWindow.y : area.y + area.height - height - 12, area.y + area.height - height))),
+    width, height
+  };
   widget = new BrowserWindow({
-    width: W, height: H,
-    minWidth: W, maxWidth: W, minHeight: 420,
-    x: workArea.x + workArea.width - W - 12,
-    y: workArea.y + workArea.height - H - 12,
+    width, height,
+    minWidth: width, maxWidth: width, minHeight: Math.min(420, area.height),
     ...bounds, frame: false, transparent: true, alwaysOnTop: savedWindow.top !== false,
     resizable: true, skipTaskbar: true, hasShadow: false,
     icon: path.join(__dirname, 'assets/icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js') }
   });
-  widgetDock = createDock({ window: widget, screen, bounds: { ...bounds, width: W }, collapsed: !!savedWindow.collapsed,
+  widgetDock = createDock({ window: widget, screen, bounds, collapsed: !!savedWindow.collapsed,
     persist: value => { try { storage.write(path.join(app.getPath('userData'), 'window.json'), value); } catch (e) { logError(e); } },
     publish: value => { if (alive(widget)) widget.webContents.send('dock-update', value); },
     repaint: () => { if (alive(widget)) widget.webContents.invalidate(); },
@@ -235,9 +300,14 @@ async function getWorker(a) {
   const t = TYPES[a.type];
   const cur = workers[a.id];
   if (cur && alive(cur.win) && !cur.win.__failed && Date.now() - cur.born < WORKER_MAX_AGE_MS) {
-    if (t.reload) cur.win.webContents.reload();
-    await waitLoaded(cur.win);
-    return cur.win;
+    try {
+      if (t.reload) cur.win.webContents.reload();
+      await waitLoaded(cur.win);
+      return cur.win;
+    } catch (e) {
+      destroyWorker(a.id);
+      throw e;
+    }
   }
   destroyWorker(a.id);
   const win = new BrowserWindow({
@@ -250,19 +320,17 @@ async function getWorker(a) {
       backgroundThrottling: false
     }
   });
-  // 預設 UA 會夾帶 Electron 與應用名稱，有些網站因此給簡化版頁面。
-  // 應用名稱固定出現在「(KHTML, like Gecko)」和「Chrome/」之間，整段清掉最可靠
-  // （用 app.getName() 比對會失敗：名稱含空白，UA 裡卻沒有）。
-  win.webContents.setUserAgent(
-    win.webContents.getUserAgent()
-      .replace(/ Electron\/[\d.]+/g, '')
-      .replace(/\(KHTML, like Gecko\)[\s\S]*?(?=Chrome\/)/, '(KHTML, like Gecko) ')
-  );
+  win.webContents.setUserAgent(cleanUA(win.webContents.getUserAgent()));
   trackFailure(win);
   win.loadURL(usageUrlOf(a)).catch(() => { /* 由 did-fail-load 處理 */ });
   workers[a.id] = { win, born: Date.now() };
-  await waitLoaded(win);
-  return win;
+  try {
+    await waitLoaded(win);
+    return win;
+  } catch (e) {
+    destroyWorker(a.id);
+    throw e;
+  }
 }
 
 function withTimeout(promise, ms) {
@@ -287,15 +355,26 @@ const ERROR_TEXT = {
 async function fetchAccount(a) {
   const t = TYPES[a.type];
   const base = { id: a.id, name: a.name, type: a.type, favorite: !!a.favorite, monthlyCost: a.monthlyCost || 0, currency: a.currency || 'TWD', updated: Date.now() }; 
-  const fail = (code, extra) => ({
-    ...base, ok: false, code,
-    needsSetup: code === 'NEED_SETUP' || code === 'BAD_TOKEN' || code === 'NO_URL',
-    error: extra || ERROR_TEXT[code] || (code && code.startsWith('HTTP_')
-      ? `讀取失敗（${code.slice(5)}，網站 API 可能已變更）` : '讀取失敗')
-  });
+  const fail = (code, extra) => {
+    let msg = extra || ERROR_TEXT[code];
+    if (!msg && code) {
+      if (code.startsWith('HTTP_')) msg = `讀取失敗（${code.slice(5)}，網站 API 可能已變更）`;
+      else if (!/^[A-Z0-9_]+$/.test(code)) msg = code;
+      else msg = '讀取失敗';
+    }
+    if (!extra && a.type === 'gemini-cli') {
+      if (code === 'NEED_SETUP') msg = '找不到本機 ~/.gemini/oauth_creds.json，請先執行 gemini 登入或在帳號設定填寫憑證路徑';
+      else if (code === 'NOT_LOGGED_IN') msg = 'Gemini CLI 憑證已過期或未授權，請在終端機執行一次 gemini 重新登入';
+    }
+    return {
+      ...base, ok: false, code,
+      needsSetup: code === 'NEED_SETUP' || code === 'BAD_TOKEN' || code === 'NO_URL',
+      error: msg || '讀取失敗'
+    };
+  };
   try {
     let windows = null;
-    if (t.node) windows = await withTimeout(t.node(a, secretsOf(a), net), FETCH_TIMEOUT_MS);
+    if (t.node) windows = await withTimeout(t.node(a, await secretsOf(a), net), FETCH_TIMEOUT_MS);
 
     // 先試 api 模式：用該帳號分區的 cookie 在主程序直接打，不開隱藏網頁。
     // 只有被 Cloudflare 擋下（CF_BLOCK）才退回開網頁的做法。
@@ -303,6 +382,7 @@ async function fetchAccount(a) {
       try {
         const raw = await withTimeout(t.api(a, session.fromPartition(partitionOf(a))), FETCH_TIMEOUT_MS);
         windows = t.parse(raw, a);
+        if (windows && windows.length) { pageFetchAt.delete(a.id); destroyWorker(a.id); }
       } catch (e) {
         if (e.message !== 'CF_BLOCK' || !t.page) throw e;
       }
@@ -381,15 +461,22 @@ function broadcastMonitors(list) {
 const retryState = new Map();
 const accountInFlight = new Map();
 const pageFetchAt = new Map();            // 帳號 id -> 上次用隱藏網頁讀取的時間
+const accountEpoch = new Map();
+const epochOf = id => accountEpoch.get(id) || 0;
+const bumpEpoch = id => accountEpoch.set(id, epochOf(id) + 1);
 const PAGE_REFRESH_MIN_MS = 5 * 60 * 1000;
 function refreshOne(a, force = false) {
   const active = accountInFlight.get(a.id);
-  if (active) return active.account === a ? active.promise : active.promise.then(() => refreshOne(a, force));
-  const promise = runAccountRefresh(a, force).finally(() => accountInFlight.delete(a.id));
-  accountInFlight.set(a.id, { account: a, promise });
+  const ep = epochOf(a.id);
+  if (active) return (active.account === a && active.epoch === ep) ? active.promise : active.promise.then(() => refreshOne(a, force));
+  const promise = runAccountRefresh(a, force, ep).finally(() => {
+    if (accountInFlight.get(a.id)?.promise === promise) accountInFlight.delete(a.id);
+  });
+  accountInFlight.set(a.id, { account: a, epoch: ep, promise });
   return promise;
 }
-async function runAccountRefresh(a, force = false) {
+async function runAccountRefresh(a, force = false, ep = epochOf(a.id)) {
+  if (!accounts.includes(a) || epochOf(a.id) !== ep) return;
   const retry = retryState.get(a.id);
   if (!force && retry && retry.next > Date.now()) return;
   // 每次都要重開隱藏網頁讀取的帳號（Gemini、自訂網址、沒填金鑰的 Ollama）：自動抓取最多每 5 分鐘一次。
@@ -397,7 +484,7 @@ async function runAccountRefresh(a, force = false) {
   const t = TYPES[a.type];
   if (!force && t && t.reload && Date.now() - (pageFetchAt.get(a.id) || 0) < PAGE_REFRESH_MIN_MS) return;
   const result = await fetchAccount(a);
-  if (!accounts.includes(a)) return;
+  if (!accounts.includes(a) || epochOf(a.id) !== ep) return;
   const old = lastResults.find(x => x.id === a.id);
   if (!result.ok) {
     result.lastSuccess = old && old.lastSuccess || null;
@@ -410,17 +497,22 @@ async function runAccountRefresh(a, force = false) {
   broadcast(); updateTrayTip();
 }
 let refreshAgain = false;
+let pendingForce = false;
 function refreshAll(force = true) {
-  if (refreshing) { if (force) refreshAgain = true; return refreshing; }
+  if (refreshing) { if (force) { refreshAgain = true; pendingForce = true; } return refreshing; }
+  let runForce = !!force;
   refreshing = (async () => {
     do {
       refreshAgain = false;
+      const curForce = runForce;
       const queue = [...accounts];
       await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
-        while (queue.length) await refreshOne(queue.shift(), force);
+        while (queue.length) await refreshOne(queue.shift(), curForce);
       }));
+      runForce = pendingForce;
+      pendingForce = false;
     } while (refreshAgain);
-  })().finally(() => { refreshing = null; });
+  })().finally(() => { refreshing = null; pendingForce = false; });
   return refreshing;
 }
 
@@ -437,17 +529,25 @@ function openLogin(id) {
   const t = TYPES[a.type];
   // 只用 Token 的服務（例如 GitHub Copilot）→ 開設定視窗
   if (t.tokenOnly || !usageUrlOf(a)) return openManager(id);
+  const existing = loginWins.get(id);
+  if (alive(existing)) { existing.show(); existing.focus(); return; }
   const win = new BrowserWindow({
     width: 1080, height: 800,
     title: `登入 ${a.name}（登入完成後關閉此視窗即可）`,
     icon: path.join(__dirname, 'assets/icon.png'),
     webPreferences: { partition: partitionOf(a) }
   });
+  loginWins.set(id, win);
   win.setMenuBarVisibility(false);
-  win.loadURL(t.home || a.options.url);
+  win.webContents.setUserAgent(cleanUA(win.webContents.getUserAgent()));
+  win.loadURL(usageUrlOf(a) || t.home || a.options.url);
   win.on('closed', () => {
+    if (loginWins.get(id) === win) loginWins.delete(id);
+    bumpEpoch(id);
     destroyWorker(id);
-    refreshAll();
+    retryState.delete(id);
+    pageFetchAt.delete(id);
+    refreshAll(true);
   });
 }
 
@@ -503,7 +603,7 @@ function applyWorkspace(force = false) {
   const key = JSON.stringify(profile);
   if (force || key !== dockProfileKey) { dockProfileKey = key; widgetDock.setProfile(profile); }
 }
-function changeWorkspace(action, input) {
+const changeWorkspace = storage.configChange(async (action, input) => {
   const state = Workspaces.normalize(insights.publicSettings().workspaces);
   if (action === 'select') {
     if (input !== 'manual' && ![...Workspaces.presets, ...state.custom].some(p => p.id === input)) throw new Error('找不到此情境');
@@ -521,22 +621,24 @@ function changeWorkspace(action, input) {
     if (state.active === input) state.active = 'manual';
   } else throw new Error('不支援的情境操作');
   state.revision++;
-  const saved = insights.saveSettings({ workspaces: state });
+  const saved = await insights.saveSettings({ workspaces: state });
   applyWorkspace(true); broadcast();
   return saved;
-}
+});
 ipcMain.handle('workspace:select', (_, id) => changeWorkspace('select', id));
 ipcMain.handle('workspace:save', (_, profile) => changeWorkspace('save', profile));
 ipcMain.handle('workspace:remove', (_, id) => changeWorkspace('remove', id));
 ipcMain.handle('dock:get', () => widgetDock ? widgetDock.state() : null);
 ipcMain.handle('dock:action', (_, action) => widgetDock ? widgetDock.action(action) : null);
 
-ipcMain.handle('settings:get', () => ({ ...insights.publicSettings(), storageIssues: storage.issues, encryptionAvailable: safeStorage.isEncryptionAvailable() }));
+ipcMain.handle('settings:get', async () => ({ ...insights.publicSettings(), storageIssues: storage.issues, encryptionAvailable: await encryptionAvailable() }));
 ipcMain.handle('settings:ack', (_, id) => insights.acknowledge(id));
 ipcMain.handle('accounts:retry', (_, id) => { const a = accounts.find(x => x.id === id); return a ? refreshOne(a, true) : false; });
-ipcMain.handle('settings:save', (_, input) => {
+ipcMain.handle('settings:save', storage.configChange(async (_, input) => {
   try {
-    const saved = insights.saveSettings(input);
+    const prevSec = insights.settings().usageRefreshSec;
+    const saved = await insights.saveSettings(input);
+    if (saved.usageRefreshSec !== prevSec) scheduleRefresh();
     applyWorkspace(); broadcast();
     const sc = applyShortcut();
     updateTrayTip();
@@ -544,7 +646,7 @@ ipcMain.handle('settings:save', (_, input) => {
   } catch (e) {
     return { ok: false, error: String(e.message || e) };
   }
-});
+}));
 ipcMain.handle('settings:testTeams', () => insights.testTeams());
 ipcMain.handle('settings:events', () => insights.listEvents(60));
 ipcMain.handle('settings:exportCsv', async () => {
@@ -576,19 +678,13 @@ function openMonitorsWindow(focusId) {
   monitorWin.on('closed', () => { monitorWin = null; });
 }
 
-function accountsChanged() {
-  saveAccounts();
-  buildTray();
-  refreshAll();
-}
-
-ipcMain.handle('accounts:get', () => ({
-  accounts: accounts.map(publicAccount),
+ipcMain.handle('accounts:get', async () => ({
+  accounts: await Promise.all(accounts.map(publicAccount)),
   types: publicTypes(),
   results: lastResults
 }));
 
-ipcMain.handle('accounts:save', (_, input) => {
+ipcMain.handle('accounts:save', storage.configChange(async (_, input) => {
   if (!input || !TYPES[input.type]) throw new Error('類型不正確');
   const t = TYPES[input.type];
   const old = accounts.find(x => x.id === input.id);
@@ -599,52 +695,93 @@ ipcMain.handle('accounts:save', (_, input) => {
   a.favorite = input.favorite === undefined ? !!a.favorite : !!input.favorite;
   a.monthlyCost = Math.max(0, Math.min(100000000, Number(input.monthlyCost) || 0));
   a.currency = ['TWD', 'USD', 'EUR', 'JPY'].includes(input.currency) ? input.currency : 'TWD';
+  const tempToRelease = [];
   for (const f of t.fields || []) {
     const v = (input.values || {})[f.key];
-      if (f.required && !(v || (f.secret && v == null && decrypt(a.secrets[f.key])))) throw new Error('請填寫 ' + f.label);
+    if (f.required && !(v || (f.secret && v == null && await decrypt(a.secrets[f.key])))) throw new Error('請填寫 ' + f.label);
     if (f.key === 'url' && v) { let parsed; try { parsed = new URL(v); } catch { throw new Error('網址格式不正確'); } if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('只接受 HTTP / HTTPS 網址'); }
     if (f.secret) {
-      if (v === null || v === undefined) continue;        // 沒改 → 保留原本的
-      if (v === '') delete a.secrets[f.key];               // 清空
-      else a.secrets[f.key] = encrypt(String(v).trim(), a.temporarySecrets);
+      if (v === null || v === undefined) {
+        if (old && old.temporarySecrets !== a.temporarySecrets && a.secrets[f.key]) {
+          const prevVal = a.secrets[f.key];
+          const plain = await decrypt(prevVal);
+          if (!plain) throw new Error('無法讀取既有憑證，請重新填寫或清除');
+          a.secrets[f.key] = await encrypt(plain, a.temporarySecrets);
+          tempToRelease.push(prevVal);
+        }
+        continue;
+      }
+      if (v === '') {
+        tempToRelease.push(a.secrets[f.key]);
+        delete a.secrets[f.key];
+      } else {
+        tempToRelease.push(a.secrets[f.key]);
+        a.secrets[f.key] = await encrypt(String(v).trim(), a.temporarySecrets);
+      }
     } else {
-      a.options[f.key] = String(v || '').trim();
+      const value = String(v || '').trim();
+      if (f.key === 'url' && (value !== a.options.url || (old && old.temporarySecrets !== a.temporarySecrets))) {
+        tempToRelease.push(a.options.urlEnc);
+        delete a.options.urlEnc;
+      }
+      a.options[f.key] = value;
     }
   }
   // Commit only after all validation and encrypted storage succeed.
   const next = old ? accounts.map(x => x === old ? a : x) : [...accounts, a];
-  storage.write(accountsFile(), serializeAccounts(next)); accounts = next;
+  await saveAccounts(next);
+  tempToRelease.forEach(releaseTemp);
+  bumpEpoch(a.id);
+  retryState.delete(a.id);
+  pageFetchAt.delete(a.id);
   destroyWorker(a.id);
-  buildTray(); refreshAll();
+  buildTray(); refreshAll(true);
   return publicAccount(a);
-});
+}));
 
-ipcMain.handle('accounts:remove', async (_, id) => {
+ipcMain.handle('accounts:remove', storage.configChange(async (_, id) => {
   const a = accounts.find(x => x.id === id);
   if (!a) return false;
-  accounts = accounts.filter(x => x.id !== id);
+  await saveAccounts(accounts.filter(x => x.id !== id));
+  releaseTemp(a.options?.urlEnc);
+  Object.values(a.secrets || {}).forEach(releaseTemp);
+  bumpEpoch(id);
+  lastResults = lastResults.filter(r => r.id !== id);
+  if (!accounts.length) insights?.onUsage([]);
+  retryState.delete(id);
+  pageFetchAt.delete(id);
+  broadcast();
+  updateTrayTip();
   destroyWorker(id);
   // 清掉這個帳號的登入資料
   try { await session.fromPartition(partitionOf(a)).clearStorageData(); } catch { /* 忽略 */ }
-  accountsChanged();
+  buildTray(); refreshAll();
   return true;
-});
+}));
 
-ipcMain.handle('accounts:move', (_, id, dir) => {
+ipcMain.handle('accounts:move', storage.configChange(async (_, id, dir) => {
   const i = accounts.findIndex(x => x.id === id);
   const j = i + (dir < 0 ? -1 : 1);
   if (i < 0 || j < 0 || j >= accounts.length) return false;
-  [accounts[i], accounts[j]] = [accounts[j], accounts[i]];
-  accountsChanged();
+  const next = accounts.slice();
+  [next[i], next[j]] = [next[j], next[i]];
+  await saveAccounts(next);
+  buildTray(); refreshAll();
   return true;
-});
+}));
 
 ipcMain.handle('accounts:logout', async (_, id) => {
   const a = accounts.find(x => x.id === id);
   if (!a) return false;
+  bumpEpoch(id);
   destroyWorker(id);
+  retryState.delete(id);
+  pageFetchAt.delete(id);
+  lastResults = lastResults.filter(r => r.id !== id);
+  broadcast();
+  updateTrayTip();
   try { await session.fromPartition(partitionOf(a)).clearStorageData(); } catch { /* 忽略 */ }
-  refreshAll();
+  refreshAll(true);
   return true;
 });
 
@@ -713,12 +850,39 @@ const DIAG_SCRAPE = `(async () => {
   const lines = deep.join('\\n').split('\\n').map(s => s.trim())
     .filter(s => s && !seen.has(s) && seen.add(s));
   const b = document.body;
+  const html = (document.documentElement && document.documentElement.innerHTML) || '';
+  const poolSnippets = [];
+  try {
+    let unesc = html.replace(/&quot;/g, '"').replace(/\\\\"/g, '"').replace(/\\"/g, '"');
+    const rePool = /"poolType"\s*:\s*"([A-Z0-9_]+)"/g;
+    let pm;
+    while ((pm = rePool.exec(unesc)) && poolSnippets.length < 8) {
+      poolSnippets.push(hide(unesc.slice(Math.max(0, pm.index - 220), Math.min(unesc.length, pm.index + 380))));
+    }
+  } catch {}
+  const bars = [];
+  try {
+    document.querySelectorAll('[role="progressbar"][aria-valuenow], mat-progress-bar[aria-valuenow], progress[value]').forEach(el => {
+      if (bars.length >= 10) return;
+      const card = el.closest('section, article, [class*="card"], [class*="usage"], [class*="quota"], li, div') || el.parentElement;
+      bars.push({
+        label: hide(el.getAttribute('aria-label') || ''),
+        val: el.getAttribute('aria-valuenow') ?? el.getAttribute('value'),
+        max: el.getAttribute('aria-valuemax') ?? el.getAttribute('max') ?? '100',
+        ctx: hide(((card && (card.innerText || card.textContent)) || '').replace(/\\s+/g, ' ').trim().slice(0, 140))
+      });
+    });
+  } catch {}
   return {
     href: hide(location.href),
     title: hide(document.title),
     看起來像登入頁: /(sign-?in|log-?in|accounts\\.google\\.com|\\/auth\\b)/i.test(location.href),
     診斷_innerText長度: (b && b.innerText || '').length,
     診斷_textContent長度: (b && b.textContent || '').length,
+    診斷_html長度: html.length,
+    診斷_poolType命中: (html.match(/poolType/g) || []).length,
+    診斷_percentageUsed命中: (html.match(/percentageUsed|percentageRemaining|remainingFraction/g) || []).length,
+    診斷_windowRefreshesAt命中: (html.match(/windowRefreshesAt|resetsAt|resetAt/g) || []).length,
     診斷_元素數: b ? b.querySelectorAll('*').length : 0,
     診斷_shadowRoot數: b ? [...b.querySelectorAll('*')].filter(e => e.shadowRoot).length : 0,
     診斷_iframe數: b ? b.querySelectorAll('iframe').length : 0,
@@ -732,6 +896,8 @@ const DIAG_SCRAPE = `(async () => {
     }),
     診斷_瀏覽器識別: hide(navigator.userAgent).slice(0, 120),
     診斷_視窗大小: innerWidth + '×' + innerHeight,
+    pool片段: poolSnippets,
+    進度條元件: bars,
     文字行數: lines.length,
     含百分比的行: lines.filter(l => /\\d{1,3}(\\.\\d+)?\\s*%/.test(l)).slice(0, 30).map(hide),
     含重置字樣的行: lines.filter(l => /reset|refresh|renew|重置|重設|恢復/i.test(l)).slice(0, 20).map(hide),
@@ -742,6 +908,26 @@ const DIAG_SCRAPE = `(async () => {
 ipcMain.handle('accounts:diagnose', async (_, id) => {
   const a = accounts.find(x => x.id === id);
   if (!a) return { ok: false, error: '找不到這個帳號' };
+  const t = TYPES[a.type];
+  if (t && t.tokenOnly && t.node) {
+    let windows = null, err = null;
+    try {
+      windows = await withTimeout(t.node(a, await secretsOf(a), net), FETCH_TIMEOUT_MS);
+    } catch (e) { err = String(e && e.message || e); }
+    const report = {
+      版本: app.getVersion(), 帳號類型: a.type, 讀取方式: '本機憑證 / API',
+      擷取結果: windows, 錯誤: err
+    };
+    const summary = {
+      讀取方式: '本機憑證 / API',
+      擷取出幾項額度: Array.isArray(windows) ? windows.length : 0,
+      錯誤: err || '無'
+    };
+    const file = path.join(app.getPath('userData'), `diagnose-${a.type}-${Date.now()}.json`);
+    fs.writeFileSync(file, JSON.stringify(redact(report), null, 2), 'utf8');
+    return { ok: true, file, summary };
+  }
+  if (!usageUrlOf(a)) return { ok: false, error: '請先填寫用量頁面網址' };
   try {
     const w = await getWorker(a);
     if (!alive(w)) return { ok: false, error: '無法開啟網站，請檢查網路或先登入' };
@@ -751,7 +937,6 @@ ipcMain.handle('accounts:diagnose', async (_, id) => {
       w.webContents.executeJavaScript(isClaude ? DIAG_SCRIPT : DIAG_SCRAPE, true), FETCH_TIMEOUT_MS);
     if (raw && raw.__error) return { ok: false, error: raw.__error };
 
-    const t = TYPES[a.type];
     let report, summary;
 
     if (isClaude) {
@@ -772,16 +957,23 @@ ipcMain.handle('accounts:diagnose', async (_, id) => {
         解析出幾項額度: (parsed || []).flat().filter(Boolean).length
       };
     } else {
-      // 讀網頁文字：把正式的擷取器也跑一次，比對它到底抓到什麼
-      let parsed = null, parseErr = null;
+      // 讀網頁文字：把正式的擷取器（以及若支援 api 模式也測一次）跑一次，比對它到底抓到什麼
+      let parsed = null, parseErr = null, apiParsed = null, apiErr = null;
+      if (t.api) {
+        try {
+          const gotApi = await withTimeout(t.api(a, session.fromPartition(partitionOf(a))), FETCH_TIMEOUT_MS);
+          apiParsed = t.parse(gotApi, a);
+        } catch (e) { apiErr = String(e.message || e); }
+      }
       try {
         const got = await withTimeout(w.webContents.executeJavaScript(t.page(a), true), FETCH_TIMEOUT_MS);
         parsed = got && got.__error ? null : t.parse(got, a);
         if (got && got.__error) parseErr = got.__error;
       } catch (e) { parseErr = String(e.message || e); }
       report = {
-        版本: app.getVersion(), 帳號類型: a.type, 讀取方式: '讀取網頁文字',
+        版本: app.getVersion(), 帳號類型: a.type, 讀取方式: t.api ? 'API 優先＋網頁備援' : '讀取網頁文字',
         設定的網址: usageUrlOf(a) || null,
+        API結果: apiParsed, API錯誤: apiErr,
         擷取器結果: parsed, 擷取器錯誤: parseErr,
         頁面內容: raw
       };
@@ -789,21 +981,23 @@ ipcMain.handle('accounts:diagnose', async (_, id) => {
         最後停在: raw.href,
         看起來像登入頁: raw.看起來像登入頁 ? '是（所以讀不到額度）' : '否',
         頁面診斷: `元素 ${raw.診斷_元素數}　innerText ${raw.診斷_innerText長度} 字　`
-          + `textContent ${raw.診斷_textContent長度} 字　shadowRoot ${raw.診斷_shadowRoot數}　iframe ${raw.診斷_iframe數}`,
+          + `textContent ${raw.診斷_textContent長度} 字　shadowRoot ${raw.診斷_shadowRoot數}　iframe ${raw.診斷_iframe數}`
+          + (raw.診斷_poolType命中 ? `　poolType ${raw.診斷_poolType命中}` : ''),
         畫面有在更新: `${raw.診斷_動畫影格有在跑}（可見狀態 ${raw.診斷_可見狀態}，視窗 ${raw.診斷_視窗大小}）`,
         頁面文字行數: raw.文字行數,
         含百分比的行數: (raw.含百分比的行 || []).length,
-        擷取出幾項額度: (parsed || []).length,
-        錯誤: parseErr || '無'
+        擷取出幾項額度: ((apiParsed && apiParsed.length) ? apiParsed : (parsed || [])).length,
+        錯誤: parseErr || apiErr || '無'
       };
     }
 
     const file = path.join(app.getPath('userData'), `diagnose-${a.type}-${Date.now()}.json`);
     fs.writeFileSync(file, JSON.stringify(redact(report), null, 2), 'utf8');
-    destroyWorker(a.id);   // 診斷是一次性的，別讓這個視窗一直佔著記憶體
     return { ok: true, file, summary };
   } catch (e) {
     return { ok: false, error: e.message === 'TIMEOUT' ? '連線逾時' : String(e.message || e) };
+  } finally {
+    destroyWorker(a.id);   // 診斷是一次性的，任何路徑離開都回收視窗
   }
 });
 
@@ -873,7 +1067,7 @@ function startServer() {
     res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(data));
   };
-  http.createServer((req, res) => { (async () => {
+  webServer = http.createServer((req, res) => { (async () => {
     if (req.headers.host !== `127.0.0.1:${WEB_PORT}`) { res.writeHead(403); return res.end(); }
     const url = new URL(req.url, 'http://127.0.0.1');
     if (url.pathname === '/api/config-events' && req.method === 'GET') {
@@ -881,16 +1075,18 @@ function startServer() {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       res.write('data: ' + JSON.stringify(insights.publicSettings()) + '\n\n');
       configStreams.add(res);
-      const heartbeat = setInterval(() => { if (!res.destroyed) res.write(': keepalive\n\n'); }, 20000);
+      const heartbeat = setInterval(() => {
+        try { if (!res.destroyed && !res.writableEnded) res.write(': keepalive\n\n'); } catch { close(); }
+      }, 20000);
       if (heartbeat.unref) heartbeat.unref();
       const close = () => { clearInterval(heartbeat); configStreams.delete(res); };
       req.on('close', close); res.on('close', close); res.on('error', close); return;
     }
     if (url.pathname === '/api/workspace' && req.method === 'POST') {
       if (req.headers.origin !== `http://127.0.0.1:${WEB_PORT}` || req.headers['x-widget-action'] !== 'workspace') { res.writeHead(403); return res.end(); }
-      try { return sendJSON(res, changeWorkspace('select', url.searchParams.get('id'))); } catch (e) { res.writeHead(400); return res.end(JSON.stringify({ error: e.message })); }
+      try { return sendJSON(res, await changeWorkspace('select', url.searchParams.get('id'))); } catch (e) { res.writeHead(400); return res.end(JSON.stringify({ error: e.message })); }
     }
-    if (url.pathname === '/api/status') return sendJSON(res, { serverTime: Date.now(), settings: insights.publicSettings(), storageIssues: storage.issues, encryptionAvailable: safeStorage.isEncryptionAvailable() });
+    if (url.pathname === '/api/status') return sendJSON(res, { serverTime: Date.now(), settings: insights.publicSettings(), storageIssues: storage.issues, encryptionAvailable: await encryptionAvailable() });
     if (url.pathname === '/api/open' && req.method === 'POST') {
       const origin = req.headers.origin;
       if (origin !== `http://127.0.0.1:${WEB_PORT}` || req.headers['x-widget-action'] !== 'open') { res.writeHead(403); return res.end(); }
@@ -916,10 +1112,10 @@ function startServer() {
       let ev; try { ev = JSON.parse(body || '{}'); } catch { res.writeHead(400); return res.end(); }
       if (ev && ev.event === 'usage') { if (tokenUsage) tokenUsage.push(ev); return sendJSON(res, { ok: true }); }
       if (ev?.questions) {
-        if (questions.open(ev,res)) return;
+        if (questions.open(ev,res)) { agents.apply(ev); return; }
         return sendJSON(res,{picks:null});
       }
-      if (['end','idle','prompt'].includes(ev?.event)) questions.cancel(ev.source+':'+ev.session);
+      if (['end','idle','prompt','tool_done'].includes(ev?.event)) questions.cancel(ev.source+':'+ev.session);
       const ok = agents.apply(ev);
       res.writeHead(ok ? 200 : 400, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify({ ok }));
@@ -1007,11 +1203,11 @@ function startServer() {
 }
 
 let pendingImport = null;
-ipcMain.handle('app:health', () => ({ storageIssues: storage.issues, encryptionAvailable: safeStorage.isEncryptionAvailable(), settings: insights.publicSettings() }));
+ipcMain.handle('app:health', async () => ({ storageIssues: storage.issues, encryptionAvailable: await encryptionAvailable(), settings: insights.publicSettings() }));
 ipcMain.handle('config:export', async () => {
   const r = await dialog.showSaveDialog({ defaultPath: 'llm-energy-config.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
   if (r.canceled || !r.filePath) return { canceled: true };
-  const cleanOptions = a => Object.fromEntries(Object.entries(a.options || {}).filter(([k]) => ['org','models','gu','username','monthlyQuota'].includes(k)));
+  const cleanOptions = a => Object.fromEntries(Object.entries(a.options || {}).filter(([k]) => ['org','models','gu','username','monthlyQuota','credsPath','project'].includes(k)));
   const data = { format: 'llm-energy-config', version: 1, accounts: accounts.map(a => ({ name: a.name, type: a.type, favorite: !!a.favorite, monthlyCost: a.monthlyCost || 0, currency: a.currency || 'TWD', temporarySecrets: !!a.temporarySecrets, options: cleanOptions(a) })), monitors: monitors.exportConfig(), settings: { ...insights.publicSettings(), teams: { on: false }, snoozeUntil: 0, maintenanceUntil: 0 } };
   storage.write(r.filePath, data); return { ok: true, file: r.filePath };
 });
@@ -1022,23 +1218,31 @@ ipcMain.handle('config:preview', async () => {
   if (fs.statSync(source).size > 2 * 1024 * 1024) throw new Error('設定檔超過 2 MB');
   const data = JSON.parse(fs.readFileSync(source, 'utf8').replace(/^\uFEFF/, ''));
   if (data.format !== 'llm-energy-config' || data.version !== 1 || !Array.isArray(data.accounts) || !Array.isArray(data.monitors) || data.accounts.length + data.monitors.length > 500) throw new Error('不支援的設定格式');
-  for (const a of data.accounts) if (!TYPES[a.type]) throw new Error('不支援的服務：' + a.type);
+  for (const a of data.accounts) if (!a || typeof a !== 'object' || !TYPES[a.type]) throw new Error('不支援的服務：' + (a && a.type));
+  for (const m of data.monitors) if (!m || typeof m !== 'object') throw new Error('監控項目格式不正確');
   const token = crypto.randomUUID(); pendingImport = { token, data, expires: Date.now() + 5 * 60e3 };
   return { token, accounts: data.accounts.map(a => String(a.name).slice(0,40)), monitors: data.monitors.map(m => String(m.name).slice(0,40)), note: '新增項目，不覆蓋現有項目。監控保持暫停；所有帳號與標頭需重新授權。' };
 });
-ipcMain.handle('config:import', (_, token) => {
+ipcMain.handle('config:import', storage.configChange(async (_, token) => {
   if (!pendingImport || token !== pendingImport.token || Date.now() > pendingImport.expires) throw new Error('匯入預覽已失效');
-  const { data } = pendingImport; pendingImport = null;
-  const monitorConfig = monitors.prepareImport(data.monitors);
-  const additions = data.accounts.map(a => ({ id: crypto.randomUUID().slice(0,8), type: a.type, name: String(a.name || TYPES[a.type].label).slice(0,40), options: Object.fromEntries((TYPES[a.type].fields || []).filter(f => !f.secret && f.key !== 'url').map(f => [f.key, String((a.options || {})[f.key] || '')])), secrets: {}, favorite: !!a.favorite, monthlyCost: Math.max(0, Number(a.monthlyCost) || 0), currency: ['TWD','USD','EUR','JPY'].includes(a.currency) ? a.currency : 'TWD' }));
+  const { data } = pendingImport;
+  const monitorConfig = await monitors.prepareImport(data.monitors);
+  const additions = data.accounts.map(a => ({ id: crypto.randomUUID().slice(0,8), type: a.type, name: String(a.name || TYPES[a.type].label).slice(0,40), options: Object.fromEntries((TYPES[a.type].fields || []).filter(f => !f.secret && f.key !== 'url').map(f => [f.key, String((a.options || {})[f.key] || '')])), secrets: {}, favorite: !!a.favorite, temporarySecrets: !!a.temporarySecrets, monthlyCost: Math.max(0, Number(a.monthlyCost) || 0), currency: ['TWD','USD','EUR','JPY'].includes(a.currency) ? a.currency : 'TWD' }));
   const incoming = data.settings || {};
-  const nextSettings = insights.prepareSettings({ thresholds: incoming.thresholds, predict: incoming.predict, quiet: incoming.quiet, daily: incoming.daily, shortcut: incoming.shortcut, usageRefreshSec: incoming.usageRefreshSec, teams: { on: false }, workspaces: incoming.workspaces });
+  const nextSettings = await insights.prepareSettings({ thresholds: incoming.thresholds, predict: incoming.predict, quiet: incoming.quiet, daily: incoming.daily, shortcut: incoming.shortcut, usageRefreshSec: incoming.usageRefreshSec, teams: { on: false }, workspaces: incoming.workspaces, costBudget: incoming.costBudget, agentAlerts: incoming.agentAlerts, prices: incoming.prices });
   const nextAccounts = [...accounts, ...additions];
-  storage.transaction(app.getPath('userData'), [{ name: 'accounts.json', value: serializeAccounts(nextAccounts) }, { name: 'monitors.json', value: monitorConfig }, { name: 'settings.json', value: nextSettings }]);
-  accounts = nextAccounts; insights.load(); monitors.reload(); applyWorkspace();
-  applyShortcut(); buildTray(); refreshAll();
+  storage.transaction(app.getPath('userData'), [{ name: 'accounts.json', value: await serializeAccounts(nextAccounts) }, { name: 'monitors.json', value: monitorConfig }, { name: 'settings.json', value: nextSettings }]);
+  pendingImport = null;
+  accounts = nextAccounts;
+  await insights.load({ settingsOnly: true });
+  await monitors.reload();
+  applyWorkspace();
+  scheduleRefresh();
+  broadcast();
+  if (alive(manager)) manager.webContents.send('accounts-imported');
+  applyShortcut(); buildTray(); refreshAll(true);
   return { ok: true, note: '匯入完成。請重新登入、填入憑證並檢查監控網址後，再啟用。已還原一般設定；Teams 保持關閉，Webhook 需重新確認。' };
-});
+}));
 
 const openWeb = () => shell.openExternal(`http://127.0.0.1:${WEB_PORT}/`);
 
@@ -1056,14 +1260,16 @@ function afterTokenScan() {
   try { if (insights && tokenUsage) { const s = tokenUsage.summary(); insights.checkCost(s.costs || {}); } } catch (e) { logError(e); }
 }
 const aiReport = (days = 7) => reportLib.buildReport({
-  summary: tokenUsage ? tokenUsage.summary() : {}, events: agentLog ? agentLog.read({ sinceMs: Date.now() - days * 86400e3 }) : [], days });
+  summary: tokenUsage ? tokenUsage.summary(days) : {}, events: agentLog ? agentLog.read({ sinceMs: Date.now() - days * 86400e3 }) : [], days });
 function startTokenScan() {
   tokenUsage = createTokenUsage({ cacheFile: path.join(app.getPath('userData'), 'token-usage-cache.json'), prices: () => (insights ? insights.settings().prices : null) });
   // 螢幕鎖定或睡眠時沒人在用 AI，也沒人看畫面：暫停掃描，回來立刻補掃一次
   let scanPaused = false;
   const run = () => { if (!scanPaused) tokenUsage.scan().then(afterTokenScan).catch(logError); };
-  setTimeout(run, 5000);                  // 開機先讓小工具畫好，再開始讀紀錄檔
-  setInterval(run, TOKEN_SCAN_MS);
+  const t0 = setTimeout(run, 5000);                  // 開機先讓小工具畫好，再開始讀紀錄檔
+  if (t0.unref) t0.unref();
+  const iv = setInterval(run, TOKEN_SCAN_MS);
+  if (iv.unref) iv.unref();
   for (const ev of ['lock-screen', 'suspend']) powerMonitor.on(ev, () => { scanPaused = true; });
   for (const ev of ['unlock-screen', 'resume']) powerMonitor.on(ev, () => { if (scanPaused) { scanPaused = false; run(); } });
 }
@@ -1124,7 +1330,7 @@ function updateTrayTip() {
     try { tray.setImage(icon || trayIcon()); } catch { /* 畫不出來就維持原圖示 */ }
   }
   const lines = lastResults.map(p => p.ok
-    ? `${p.name}：` + p.windows.map(w => `剩 ${Math.round(100 - w.used)}%`).join(' / ')
+    ? `${p.name}：` + (p.windows || []).map(w => `剩 ${Math.max(0, Math.min(100, Math.round(100 - w.used)))}%`).join(' / ')
     : `${p.name}：${p.error}`);
   tray.setToolTip([`LLM 能量站 v${VERSION}`, ...lines].join('\n').slice(0, 127));
 }
@@ -1152,7 +1358,7 @@ function buildTray() {
     { label: '複製 AI 工作報告（7 天）', click: () => { clipboard.writeText(aiReport(7)); desktopNotify('AI 工作報告', '已複製到剪貼簿，可以直接貼到 Teams 或信件'); } },
     { label: '匯出 AI 工作報告…', click: () => exportAiReport().catch(logError) },
     { label: '告警與通知設定…', click: () => openSettingsWindow() },
-    { label: hooksStatus().installed ? 'Claude Code 即時事件：已安裝（點此移除）…' : 'Claude Code 即時事件：安裝…', click: () => toggleClaudeHooks().catch(logError) },
+    { label: (() => { const hs = hooksStatus(); return hs.installed ? 'Claude Code 即時事件：已安裝（點此移除）…' : hs.partial ? 'Claude Code 即時事件：部分安裝（點此移除）…' : 'Claude Code 即時事件：安裝…'; })(), click: () => toggleClaudeHooks().catch(logError) },
     { type: 'separator' },
     {
       label: '開機自動啟動', type: 'checkbox',
@@ -1179,26 +1385,26 @@ if (!app.requestSingleInstanceLock()) {
     if (widgetDock) widgetDock.action('expand'); widget.show(); widget.focus();
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     storage.recover(app.getPath('userData'));
-    loadAccounts();
+    await loadAccounts();
     insights = createInsights({
       dir: () => app.getPath('userData'), encrypt, decrypt,
       fetchImpl: (url, init) => net.fetch(url, init),
       desktopNotify, onAlert: event => { if (!event.muted && (event.level === 'bad' || event.kind === 'agent-waiting') && widgetDock) widgetDock.reveal(event.title); }, version: VERSION,
       dailyExtra: () => reportLib.dailyLines({ summary: tokenUsage ? tokenUsage.summary() : null })   // 每日摘要附上 AI 用量與估算花費
     });
-    insights.load();
+    await insights.load();
     agentLog = createAgentLog({ file: path.join(app.getPath('userData'), 'agent-events.jsonl') });
-    createWidget();     // 先開小工具視窗：它在另一個行程載入，主程序接著初始化其他模組時就不用等
     monitors = createMonitors({
       app, net, encrypt, decrypt,
       notify: (title, body, group) => insights.onApiNotify(title, body, group),   // 走同一個出口：事件紀錄＋安靜時段＋Teams
       onChange: broadcastMonitors
     });
+    await monitors.start();
     monitors.registerIpc(ipcMain);
-    monitors.start();
     lastMonitors = monitors.summaries();
+    createWidget();
     dockTrace('main', { ev: 'start', version: VERSION, platform: process.platform, electron: process.versions.electron,
       displays: screen.getAllDisplays().map(d => ({ bounds: d.bounds, workArea: d.workArea, scale: d.scaleFactor })) });
     buildTray();
@@ -1206,7 +1412,7 @@ if (!app.requestSingleInstanceLock()) {
     startTokenScan();
     for (const name of ['display-removed', 'display-metrics-changed']) screen.on(name, () => { if (widgetDock) widgetDock.displayChanged(); });
 
-    ipcMain.on('refresh', () => { if (lastResults.length) broadcast(); refreshAll(); });
+    ipcMain.on('refresh', () => { if (lastResults.length || !accounts.length) broadcast(); refreshAll(); });
     ipcMain.on('login', (_, id) => openLogin(id));
     ipcMain.on('hide', () => { if (alive(widget)) widget.hide(); });
     ipcMain.on('dock-trace', (_, data) => dockTrace('page', data && typeof data === 'object' ? data : { raw: String(data) }));
@@ -1237,9 +1443,13 @@ if (!app.requestSingleInstanceLock()) {
     // 用量抓取：每次抓完才排下一次（間隔讀目前設定）。螢幕鎖定或電腦睡眠時不抓，回來立刻補抓一次
     let paused = false;
     const nextDelay = () => Math.max(30, Number(insights.settings().usageRefreshSec) || REFRESH_MS / 1000) * 1000;
-    const scheduleRefresh = () => {
-      const t = setTimeout(() => { if (!paused) refreshAll(false); scheduleRefresh(); }, nextDelay());
-      if (t.unref) t.unref();
+    scheduleRefresh = () => {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        if (paused) return scheduleRefresh();
+        refreshAll(false).catch(logError).finally(scheduleRefresh);
+      }, nextDelay());
+      if (refreshTimer.unref) refreshTimer.unref();
     };
     scheduleRefresh();
     for (const ev of ['lock-screen', 'suspend']) powerMonitor.on(ev, () => { paused = true; });
@@ -1252,9 +1462,24 @@ if (!app.requestSingleInstanceLock()) {
       } catch (e) { logError(e); } };
       setTimeout(sample, 30e3); setInterval(sample, 5 * 60e3);
     }
+  }).catch(e => {
+    logError(e);
+    try { dialog.showErrorBox('LLM 能量站啟動失敗', '初始化設定或視窗時發生錯誤：\n' + String(e && e.message || e)); } catch { /* 忽略 */ }
+    app.exit(1);
   });
 
-  app.on('before-quit', () => { try { insights && insights.flush(); } catch { /* 忽略 */ } try { tokenUsage && tokenUsage.flush(); } catch { /* 忽略 */ } try { agentLog && agentLog.flush(); } catch { /* 忽略 */ } });
+  app.on('before-quit', () => {
+    clearTimeout(refreshTimer);
+    for (const id of Object.keys(workers)) destroyWorker(id);
+    for (const win of loginWins.values()) { if (alive(win)) win.destroy(); }
+    loginWins.clear();
+    for (const res of [...configStreams]) { try { if (!res.destroyed) res.end(); } catch { /* 忽略 */ } }
+    configStreams.clear();
+    try { webServer && webServer.close(); } catch { /* 忽略 */ }
+    try { insights && insights.flush(); } catch { /* 忽略 */ }
+    try { tokenUsage && tokenUsage.flush(); } catch { /* 忽略 */ }
+    try { agentLog && agentLog.flush(); } catch { /* 忽略 */ }
+  });
   app.on('will-quit', () => globalShortcut.unregisterAll());
 
   // 關閉所有視窗時不結束，繼續留在系統匣

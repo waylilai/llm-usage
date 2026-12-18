@@ -181,7 +181,7 @@
         s.prizes.forEach((p,i)=>{
           const carry=s.animating&&rules.target()===p&&(s.grip||(r?.slip&&a>1.65));
           meshes[i].visible=!p.grabbed;
-          if(carry) meshes[i].position.set(px,Math.max(.6+SIZE[p.kind],y-.6)-5*Math.max(0,1-a/.45)**2,pz);
+          if(carry) meshes[i].position.set(px,Math.max(.6+SIZE[p.kind],Math.max(.6+SIZE[p.kind],y-.6)-5*Math.max(0,1-a/.45)**2),pz);
           else meshes[i].position.set(p.x*SC,.6+SIZE[p.kind],p.z*SC);
         });
         drawMap(s);

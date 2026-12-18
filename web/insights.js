@@ -7,7 +7,7 @@
 (function () {
   const root = document.getElementById('insights');
   if (!root) return;
-  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad = n => String(n).padStart(2, '0');
   const hm = t => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
   const md = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}`; };
@@ -19,14 +19,14 @@
 
   root.innerHTML = `
     <div class="ins-head">
-      <h2>📈 趨勢與預測</h2>
+      <h2>趨勢與預測</h2>
       <div class="ins-range" role="group" aria-label="時間範圍">
         ${RANGES.map(([d, t]) => `<button data-days="${d}">${t}</button>`).join('')}
       </div>
     </div>
     <div class="ins-charts" id="insCharts"></div>
     <div class="ins-head">
-      <h2>🧾 事件紀錄</h2>
+      <h2>事件紀錄</h2>
       <a class="ins-csv" href="/api/events.csv" download>匯出 CSV</a>
     </div>
     <div class="ins-events" id="insEvents"></div>`;
@@ -79,7 +79,7 @@
     const list = (d.history || []).filter(h => h.points.length);
     chartsEl.innerHTML = list.length
       ? list.map(h => chart(h, (d.predictions || []).find(p => p.id === h.id && strip(p.label) === strip(h.label)), d.thresholds || [20, 5], since, until)).join('')
-        + `<p class="ins-note">虛線是告警門檻（剩 ${(d.thresholds || []).join('%、')}%）${d.quietNow ? '。現在是安靜時段，不會彈通知' : ''}。門檻、安靜時段與 Teams 通知請在桌面小工具的 🔔 設定。</p>`
+        + `<p class="ins-note">虛線是告警門檻（剩 ${(d.thresholds || []).join('%、')}%）${d.quietNow ? '。現在是安靜時段，不會彈通知' : ''}。門檻、安靜時段與 Teams 通知請在桌面小工具的「通知」設定。</p>`
       : '<p class="ins-empty">還沒有歷史資料。桌面版每分鐘讀一次用量，開著幾分鐘後這裡就會出現走勢圖。</p>';
     const ev = d.events || [];
     eventsEl.innerHTML = ev.length
@@ -87,19 +87,22 @@
       : '<p class="ins-empty">還沒有事件。額度跌破門檻、預測會提早用完、或 API 亮紅燈時會記在這裡。</p>';
   }
 
-  let offline = false;
+  let offline = false, reqSeq = 0;
   async function load() {
     if (new URLSearchParams(location.search).has('demo') || location.protocol === 'file:') {
       chartsEl.innerHTML = '<p class="ins-empty">示範模式不讀取個人歷史資料。請從桌面程式開啟即時儀表板查看趨勢。</p>';
       eventsEl.innerHTML = ''; return;
     }
+    const seq = ++reqSeq;
     try {
       const r = await fetch('/api/insights?days=' + days, { cache: 'no-store' });
       if (!r.ok) throw new Error(r.status);
+      const json = await r.json();
+      if (seq !== reqSeq) return;
       offline = false;
-      render(await r.json());
+      render(json);
     } catch {
-      if (offline) return;
+      if (seq !== reqSeq || offline) return;
       offline = true;
       chartsEl.innerHTML = '<p class="ins-empty">這一區需要桌面版在執行才有資料（歷史、預測與事件都由桌面版記錄）。</p>';
       eventsEl.innerHTML = '';

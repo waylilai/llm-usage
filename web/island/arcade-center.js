@@ -1,38 +1,53 @@
 // 獨立於監控清單與光軌，每三間房新增一列。
-window.buildArcadeCenter = function({T, CSS2DObject, group, pickables, bounds, top, enter}) {
+window.buildArcadeCenter = function({T, CSS2DObject, group, pickables, bounds, top, sceneId = 'office', enter}) {
   const rooms = window.IslandRooms || [];
   const pitch = 6.05, x0 = bounds.max.x + 4.15, z0 = (bounds.min.z+bounds.max.z)/2;
   const anchors = [], moving = [];
   const cube = new T.BoxGeometry(), sphere = new T.SphereGeometry(1,12,8);
   const mats = new Map();
+  const calmScene = sceneId === 'office' || sceneId === 'cafe' || sceneId === 'airport';
   rooms.forEach((def,i) => {
     const room = new T.Group();
     room.name = 'arcade-'+def.id;
     room.position.set(x0 + Math.floor(i/3)*pitch, top, z0+(i%3-(Math.min(3,rooms.length)-1)/2)*pitch);
     group.add(room);
     anchors.push(room.position.clone());
-    // 外觀依房型指定主色、撞色與發光色，新增機台沿用輪替配色。
-    const themes = {
+    // 依場景氛圍調和外殼主色：辦公室／咖啡廳／機場採較沉穩低飽和色系，避免霓虹撞色突兀
+    const themes = calmScene ? {
+      batting:['#1d313d','#3b8d79','#7fd4b0','#c47958','#eae2d2'],
+      hoops:['#1f2c48','#b56949','#7fb7d4','#d4a85a','#ece6d8'],
+      claw:['#2f273c','#b47692','#6fbdb5','#9c8ec8','#ece3cc']
+    } : {
       batting:['#153c46','#44cb9b','#daf554','#ff7858','#ffefc6'],
       hoops:['#17266a','#ff743c','#93ddff','#ffcc44','#fff4d9'],
       claw:['#462244','#fa82b4','#7cead4','#bca5ff','#fff0bc']
     };
     const [navy,floor,color,trim,white]=themes[def.id]||Object.values(themes)[i%3];
+    const skins = new Map();
     function skin(kind,x,y,z,w,h) {
-      const tex=window.arcadeArt(T,def.id,kind,true);
-      const mesh=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map:tex}));
+      let mat = skins.get(kind);
+      if (!mat) {
+        const tex=window.arcadeArt(T,def.id,kind,true);
+        mat=new T.MeshLambertMaterial({map:tex});
+        skins.set(kind,mat);
+      }
+      const mesh=new T.Mesh(new T.PlaneGeometry(w,h),mat);
       mesh.position.set(x,y,z);
+      mesh.receiveShadow=true;
       if(kind!=='wall')mesh.rotation.x=-Math.PI/2;
       room.add(mesh);
     }
     function part(x,y,z,w,h,d,c,geo=cube,lit=false) {
       const key=c+lit;
-      if (!mats.has(key)) mats.set(key,lit?new T.MeshBasicMaterial({color:c}):new T.MeshStandardMaterial({color:c,roughness:.68}));
+      if (!mats.has(key)) mats.set(key,lit?new T.MeshStandardMaterial({color:c,emissive:c,emissiveIntensity:calmScene?.55:.85,roughness:.4}):new T.MeshStandardMaterial({color:c,roughness:.72}));
       const m=new T.Mesh(geo,mats.get(key));
-      m.position.set(x,y,z);m.scale.set(w,h,d);room.add(m);
+      m.position.set(x,y,z);m.scale.set(w,h,d);
+      m.receiveShadow=true;
+      room.add(m);
       return m;
     }
     const lamp=(x,y,z,w,h,d,c=color)=>part(x,y,z,w,h,d,c,cube,true);
+    if (sceneId === 'island') part(0,-.86,0,3.6,.72,3.5,'#4c5664');
     part(0,-.32,0,4.25,.55,4.12,navy);
     lamp(0,-.19,0,4.28,.07,4.15);
     part(0,-.04,0,4.2,.1,4,floor);
@@ -101,6 +116,7 @@ window.buildArcadeCenter = function({T, CSS2DObject, group, pickables, bounds, t
       const material = parts[0].material.clone();
       material.color.set(0xffffff);
       const batch = new T.InstancedMesh(parts[0].geometry,material,parts.length);
+      batch.receiveShadow=true;
       parts.forEach((o,index)=>{
         batch.setMatrixAt(index,o.matrix);
         batch.setColorAt(index,o.material.color);
@@ -113,11 +129,17 @@ window.buildArcadeCenter = function({T, CSS2DObject, group, pickables, bounds, t
     btn.className='arcade-sign';btn.dataset.room=def.id;
     btn.style.setProperty('--neon',color);
     btn.textContent=def.emoji+' '+def.roomName;
+    btn.title=def.roomName;
+    btn.dataset.symbol=def.emoji;
     btn.onclick=()=>enter(def.id);
     const sign=new CSS2DObject(btn);sign.position.set(0,.18,1.94);room.add(sign);
     bounds.expandByPoint(room.position.clone().add(new T.Vector3(2.15,2,2.12)));
     bounds.expandByPoint(room.position.clone().add(new T.Vector3(-2.15,-.55,-2.12)));
   });
+  const liveMats = new Set();
+  group.traverse(o => { if (o.material) for (const m of [].concat(o.material)) liveMats.add(m); });
+  for (const m of mats.values()) if (!liveMats.has(m)) m.dispose();
+  mats.clear();
   return { anchors, tick(t) {
     for (const [ball,type] of moving) {
       const f=t%1;

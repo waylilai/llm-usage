@@ -2,17 +2,34 @@
   const C=window.UsageCommon, esc=C.esc;
   const storage={get:(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f;}catch{return f;}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch{}}};
   const tools=document.createElement('nav');tools.className='dashboard-tools';tools.setAttribute('aria-label','儀表板工具');
-  tools.innerHTML='<button data-open="accounts">帳號</button><button data-open="monitors">API 設定</button><button data-open="settings">通知與備份</button><button id="viewMode">精簡表格</button><button id="motionMode">關閉動畫</button><input id="dashboardSearch" aria-label="搜尋帳號或系統" placeholder="搜尋帳號、API 或系統"><select id="dashboardFilter" aria-label="篩選狀態"><option value="all">全部</option><option value="bad">只看異常／低額度</option><option value="favorite">收藏</option></select><a href="?demo=1">查看示範</a>';
+  tools.innerHTML=`<h2>監控總覽</h2>
+    <label class="search" data-icon="search"><input id="dashboardSearch" type="search" aria-label="搜尋帳號或系統" placeholder="搜尋帳號、API 或系統"></label>
+    <select id="dashboardFilter" aria-label="篩選狀態"><option value="all">全部狀態</option><option value="bad">異常或低額度</option><option value="favorite">收藏</option></select>
+    <button id="viewMode">精簡表格</button>`;
   document.querySelector('.topbar').after(tools);
+  const preferences=document.querySelector('.preferences');
+  const demoLink=document.getElementById('demoLink');
+  if (demoLink && C.getMode()==='demo') {
+    demoLink.href=location.protocol==='file:'?'http://127.0.0.1:3939/':'./';
+    demoLink.textContent='返回即時資料';
+  }
+  if (preferences) {
+    document.addEventListener('click',e=>{ if(!preferences.contains(e.target))preferences.open=false; });
+    document.addEventListener('keydown',e=>{if(e.key==='Escape' && preferences.open){preferences.open=false;preferences.querySelector('summary').focus();}});
+  }
   const banner=document.createElement('div');banner.className='connection-banner';banner.setAttribute('role','status');banner.hidden=true;tools.after(banner);
   const simple=document.createElement('section');simple.className='simple-view';banner.after(simple);
   let simpleMode=new URLSearchParams(location.search).has('simple') || storage.get('llm-simple',false), noMotion=storage.get('llm-no-motion',matchMedia('(prefers-reduced-motion: reduce)').matches), islandLoaded=false;
-  let activeScene = 'manual', currentProfile = null, profileSignature = '', sceneReady = false;
+  let activeScene = 'manual', currentProfile = null, profileSignature = '', sceneReady = C.getMode() === 'demo';
+  let transientAlert = '', transientUntil = 0;
   const levelText={green:'正常',yellow:'注意',red:'異常',paused:'暫停',unknown:'等待／過期'};
   let usage=window.__usageData || [], monitors=window.__monitorsData?.list || [], sources=C.connections || {};
-  async function loadIsland(){if(islandLoaded)return;islandLoaded=true;const script=document.createElement('script');script.src='island/island.js';document.body.append(script);}
+  async function loadIsland(){if(islandLoaded)return;islandLoaded=true;
+    const script=document.createElement('script');script.src='island/island.js';
+    script.onerror=()=>{islandLoaded=false;document.getElementById('islLoading').textContent='3D 模組無法載入，請重新整理或切換精簡表格。';};
+    document.body.append(script);}
   function rememberManual() {
-    storage.set('llm-manual-display', { simple: simpleMode, noMotion, filter: document.getElementById('dashboardFilter').value, search: document.getElementById('dashboardSearch').value, theme: location.hash.slice(1) || 'miner' });
+    storage.set('llm-manual-display', { simple: simpleMode, noMotion, filter: document.getElementById('dashboardFilter').value, search: document.getElementById('dashboardSearch').value, theme: location.hash.slice(1) || C.cfg.defaultTheme || 'overview' });
   }
   function applyWorkspace(settings) {
     sceneReady = true;
@@ -33,7 +50,7 @@
   }
   function modes(){
     document.body.classList.toggle('dashboard-simple',simpleMode);document.body.classList.toggle('no-animation',noMotion);
-    document.getElementById('viewMode').textContent=simpleMode?'切換 3D 儀表板':'精簡表格';
+    document.getElementById('viewMode').textContent=simpleMode?'儀表板':'精簡表格';
     document.getElementById('motionMode').textContent=noMotion?'恢復動畫':'關閉動畫';
     const island=document.getElementById('islandWrap');island.style.display=noMotion?'none':'';
     if(!simpleMode&&!noMotion)loadIsland();
@@ -45,32 +62,42 @@
   document.getElementById('motionMode').onclick=()=>{noMotion=!noMotion;modes();};
   function connection(){
     const bad=Object.entries(sources).filter(([,v])=>!v.online);
-    const demo=C.getMode()==='demo';
-    banner.hidden=!bad.length&&!demo;
-    banner.textContent=demo?'示範模式：所有額度與 API 都是範例，並非你的即時資料。':bad.map(([k,v])=>`${k==='usage'?'額度':'API'}來源連線中斷：${v.error}。目前保留上次資料，請啟動桌面程式並重新整理。`).join('\n');
+    if (transientAlert && Date.now() < transientUntil) {
+      banner.hidden = false;
+      banner.textContent = transientAlert;
+      return;
+    }
+    transientAlert = '';
+    banner.hidden=!bad.length;
+    banner.textContent=bad.map(([k,v])=>`${k==='usage'?'額度':'API'}來源連線中斷：${v.error}。目前保留上次資料，請啟動桌面程式並重新整理。`).join('\n');
   }
-  tools.querySelectorAll('[data-open]').forEach(b=>b.onclick=async()=>{
+  document.querySelectorAll('[data-open]').forEach(b=>b.onclick=async()=>{
+    if (preferences) preferences.open=false;
     try{const r=await fetch('/api/open?target='+b.dataset.open,{method:'POST',headers:{'X-Widget-Action':'open'}});if(!r.ok)throw new Error();}
-    catch{banner.hidden=false;banner.textContent='請先啟動桌面程式，再從 http://127.0.0.1:3939 開啟此頁。設定將在桌面視窗開啟。';}
+    catch{transientAlert='請先啟動桌面程式，再從 http://127.0.0.1:3939 開啟此頁。設定將在桌面視窗開啟。';transientUntil=Date.now()+8000;connection();}
   });
-  function selected(name, bad, favorite, system){if(system !== undefined && currentProfile?.system && String(system).toLowerCase() !== currentProfile.system.toLowerCase()) return false;const q=document.getElementById('dashboardSearch').value.trim().toLowerCase(),f=document.getElementById('dashboardFilter').value;return name.toLowerCase().includes(q)&&(f!=='bad'||bad)&&(f!=='favorite'||favorite);}
+  function selected(name, bad, favorite, system){if(system !== undefined && currentProfile?.system && String(system).toLowerCase() !== currentProfile.system.toLowerCase()) return false;const q=document.getElementById('dashboardSearch').value.trim().toLowerCase(),f=document.getElementById('dashboardFilter').value;return String(name || '').toLowerCase().includes(q)&&(f!=='bad'||bad)&&(f!=='favorite'||favorite);}
   function render(){
     connection();
     const now=Date.now(), stale=p=>!p.ok||(p.lastSuccess&&now-p.lastSuccess>C.staleLimit(p));
-    const accountsById=new Map(usage.map(p=>[String(p.id),p])), monitorsById=new Map(monitors.map(m=>[String(m.id),m]));
-    document.querySelectorAll('.prov').forEach(el=>{const p=accountsById.get(el.dataset.prov);if(p){el.classList.toggle('data-stale',!!stale(p));el.classList.toggle('filtered-out',!selected(p.name,!p.ok||p.windows?.some(w=>C.leftOf(w)<=C.cfg.warnAt),p.favorite));}});
-    document.querySelectorAll('.api-card').forEach(el=>{const m=monitorsById.get(el.dataset.id);if(m)el.classList.toggle('filtered-out',!selected(m.name+' '+m.system,['red','yellow'].includes(m.current)||['red','yellow'].includes(m.level),m.favorite,m.system));});
+    const accountsById=new Map(usage.map(p=>[String(p.id),p]));
+    const matching=monitors.filter(m=>selected(m.name+' '+m.system,['red','yellow'].includes(m.current)||['red','yellow'].includes(m.level),m.favorite,m.system));
+    window.dispatchEvent(new CustomEvent('monitor-filter',{detail:matching.map(m=>m.id)}));
+    document.querySelectorAll('.prov').forEach(el=>{const p=accountsById.get(el.dataset.prov);if(p){el.classList.toggle('data-stale',p.ok && !!stale(p));el.classList.toggle('filtered-out',!selected(p.name,!p.ok||p.windows?.some(w=>C.leftOf(w)<=C.cfg.warnAt),p.favorite));}});
+    const quota=document.getElementById('scene');
+    if (quota) quota.classList.toggle('no-results', usage.length>0 && !quota.querySelector('.prov:not(.filtered-out)'));
     if(!simpleMode)return;
-    const rows=usage.filter(p=>selected(p.name,!p.ok||p.windows?.some(w=>C.leftOf(w)<=C.cfg.warnAt),p.favorite)).flatMap(p=>(p.windows?.length?p.windows:[{}]).map(w=>`<tr><td>${esc(p.name)}</td><td>${esc(w.label||'—')}</td><td>${p.ok&&!stale(p)?Math.round(C.leftOf(w))+'%':'資料不可用／過期'}</td><td>${esc(w.resetAt?new Date(w.resetAt).toLocaleString():'未知')}</td><td>${esc(p.error||'正常')}</td></tr>`));
-    const mr=monitors.filter(m=>selected(m.name+' '+m.system,['red','yellow'].includes(m.current)||['red','yellow'].includes(m.level),m.favorite,m.system)).map(m=>`<tr><td>${esc(m.system)} / ${esc(m.name)}</td><td>${esc(levelText[m.current]||levelText.unknown)}</td><td>${esc(levelText[m.level]||levelText.unknown)}</td><td>${m.checks} 次</td><td>${m.uptime??'—'}%</td><td>${m.p95Ms??'—'} ms</td></tr>`);
-    simple.innerHTML='<h2>額度</h2><table><thead><tr><th>帳號</th><th>額度</th><th>剩餘</th><th>重置時間</th><th>狀態</th></tr></thead><tbody>'+rows.join('')+'</tbody></table><h2>API</h2><p>目前狀態與近一小時健康度分開顯示；成功率依執行中的檢查樣本計算。</p><table><thead><tr><th>系統／API</th><th>目前狀態</th><th>一小時健康度</th><th>樣本數</th><th>檢查成功率</th><th>P95</th></tr></thead><tbody>'+mr.join('')+'</tbody></table>';
+    const rows=usage.filter(p=>selected(p.name,!p.ok||p.windows?.some(w=>C.leftOf(w)<=C.cfg.warnAt),p.favorite)).flatMap(p=>(p.windows?.length?p.windows:[{}]).map(w=>`<tr><td>${esc(p.name)}</td><td>${esc(w.label||'—')}</td><td class="num">${p.ok&&!stale(p)?Math.round(C.leftOf(w))+'%':'資料不可用／過期'}</td><td>${esc(w.resetAt?new Date(w.resetAt).toLocaleString():'未知')}</td><td><span class="st-chip ${p.error||stale(p)?'bad':C.leftOf(w)<=C.cfg.dangerAt?'bad':C.leftOf(w)<=C.cfg.warnAt?'warn':'ok'}">${esc(p.error || (stale(p) ? '資料過期' : C.leftOf(w) <= C.cfg.warnAt ? '額度偏低' : '正常'))}</span></td></tr>`));
+    const mr=matching.map(m=>{const cur=m.current||m.level,hr=m.hourLevel||m.level;return `<tr><td>${esc(m.system)} / ${esc(m.name)}</td><td><span class="st-chip ${cur==='red'?'bad':cur==='yellow'?'warn':cur==='green'?'ok':'mute'}">${esc(levelText[cur]||levelText.unknown)}</span></td><td><span class="st-chip ${hr==='red'?'bad':hr==='yellow'?'warn':hr==='green'?'ok':'mute'}">${esc(levelText[hr]||levelText.unknown)}</span></td><td class="num">${m.checks ?? 0} 次</td><td class="num">${m.uptime == null?'—':m.uptime+'%'}</td><td class="num">${m.p95Ms == null?'—':m.p95Ms+' ms'}</td></tr>`;});
+    simple.innerHTML='<h2>訂閱額度</h2><div class="table-scroll"><table><thead><tr><th>帳號</th><th>額度</th><th class="num">剩餘</th><th>重置時間</th><th>狀態</th></tr></thead><tbody>'+(rows.join('')||'<tr><td colspan="5">沒有符合的帳號</td></tr>')+'</tbody></table></div><h2>API 監控</h2><div class="table-scroll"><table><thead><tr><th>系統／API</th><th>目前狀態</th><th>一小時健康度</th><th class="num">樣本數</th><th class="num">檢查成功率</th><th class="num">P95</th></tr></thead><tbody>'+(mr.join('')||'<tr><td colspan="6">沒有符合的監控</td></tr>')+'</tbody></table></div>';
   }
-  tools.oninput=()=>{if(activeScene === 'manual') rememberManual();render();};
+  tools.oninput=()=>{if(activeScene === 'manual' && sceneReady) rememberManual();render();};
   window.addEventListener('settings-data',e=>applyWorkspace(e.detail));
-  window.addEventListener('hashchange',()=>{if(activeScene === 'manual') rememberManual();});
+  window.addEventListener('theme-change',()=>{if(activeScene === 'manual' && sceneReady)rememberManual();render();});
+  window.addEventListener('hashchange',()=>{if(activeScene === 'manual' && sceneReady) rememberManual();});
   window.addEventListener('connection-state',e=>{sources=e.detail;connection();});
-  window.addEventListener('usage-data',e=>{usage=e.detail;setTimeout(render,0);});
-  window.addEventListener('monitors-data',e=>{monitors=e.detail.list;setTimeout(render,0);});
+  window.addEventListener('usage-data',e=>{usage=e.detail;render();});
+  window.addEventListener('monitors-data',e=>{monitors=e.detail.list;render();});
   // app.js replaces body.className during theme changes.
   new MutationObserver(()=>{if(document.body.classList.contains('dashboard-simple')!==simpleMode||document.body.classList.contains('no-animation')!==noMotion)modes();}).observe(document.body,{attributes:true,attributeFilter:['class']});
   if(window.__widgetSettings) applyWorkspace(window.__widgetSettings); else { modes();render(); }

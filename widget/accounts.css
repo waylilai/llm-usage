@@ -40,7 +40,7 @@ main { padding: 6px 20px 10px; }
 }
 .acct.flash { animation: flash 1.2s ease; }
 @keyframes pop { from { opacity: 0; transform: translateY(6px); } }
-@keyframes flash { 30% { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(124, 92, 255, .35); } }
+@keyframes flash { 30% { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(131, 229, 204, .32); } }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: #64748b; }
 .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
 .dot.bad { background: var(--bad); }

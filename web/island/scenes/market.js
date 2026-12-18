@@ -593,7 +593,8 @@
     const { THREE, mat, mesh, geo, BOX, CYL, SPH, SPH_LO } = h;
     const body = new THREE.Group(), rig = new THREE.Group(); body.add(rig);
     const cone = geo('market-cone', () => new THREE.ConeGeometry(1, 1, 12));
-    const paper = mat('#d92b1f', { roughness: 0.5, emissive: '#ff2a10', emissiveIntensity: 0.35 });
+    const paper = new THREE.MeshStandardMaterial({ color: '#d92b1f', roughness: 0.5, emissive: '#ff2a10', emissiveIntensity: 0.35 });
+    paper.userData.owned = true;
     const gold = mat(GOLD, { metalness: 0.5, roughness: 0.35 }), dark = mat('#2a1f22', { roughness: 0.6 });
     rig.position.y = 0.02;
     rig.add(mesh(SPH, paper, [0, 0.25, 0], [0.17, 0.14, 0.17]));                                              // 燈籠肚子

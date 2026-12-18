@@ -515,7 +515,7 @@
     // 區域緊貼成一整片咖啡廳地板：每區是一塊不同鋪面的用餐區，沒有島、沒有縫、沒有連線
     layout: { maxApis: 6, shape: 'rect', plate: { w: 3.6, d: 3.6 }, spacing: 1.0, links: false, groundFlush: true },
     world: {
-      terrain: false, noFireflies: false, noBob: true,
+      terrain: false, noFireflies: false, noBob: true, clouds: false,
       ground: { day: '#a9784a', night: '#24180f', deepDay: '#8f6238', deepNight: '#170f09' },
       groundTex: { scale: 0.16, draw: (g) => {                                                            // 區域外面的整片木地板（灰階，乘在上面）
         g.fillStyle = '#808080'; g.fillRect(0, 0, 256, 256);

@@ -696,12 +696,14 @@
           if (over) return;
           if (left) px -= dt * 380; if (right) px += dt * 380;
           px = clamp(px, 40, W - 40);
+          const prevY = ball.y;
           ball.x += ball.vx * dt; ball.y += ball.vy * dt;
           if (ball.x < ball.r + 8) { ball.x = ball.r + 8; ball.vx *= -1; }
           if (ball.x > W - ball.r - 8) { ball.x = W - ball.r - 8; ball.vx *= -1; }
           if (ball.y < 46) { ball.y = 46; ball.vy *= -1; }
-          // 擋板
-          if (ball.vy > 0 && ball.y > H - 42 && ball.y < H - 28 && Math.abs(ball.x - px) < 44) {
+          // 擋板（掃描前一幀到目前高度，防止高球速單步穿板）
+          if (ball.vy > 0 && prevY <= H - 28 && ball.y >= H - 42 && Math.abs(ball.x - px) < 44) {
+            ball.y = H - 42;
             ball.vy = -Math.abs(ball.vy);
             ball.vx = (ball.x - px) / 44 * 230;          // 打在邊緣會斜飛
           }
@@ -857,6 +859,7 @@
       let seq = [], step = 0, showing = true, idx = 0, timer = 0, lit = -1, over = false, level = 0;
       const grow = () => { seq.push(ri(0, 3)); showing = true; idx = 0; timer = 0.35; lit = -1; step = 0; level++; };
       grow();
+      let flashT = 0;
       return {
         score: () => level - 1,
         update(dt) {
@@ -870,7 +873,7 @@
           if (type !== 'down' || showing || over) return;
           const i = POS.findIndex(([px, py]) => x > px && x < px + SZ && y > py && y < py + SZ);
           if (i < 0) return;
-          lit = i; setTimeout(() => { lit = -1; }, 140);
+          lit = i; clearTimeout(flashT); flashT = setTimeout(() => { if (!showing) lit = -1; }, 140);
           if (seq[step] === i) { step++; if (step >= seq.length) grow(); }
           else over = true;
         },
@@ -1107,8 +1110,8 @@
       root.classList.add('in-room');
       root.dataset.roomTheme = id;
       onOpen?.();
-      window.islandSound.scene(id);
-      window.islandSound.controls(radio);
+      window.islandSound?.scene(id);
+      window.islandSound?.controls(radio);
       start(i);
     }
     function setPhase(value) {
@@ -1119,7 +1122,7 @@
         last = performance.now();
         stage().focus();
         raf = requestAnimationFrame(frame);
-        window.islandSound.cue('go');
+        window.islandSound?.cue('go');
       } else if (phase !== 'over') {
         game.cancel?.();
         pause.focus();
@@ -1137,7 +1140,7 @@
       const info = game.report();
       if (info.attempts > attempts) {
         attempts = info.attempts;
-        window.islandSound.cue(s > previous ? 'hit' : 'miss');
+        window.islandSound?.cue(s > previous ? 'hit' : 'miss');
         previous = s;
         scoreEl.animate([{transform:'scale(1.4)'},{transform:'scale(1)'}],250);
       }
@@ -1150,7 +1153,7 @@
       setPhase('over');
       const md = medalOf(def,s);
       status.textContent = (md ? md.icon + md.name : '挑戰結束') + '  ·  ' + s + ' 分  ·  ' + info.summary;
-      window.islandSound.cue(md ? 'win' : 'enter');
+      window.islandSound?.cue(md ? 'win' : 'enter');
       pause.focus();
     }
     const TAGS = ['全部', ...new Set(library.map(g => g.tag))];
@@ -1182,7 +1185,7 @@
       diff = DIFFS.find(d => d.id === b.dataset.diff) || DIFFS[1];
       try { localStorage.setItem('island-game-diff', diff.id); } catch { /* 忽略 */ }
       diffsEl.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.diff === diff.id));
-      if (phase) start(GAMES.indexOf(def)); else renderMenu();
+      if (game && def) start(GAMES.indexOf(def)); else renderMenu();
     });
     tagsEl.addEventListener('click', e => {
       const b = e.target.closest('[data-tag]'); if (!b) return;
@@ -1194,11 +1197,9 @@
     let game = null, def = null, raf = 0, last = 0, open = false, savedBest = 0;
 
     function sizeCanvas() {
-      const r = canvas.getBoundingClientRect();
       const dpr = Math.min(devicePixelRatio || 1, 2);
       canvas.width = Math.round(W * dpr);
       canvas.height = Math.round(H * dpr);
-      g.setTransform(dpr * (r.width / W) ? dpr : dpr, 0, 0, dpr, 0, 0);
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
 

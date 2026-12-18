@@ -126,7 +126,10 @@ async function main() {
   // ---------- 畫質：環境光反射 ＋ 柔和光暈（手機不開光暈） ----------
   const { RoomEnvironment } = await import('three/addons/environments/RoomEnvironment.js');
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  const roomEnv = new RoomEnvironment();
+  const envTex = pmrem.fromScene(roomEnv, 0.04).texture;
+  roomEnv.dispose();
+  pmrem.dispose();
   let composer = null, bloomPass = null;
   if (!isMobile) {
     try {
@@ -202,6 +205,15 @@ async function main() {
             const bin = new Uint8Array(raw.length);
             for (let i = 0; i < raw.length; i++) bin[i] = raw.charCodeAt(i);
             const gltf = await loader.parseAsync(bin.buffer, '');
+            gltf.scene.traverse(o => {
+              if (o.geometry) o.geometry.userData.shared = true;
+              const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+              for (const m of ms) {
+                if (m.map) m.map.userData.shared = true;
+                if (m.normalMap) m.normalMap.userData.shared = true;
+                if (m.roughnessMap) m.roughnessMap.userData.shared = true;
+              }
+            });
             crewModels[k] = { scene: gltf.scene, animations: gltf.animations, clone: SkeletonUtils.clone };
           } catch (e) { console.warn(`人物模型（${k}）載入失敗：`, e); }
         }
@@ -350,15 +362,18 @@ async function main() {
   }
 
   const solidMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0 });
+  solidMat.userData.shared = true;
   const glowMat = new THREE.MeshStandardMaterial({ color: '#fff3d6', emissive: '#ffc777', emissiveIntensity: 0, roughness: 0.6 });
+  glowMat.userData.shared = true;
   // 青綠色玻璃燈帶（白天微亮、晚上很亮）
   const tealMat = new THREE.MeshStandardMaterial({ color: '#9ff5e6', emissive: '#3ff0d2', emissiveIntensity: 0.6, roughness: 0.25, metalness: 0.1 });
+  tealMat.userData.shared = true;
 
   // 場景包用的彩色發光材質（零件的 isGlow 參數：true＝暖黃、'teal'＝青綠，或下面這些名字）。亮度跟著夜色，見 applyTime
   const GLOW_COLORS = { amber: '#ffb454', orange: '#ff8a3d', pink: '#ff5fa8', blue: '#58a6ff', red: '#ff4d4d', green: '#4ade80', white: '#ffffff', violet: '#a78bfa', cyan: '#4fe3ff', yellow: '#ffe066' };
   const glowMats = {};
   const glowMatOf = name => glowMats[name] || (GLOW_COLORS[name]
-    ? (glowMats[name] = new THREE.MeshStandardMaterial({ color: GLOW_COLORS[name], emissive: GLOW_COLORS[name], emissiveIntensity: 0.6, roughness: 0.5 }))
+    ? (() => { const m = new THREE.MeshStandardMaterial({ color: GLOW_COLORS[name], emissive: GLOW_COLORS[name], emissiveIntensity: 0.6, roughness: 0.5 }); m.userData.shared = true; return (glowMats[name] = m); })()
     : glowMat);
 
   // 零件收集器：只記錄 {kind, matrix, color}，最後合併成少量 draw call
@@ -591,11 +606,15 @@ async function main() {
     return t;
   }
   const GRASS = ['#5f8f4c', '#679653', '#5a8a4a', '#6c9a56', '#628f50', '#5c8c52'];
-  const grassTex = GRASS.map((c, i) => groundTexture(3, c, mulberry32(77 + i)));
-  const paveTex = groundTexture(4, '#c9c3b8', mulberry32(91));
-  const pathTex = groundTexture(0, '#b9b1a4', mulberry32(93));
+  const grassTex = GRASS.map((c, i) => { const t = groundTexture(3, c, mulberry32(77 + i)); t.userData.shared = true; return t; });
+  const paveTex = groundTexture(4, '#c9c3b8', mulberry32(91)); paveTex.userData.shared = true;
+  const pathTex = groundTexture(0, '#b9b1a4', mulberry32(93)); pathTex.userData.shared = true;
   // 目前使用的島面貼圖（場景包可換）：top 依島的順序輪流用
   let padTex = { top: grassTex, pave: paveTex, path: pathTex };
+  function disposeCustomPadTex() {
+    const list = [...(Array.isArray(padTex.top) ? padTex.top : [padTex.top]), padTex.pave, padTex.path];
+    for (const t of list) if (t && !t.userData?.shared) t.dispose();
+  }
 
   // 狀態燈用的光暈貼圖
   const haloTex = (() => {
@@ -714,7 +733,7 @@ async function main() {
       m.flatShading, m.side, m.vertexColors, m.map && m.map.uuid, m.envMapIntensity,
       m.polygonOffset, m.polygonOffsetFactor].join('|');
     const hit = matPool.get(key);
-    if (hit) return hit;
+    if (hit) { if (hit !== m) m.dispose(); return hit; }
     matPool.set(key, m);
     m.userData.shared = true;
     return m;
@@ -832,6 +851,7 @@ async function main() {
 
   // ---------- 浮島的岩石底座：上面是六角形，往下收成不規則的岩錐 ----------
   const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, flatShading: true });
+  rockMat.userData.shared = true;
   const hexDist = (x, z) => { // 六角形（頂點朝 ±z）在這個方向的邊界距離
     const th = Math.atan2(-z, x);
     const phi = ((th % (Math.PI / 3)) + Math.PI / 3) % (Math.PI / 3);
@@ -894,6 +914,7 @@ async function main() {
         gl_FragColor = vec4(vec3(1., .93, .55) * (a * a * 1.6), a * vA * uNight);
       }`
   });
+  fireflyMat.userData.shared = true;
   function addFireflies(parent, rnd, n = 22) {
     const pos = new Float32Array(n * 3), seed = new Float32Array(n * 4);
     for (let i = 0; i < n; i++) {
@@ -913,12 +934,14 @@ async function main() {
 
   const nightSprites = [];
   function nightGlow(color, size, opacity, pos, parent, flat = false) {
-    const mat = new THREE.SpriteMaterial({ map: haloTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 });
     let o;
     if (flat) {
       o = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
         new THREE.MeshBasicMaterial({ map: haloTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 }));
-    } else o = new THREE.Sprite(mat);
+    } else {
+      const mat = new THREE.SpriteMaterial({ map: haloTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 });
+      o = new THREE.Sprite(mat);
+    }
     o.scale.set(size, flat ? 1 : size, size);
     o.position.copy(pos);
     o.renderOrder = 2;
@@ -1096,7 +1119,7 @@ async function main() {
             this.cur += (this.target - this.cur) * Math.min(1, dt * 2.5);
             if (Math.abs(this.cur - this.target) < 0.0005) this.cur = this.target;
             const low = this.info.state === 'ok' && this.target <= 0.15;
-            const ph = low ? Math.floor(time * 3) % 2 : Math.floor(time) % 2;                                                         // 低額度快閃，平常指示點每秒閃一次
+            const ph = low ? Math.floor(time * 2) % 2 : Math.floor(time * 0.5) % 2;                                                    // 低額度快閃，平常每 2 秒微閃降低 GPU 上傳
             if (this.cur !== prev || ph !== this.phase || this.dirty) { this.phase = ph; this.dirty = false; this.draw(low, ph === 1); tex.needsUpdate = true; }
           },
           dispose() { tex.dispose(); geo.dispose(); mat.dispose(); }
@@ -1107,7 +1130,18 @@ async function main() {
     }
     function rebuildTanks(list) {
       disposeScreens();
-      tanks.children.slice().forEach(o => { tanks.remove(o); o.traverse(x => { if (x.isCSS2DObject) x.element.remove(); }); });
+      const oldGlows = new Set(tankObjs.map(o => o.glow).filter(Boolean));
+      if (oldGlows.size) {
+        for (let i = nightSprites.length - 1; i >= 0; i--) if (oldGlows.has(nightSprites[i].o)) nightSprites.splice(i, 1);
+      }
+      tanks.children.slice().forEach(o => {
+        tanks.remove(o);
+        o.traverse(x => {
+          if (x.isCSS2DObject) x.element.remove();
+          if (x.geometry && !Object.values(G).includes(x.geometry) && !x.geometry.userData?.shared) x.geometry.dispose();
+          if (x.material && !x.material.userData?.shared && x.material !== solidMat && x.material !== glowMat) x.material.dispose();
+        });
+      });
       tankObjs.length = 0;
       if (HC.noTanks && HC.screens) {
         try { rebuildScreens(list); return; }
@@ -1346,9 +1380,11 @@ async function main() {
       const hqBase = new THREE.Matrix4().compose(new THREE.Vector3(0, TOP, -0.58), new THREE.Quaternion(), new THREE.Vector3(0.9, 0.9, 0.9));
       putCore(kit.put, hqBase);
       const FL = (SCN && SCN.flag) || {};
+      const flagBaseY = TOP + (FL.y ?? 1.42);
       const flag = new THREE.Mesh(G[FL.geo || 'ico'], new THREE.MeshStandardMaterial({ color: STATUS.unknown, emissive: STATUS.unknown, emissiveIntensity: 1.1, roughness: 0.2, flatShading: true }));
       flag.scale.set(...(FL.scale || [0.22, 0.34, 0.22]));
-      flag.position.set(0, TOP + (FL.y ?? 1.42), -0.58);
+      flag.position.set(0, flagBaseY, -0.58);
+      flag.userData.baseY = flagBaseY;
       isl.add(flag);
       const hqHit = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.8, 1.0), new THREE.MeshBasicMaterial({ visible: false }));
       hqHit.position.set(0, TOP + 0.9, -0.58);
@@ -1491,14 +1527,18 @@ async function main() {
     bounds.expandByVector(new THREE.Vector3(SHAPE.hx || R,0,SHAPE.hz || R));
     bounds.min.y = TOP - .65; bounds.max.y = TOP + 2.2;
     window.addSceneGarden(THREE,group,bounds,water.position.y,mulberry32(137),sceneId);
-    const arcade = window.buildArcadeCenter({T:THREE,CSS2DObject,group,pickables,bounds,top:TOP,enter:id=>games.enterRoom(id)});
+    const arcade = window.buildArcadeCenter({T:THREE,CSS2DObject,group,pickables,bounds,top:TOP,sceneId,enter:id=>games.enterRoom(id)});
     city = { group, islands, center, radius, packets, pk, links, hub, bounds, arcade };
     life.setHub(hub.group, group);          // AI 員工從能量站出發，飛到對應的系統島
     terrain.setHole(radius + 0.8);
     tuneEnv(group);
 
-    // 陰影範圍跟著城市大小
-    const sr = Math.max(10, radius + 2);
+    // 陰影範圍跟著完整場景（包含右側遊樂中心）
+    const bCenter = bounds.getCenter(new THREE.Vector3());
+    const bSize = bounds.getSize(new THREE.Vector3());
+    const sr = Math.max(12, Math.max(bSize.x, bSize.z) * 0.62 + 3, radius + 2);
+    sun.target.position.set(bCenter.x, 0, bCenter.z);
+    sun.target.updateMatrixWorld();
     Object.assign(sun.shadow.camera, { left: -sr, right: sr, top: sr, bottom: -sr });
     sun.shadow.camera.updateProjectionMatrix();
     waterU.uCenter.value.set(0, 0);
@@ -1579,7 +1619,8 @@ async function main() {
       const refit = !camInit || (!selected && !flight && Math.abs(camera.position.distanceTo(controls.target)-overviewDistance)<.05);
       buildCity(list);
       if (refit) { overview(true); camInit = true; }
-      selected = keepSel && city.islands.has(keepSel.sys) ? keepSel : null;
+      const keepValid = keepSel && (keepSel.type === 'hub' || keepSel.type === 'agent' || city.islands.has(keepSel.sys));
+      selected = keepValid ? keepSel : null;
     }
     applyStatus(list);
     if (!list.length) showEmpty(); else hideEmpty();
@@ -1711,7 +1752,11 @@ async function main() {
       busy=true;msg.textContent='傳送中…';
       const lock=on=>form.querySelectorAll('input,button').forEach(el=>el.disabled=on);
       lock(true);
-      if(agentsMeta.demo){msg.textContent='示範完成，未傳送到 AI。';return;}
+      if(agentsMeta.demo){
+        msg.textContent='示範完成，未傳送到 AI（2 秒後可重新測試）。';
+        setTimeout(()=>{busy=false;lock(false);msg.textContent='';},2000);
+        return;
+      }
       try {
         const r=await fetch('/api/agent-answer',{method:'POST',
           headers:{'content-type':'application/json','x-widget-action':'answer'},
@@ -2052,7 +2097,8 @@ async function main() {
     sceneId = SCN ? SCN.id || id : 'island';
     try { localStorage.setItem('island-scene', sceneId); } catch { /* 忽略 */ }
     const W = (SCN && SCN.world) || {};
-    // 島面貼圖
+    // 島面貼圖（釋放舊場景自訂貼圖）
+    disposeCustomPadTex();
     padTex = { top: grassTex, pave: paveTex, path: pathTex };
     const T = SCN && SCN.pad && SCN.pad.tex;
     if (T) {
@@ -2107,7 +2153,7 @@ async function main() {
     studioLink.style.display = id === 'office' ? 'inline-block' : 'none';
     const sb = wrap.querySelector('button[data-act="scene"]');
     if (sb) { sb.lastElementChild.textContent = (SCN && SCN.name || '浮島') + ' ▾'; sb.firstElementChild.textContent = SCN && SCN.icon || '🏝️'; }
-    window.islandSound.scene(sceneId);
+    window.islandSound?.scene(sceneId);
     applyTime();
     if (rebuild) { structureKey = '__scene__'; update(data); overview(true); }
     dirty = true;
@@ -2133,7 +2179,7 @@ async function main() {
 
   function openDirectory() {
     for (const b of lists[0].children) b.classList.toggle('active', b.dataset.destination === sceneId);
-    window.islandSound.controls(directory.querySelector('.radio'));
+    window.islandSound?.controls(directory.querySelector('.radio'));
     directory.showModal();
   }
 
@@ -2142,7 +2188,7 @@ async function main() {
     const b = e.target.closest('button'); if (!b) return;
     const act = b.dataset.act;
     if (act === 'scene') openDirectory();
-    if (act === 'next') window.islandSound.next();
+    if (act === 'next') window.islandSound?.next();
     if (act === 'center' && city?.arcade.anchors.length) {
       const area = new THREE.Box3().setFromPoints(city.arcade.anchors);
       area.expandByVector(new THREE.Vector3(2.2,1.3,2.3));
@@ -2227,7 +2273,7 @@ async function main() {
   for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart']) wrap.addEventListener(ev, () => { lastActive = performance.now(); }, { passive: true });
 
   // ---------- 尺寸 ----------
-  let dirty = true;
+  let dirty = true, labelsDirty = true;
   function resize() {
     const w = stage.clientWidth, h = stage.clientHeight;
     if (!w || !h) return;
@@ -2246,6 +2292,7 @@ async function main() {
     if (refit) overview(true);
     camera.updateProjectionMatrix();
     fireflyU.uScale.value = h * renderer.getPixelRatio() * 1.2;   // 光點大小跟著算圖解析度走
+    labelsDirty = true;
     dirty = true;
   }
   new ResizeObserver(resize).observe(stage);
@@ -2351,26 +2398,81 @@ async function main() {
   // 每量一次就逼瀏覽器重算一次版面（layout thrashing）。
   // 改成先一次把尺寸全部量完，再純用數字判斷，最後才一次寫回 class。
   // Keep urgent prompts readable without scaling up every overlapping badge.
-  function arrangeBadges() {
-    if (stage.classList.contains('distant')) return;
-    const nodes = [...stage.querySelectorAll('.isl-bot, .isl-bot-say.show')];
+  function arrangeBadges(pillRects) {
+    const distant = stage.classList.contains('distant');
+    const allNodes = [...stage.querySelectorAll('.isl-bot, .isl-bot-say')];
+    for (const el of allNodes) {
+      if (distant && !el.matches('.isl-bot.waiting:not(.gone)')) {
+        if (el._shiftX || el._shiftY) { el._shiftX = 0; el._shiftY = 0; el.style.translate = ''; }
+        if (el.style.visibility === 'hidden') el.style.visibility = '';
+      }
+    }
+    const nodes = [...stage.querySelectorAll(distant ? '.isl-bot.waiting:not(.gone)' : '.isl-bot:not(.gone), .isl-bot-say.show')];
     if (!nodes.length) return;
     const area = stage.getBoundingClientRect();
-    const boxes = [];
+    const toBox = r => ({ left: r.left - area.left, right: r.right - area.left, top: r.top - area.top, bottom: r.bottom - area.top });
+    const pillBoxes = pillRects.filter(({ r }) => r.width > 0 && r.height > 0).map(({ r }) => toBox(r));
+    const uiBoxes = [...stage.querySelectorAll('.local-time, .isl-zoom, .arcade-sign')]
+      .map(el => el.getBoundingClientRect())
+      .filter(r => r.width > 0 && r.height > 0)
+      .map(toBox);
+    const boxes = [...pillBoxes, ...uiBoxes];
+    const hits = (list, l, t, w, h, pad = 4) => list.some(b => l < b.right + pad && l + w + pad > b.left && t < b.bottom + pad && t + h + pad > b.top);
     const badges = nodes.map(el => {
       const r = el.getBoundingClientRect();
-      return { el, x: r.left - area.left - (el._shiftX || 0), y: r.top - area.top - (el._shiftY || 0),
-        w: r.width, h: r.height, priority: el.matches('.waiting') ? 0 : el.matches('.isl-bot-say') ? 1 : 2 };
-    }).sort((a,b) => a.priority - b.priority);
-    for (const {el,x,y,w,h} of badges) {
+      return {
+        el, x: r.left - area.left - (el._shiftX || 0), y: r.top - area.top - (el._shiftY || 0),
+        w: r.width, h: r.height, urgent: el.matches('.waiting'),
+        priority: el.matches('.waiting') ? 0 : el.matches('.isl-bot-say') ? 1 : 2
+      };
+    }).sort((a, b) => a.priority - b.priority || a.x - b.x || a.y - b.y);
+    for (const { el, x, y, w, h, urgent } of badges) {
       let dx = 0, dy = 0, placed = false;
-      if (w && h && x+w>0 && x<area.width && y+h>0 && y<area.height) {
-        const left = Math.max(3, Math.min(x, area.width - w - 4));
-        for (const offset of [0, -h-5, h+5, -2*h-10, 2*h+10]) {
-          const top = Math.max(3, Math.min(y+offset, area.height-h-4));
-          if (boxes.some(b => left < b.right+4 && left+w+4 > b.left && top < b.bottom+4 && top+h+4 > b.top)) continue;
-          boxes.push({left,top,right:left+w,bottom:top+h});
-          dx = Math.round(left-x); dy = Math.round(top-y); placed = true; break;
+      if (w && h && area.width > w + 6 && area.height > h + 6) {
+        const minL = 4, maxL = Math.max(4, area.width - w - 4);
+        const minT = 4, maxT = Math.max(4, area.height - h - 4);
+        const clampL = v => Math.max(minL, Math.min(v, maxL));
+        const clampT = v => Math.max(minT, Math.min(v, maxT));
+        const baseL = clampL(x), baseT = clampT(y);
+        const stepX = Math.max(w + 6, 48), stepY = h + 6;
+        const candX = [baseL, clampL(baseL - stepX), clampL(baseL + stepX), clampL(baseL - stepX * 0.5), clampL(baseL + stepX * 0.5), minL, maxL];
+        const candY = [0, stepY, -stepY, 2 * stepY, -2 * stepY, 3 * stepY, -3 * stepY];
+        outer: for (const oy of candY) {
+          const top = clampT(baseT + oy);
+          for (const left of candX) {
+            if (!hits(boxes, left, top, w, h, 4)) {
+              boxes.push({ left, top, right: left + w, bottom: top + h });
+              dx = Math.round(left - x); dy = Math.round(top - y); placed = true;
+              break outer;
+            }
+          }
+        }
+        // 若窄螢幕有多筆緊急等待提示，再掃描安全邊帶，絕不輕易隱藏等待回覆按鈕
+        if (!placed && urgent) {
+          const rows = [maxT, maxT - stepY, minT, minT + stepY, clampT(area.height * 0.72), clampT(area.height * 0.25)];
+          scan: for (const top of rows) {
+            for (let left = minL; left <= maxL; left += Math.max(24, Math.floor((maxL - minL) / 6) || 24)) {
+              const l = clampL(left);
+              if (!hits(boxes, l, top, w, h, 2)) {
+                boxes.push({ left: l, top, right: l + w, bottom: top + h });
+                dx = Math.round(l - x); dy = Math.round(top - y); placed = true;
+                break scan;
+              }
+            }
+          }
+          // 最後退路：避開系統標籤（pillBoxes）優先顯示
+          if (!placed) {
+            for (const top of [maxT, minT, maxT - stepY]) {
+              for (const left of [minL, clampL((minL + maxL) / 2), maxL]) {
+                if (!hits(pillBoxes, left, top, w, h, 2)) {
+                  boxes.push({ left, top, right: left + w, bottom: top + h });
+                  dx = Math.round(left - x); dy = Math.round(top - y); placed = true;
+                  break;
+                }
+              }
+              if (placed) break;
+            }
+          }
         }
       }
       el._shiftX = dx; el._shiftY = dy;
@@ -2379,29 +2481,28 @@ async function main() {
     }
   }
   function declutter() {
-    arrangeBadges();
     if (!city) return;
     const pills = [...city.islands.values()].map(i => i.el).filter(el => el.isConnected)
       .sort((a, b) => (b.classList.contains('sel') - a.classList.contains('sel')));
-    if (!pills.length) return;
-
-    // 讀取階段：量兩種狀態的寬度各一次就好（同一種 class 的寬度都一樣）
-    const rects = pills.map(el => ({ el, compact: el.classList.contains('compact'), r: el.getBoundingClientRect() }));
-    const sample = rects[0];
-    const fullW = sample.compact ? null : sample.r.width;
-    const compactW = sample.compact ? sample.r.width : null;
+    // 讀取階段：各自快取展開與精簡寬度，避免長短名稱互相誤判
+    const rects = pills.map(el => {
+      const compact = el.classList.contains('compact');
+      const r = el.getBoundingClientRect();
+      if (r.width > 0) { if (compact) el._compactW = r.width; else el._fullW = r.width; }
+      return { el, compact, r };
+    });
 
     // 計算階段：完全不碰 DOM
     const boxes = [];
     const want = [];
+    let changed = false;
     for (const { el, compact, r } of rects) {
-      // 先用「展開」的寬度估一次；寬度未知時沿用目前量到的
-      const w = compact ? (fullW ?? r.width * 2.2) : r.width;
+      const w = compact ? (el._fullW ?? r.width * 2.15) : r.width;
       const box = { left: r.left, right: r.left + w, top: r.top, bottom: r.bottom };
       const hit = boxes.some(b => !(box.right + 8 < b.left || box.left - 8 > b.right
         || box.bottom + 4 < b.top || box.top - 4 > b.bottom));
       if (hit) {
-        const cw = compact ? r.width : (compactW ?? r.width * 0.45);
+        const cw = compact ? r.width : (el._compactW ?? r.width * 0.45);
         boxes.push({ left: r.left, right: r.left + cw, top: r.top, bottom: r.bottom });
       } else {
         boxes.push(box);
@@ -2409,10 +2510,12 @@ async function main() {
       want.push([el, hit]);
     }
 
-    // 寫入階段：只在狀態真的改變時動 class
+    // 寫入階段：先更新系統標籤 compact 狀態，再依最新位置做等待提示避讓
     for (const [el, compact] of want) {
-      if (el.classList.contains('compact') !== compact) el.classList.toggle('compact', compact);
+      if (el.classList.contains('compact') !== compact) { el.classList.toggle('compact', compact); changed = true; }
     }
+    const finalRects = changed ? pills.map(el => ({ el, compact: el.classList.contains('compact'), r: el.getBoundingClientRect() })) : rects;
+    arrangeBadges(finalRects);
   }
 
   // ---------- 動畫迴圈 ----------
@@ -2435,7 +2538,7 @@ async function main() {
     rafCount++;
     // 沒人操作、沒有鏡頭動畫、沒選取任何東西時降低更新頻率（動畫時間仍照實際經過的時間推進）：
     // 閒置 4 秒 → 每 2 幀畫一次（約 30fps）；閒置 20 秒或視窗沒有焦點 → 每 4 幀畫一次（約 15fps）
-    if (tickId && !flight && !selected && !perfOn) {
+    if (frame > 0 && tickId && !flight && !selected && !perfOn) {
       const idle = performance.now() - lastActive;
       const stride = (idle > 20000 || !document.hasFocus()) ? 4 : idle > 4000 ? 2 : 1;
       if (rafCount % stride) return;
@@ -2460,7 +2563,7 @@ async function main() {
     if (!flight && selected && (selected.type === 'crew' || selected.type === 'agent') && moving) {
       const p = life.focusPos(selected);
       if (p) {
-        if (!card.hidden && innerWidth > 800) p.x -= cardShift(new THREE.Vector3(1.3, 1.8, 2.5));
+        if (!card.hidden && innerWidth > 800) p.x -= cardShift(new THREE.Vector3(1.6, 1.9, 2.6));
         const d = p.sub(controls.target).multiplyScalar(Math.min(1, dt * 3));
         controls.target.add(d); camera.position.add(d);
       }
@@ -2514,7 +2617,7 @@ async function main() {
       for (const isl of city.islands.values()) {
         isl.group.position.y = bob ? Math.sin(time * 0.55 + isl.phase) * 0.06 : 0;
         isl.flag.rotation.y = time * 0.9 + isl.idx;
-        isl.flag.position.y = TOP + 1.42 + Math.sin(time * 1.6 + isl.idx) * 0.04;
+        isl.flag.position.y = (isl.flag.userData.baseY ?? (TOP + 1.42)) + Math.sin(time * 1.6 + isl.idx) * 0.04;
         for (const a of isl.apis.values()) {
           const ph = time + a.phase;
           let inten = 1.2, hs = 0.4;
@@ -2530,6 +2633,7 @@ async function main() {
           a.halo.scale.setScalar(hs);
         }
       }
+      dirty = true;
     }
     if(city && showPackets && (moving || dirty)){
       const step=moving?dt:0;
@@ -2579,8 +2683,10 @@ async function main() {
     if (!reduceMotion.matches) city?.arcade.tick(performance.now()*.00065);
     if (composer && bloomPass && bloomPass.enabled) composer.render(); else renderer.render(scene, camera);
     labelRenderer.render(scene, camera);
+    if (frame === 0) loading.classList.add('hide');
     autoQuality(rafCount);
-    if (++frame % 10 === 0) declutter();
+    frame++;
+    if (labelsDirty || frame % 10 === 0) { declutter(); labelsDirty = false; }
     if (perfOn && frame % 15 === 0) drawPerf();
   }
 
@@ -2590,7 +2696,7 @@ async function main() {
     ? window.createIslandGames({
       wrap, THREE,     // 3D 街機遊戲需要 THREE（見 games3d.js）
       onOpen: () => { gamesOpen = true; document.body.classList.add('playing-room'); wrap.querySelector('[data-act="games"]').classList.add('on'); },
-      onClose: () => { window.islandSound.scene(sceneId); gamesOpen = false; document.body.classList.remove('playing-room'); scheduleScene(); wrap.querySelector('[data-act="games"]').classList.remove('on'); dirty = true; }
+      onClose: () => { window.islandSound?.scene(sceneId); gamesOpen = false; document.body.classList.remove('playing-room'); scheduleScene(); wrap.querySelector('[data-act="games"]').classList.remove('on'); dirty = true; }
     })
     : null;
 
@@ -2617,10 +2723,11 @@ async function main() {
     const list = Array.isArray(agentsMeta.agents) ? agentsMeta.agents : [];
     for(const id of forms.keys())if(!list.some(a=>a.decision?.id===id))forms.delete(id);
     life.setAgents(list);
+    labelsDirty = true;
     const busy = list.filter(a => a.state !== 'idle').length, waiting = list.filter(a => a.state === 'waiting').length;
     agentChip.innerHTML = list.length
-      ? `<span>🤖</span>AI 員工 <b>${list.length}</b>${busy ? ` · ${busy} 位工作中` : ''}${waiting ? ` · <em>🖐️ ${waiting} 位等你回應</em>` : ''}`
-      : '<span>🤖</span>目前沒有 AI 在工作';
+      ? `AI 員工 <b>${list.length}</b>${busy ? ` · ${busy} 位工作中` : ''}${waiting ? ` · <em>${waiting} 位等你回應</em>` : ''}`
+      : '目前沒有 AI 在工作';
     agentChip.classList.toggle('waiting', waiting > 0);
     if (selected && (selected.type === 'agent' || selected.type === 'hub' || selected.type === 'island')) refreshSelectionUI();
     dirty = true;
@@ -2630,7 +2737,6 @@ async function main() {
   overview(true);
   camInit = true;
   tick();
-  loading.classList.add('hide');
 }
 
 })();

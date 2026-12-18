@@ -40,7 +40,7 @@ module.exports = function createQuestions({port, now=Date.now, ttl=90000}) {
   async function handle(req,res){
     const fail=n=>{res.writeHead(n);res.end();};
     if(req.method!=='POST'||req.headers.origin!=='http://127.0.0.1:'+port ||
-       req.headers['x-widget-action']!=='answer'||req.headers['content-type']!=='application/json')return fail(403);
+       req.headers['x-widget-action']!=='answer'||!/^application\/json(?:\s*;|$)/i.test(String(req.headers['content-type']||'')))return fail(403);
     try {
       const chunks=[];let size=0;
       for await(const c of req){if((size+=c.length)>8192)return fail(413);chunks.push(c);}

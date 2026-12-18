@@ -1295,6 +1295,8 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     c.tagEl.style.setProperty('--rc', ROLE_COLOR[role]);
     c.nextSay = 0;                 // 換了職務，讓他馬上講新身分的台詞
     persist(sys);
+    if (c.model) buildVisual(c);
+    if (c.umbrella) { WL.applyUmbrellas([c], false, makeUmbrella); WL.applyUmbrellas([c], true, makeUmbrella); }
     refreshName(c);
     return true;
   }
@@ -1552,6 +1554,11 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     const i = botPickables.indexOf(b.hit); if (i >= 0) botPickables.splice(i, 1);
     b.ringMat.dispose();
     try { b.beamMat.dispose(); b.bangMat.dispose(); b.beacon.children[0].geometry.dispose(); } catch (e) { /* 信標資源（驚嘆號貼圖是共用的，不釋放） */ }
+    if (b.custom && b.custom.body) {
+      b.custom.body.traverse(o => {
+        if (o.material && o.material.userData?.owned) o.material.dispose();
+      });
+    }
     if (b.worker) releaseDuty(b.worker);
     bots.delete(b.id);
   }
@@ -1709,11 +1716,12 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
       // 每種狀態一個顏色：工作中綠、思考中靛藍、等你批准琥珀、等你回答粉紅、休息灰
       const answer = a.state === 'waiting' && a.wait === 'answer';
       const stKey = b.leaving ? 'gone' : a.state === 'waiting' ? (answer ? 'answer' : 'waiting') : a.state === 'idle' ? 'idle' : a.state === 'thinking' ? 'thinking' : 'busy';
-      const stTxt = { waiting: '🖐️ 等你批准', answer: '🙋 等你回答', thinking: '💭 思考中', busy: '⚙️ 工作中', idle: '💤 休息中', gone: '👋 下班' }[stKey];
-      if(a.decision)stTxt.answer='🙋 點我回答';
+      const stMap = { waiting: '🖐️ 等你批准', answer: '🙋 等你回答', thinking: '💭 思考中', busy: '⚙️ 工作中', idle: '💤 休息中', gone: '👋 下班' };
+      const stTxt = stKey === 'answer' && a.decision ? '🙋 點我回答' : stMap[stKey];
       const html = `<span class="st ${stKey}">${stTxt}</span><span class="ic">${icon}</span><span class="pj">${escapeHTML(a.project)}</span>${dist < 26 || isWait ? `<small>${escapeHTML(text)}${duty ? ` · ${duty[0]} ${escapeHTML(b.worker.name)} 代表上場` : ''}</small>` : ''}`;
       if (b.labelHtml !== html) { b.label.innerHTML = html; b.labelHtml = html; }
-      b.label.className = 'isl-bot ' + (a.state || '') + (answer ? ' answer' : '') + (b.leaving ? ' gone' : '');
+      const nextCls = 'isl-bot ' + (b.leaving ? 'gone' : (a.state || '') + (answer ? ' answer' : ''));
+      if (b.label.className !== nextCls) b.label.className = nextCls;
       b.labelObj.visible = b.root.visible && (isWait || dist < 90);
       if (b.beacon.visible !== isWait) b.beacon.visible = isWait;
       if (b.hand) {                                    // 等你回應：舉手揮動（場景機器人自己會舉手的就不另外加）

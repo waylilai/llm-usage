@@ -66,11 +66,13 @@ window.addOfficeGarden = function(T,root,bounds,y,rand) {
     g.fillStyle=mask;g.fillRect(-span/2,-span/2,span,span);g.rotate(Math.PI/2);
   }
   const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;
-  const base=new T.Mesh(new T.PlaneGeometry(span,span),new T.MeshBasicMaterial({map,transparent:true,depthWrite:false}));
+  const base=new T.Mesh(new T.PlaneGeometry(span,span),new T.MeshLambertMaterial({map,transparent:true,depthWrite:false}));
   base.rotation.x=-Math.PI/2;base.position.set(center.x,y+.012,center.z);
+  base.receiveShadow=true;
   root.add(base);
   function plant(items,geometry,lit=false){
     const instances=new T.InstancedMesh(geometry,lit?new T.MeshBasicMaterial():new T.MeshLambertMaterial(),items.length);
+    instances.receiveShadow=!lit;
     const m=new T.Matrix4();
     items.forEach(([x,h,z,a,b,c,col],i)=>{
       m.makeScale(a,b,c).setPosition(center.x+x,y+h,center.z+z);
@@ -295,9 +297,10 @@ window.addSceneGarden = function(T,root,bounds,y,rand,id) {
   }
   const map=new T.CanvasTexture(canvas);
   map.colorSpace=T.SRGBColorSpace;
-  const surface=new T.Mesh(new T.PlaneGeometry(span,span),new T.MeshBasicMaterial({map,transparent:true,depthWrite:false}));
+  const surface=new T.Mesh(new T.PlaneGeometry(span,span),new T.MeshLambertMaterial({map,transparent:true,depthWrite:false}));
   surface.rotation.x=-pi/2;
   surface.position.set(center.x,y+.012,center.z);
+  surface.receiveShadow=true;
   root.add(surface);
   const shapes={
     box:()=>new T.BoxGeometry(),
@@ -311,6 +314,7 @@ window.addSceneGarden = function(T,root,bounds,y,rand,id) {
   for(const [kind,items] of Object.entries(batches)){
     const mat=kind==='lamp'?new T.MeshBasicMaterial():new T.MeshLambertMaterial();
     const mesh=new T.InstancedMesh(shapes[kind](),mat,items.length);
+    mesh.receiveShadow=kind!=='lamp';
     items.forEach(([x,z,h,a,b,c,col,rx,ry,rz],i)=>{
       tmp.position.set(center.x+x,y+h,center.z+z);
       tmp.scale.set(a,b,c);tmp.rotation.set(rx,ry,rz);tmp.updateMatrix();

@@ -7,7 +7,15 @@
   const C = window.UsageCommon;
   const $ = s => document.querySelector(s);
   const box = $('#apiList');
-  let data = [];
+  let data = [], all = [], activeIds = null, filterKey = '';
+  window.addEventListener('monitor-filter', e => {
+    const key = JSON.stringify(e.detail);
+    if (key === filterKey && activeIds !== null) return;
+    filterKey = key;
+    activeIds = new Set(e.detail);
+    data = all.filter(m => activeIds.has(m.id));
+    render();
+  });
   let mode = 'demo';
 
   const LEVEL = {
@@ -20,12 +28,6 @@
   const ORDER = { red: 0, yellow: 1, green: 2, unknown: 3, paused: 4 };
   const sysOf = m => m.system || '未分類';
 
-  const ago = t => {
-    if (!t) return '—';
-    const s = Math.max(0, Math.round((Date.now() - t) / 1000));
-    return s < 60 ? `${s} 秒前` : s < 3600 ? `${Math.round(s / 60)} 分鐘前` : `${Math.round(s / 3600)} 小時前`;
-  };
-
   const CAP = 6;   // 每座島最多畫 6 支 API（和 3D 島一致）；超過的仍在監控
 
   // 島卡片裡的一列 API（class 也帶 api-card，儀表板的篩選才找得到）
@@ -33,7 +35,7 @@
     const lv = LEVEL[m.level] || LEVEL.unknown;
     const showErr = m.last && !m.last.ok;
     return `
-      <div class="api-card api-row ${lv.cls}" data-id="${m.id}" title="${C.esc(m.method)} · ${C.esc(m.host)}　🟡 ≥ ${m.yellowFrom} 次　🔴 > ${m.redAbove} 次">
+      <div class="api-card api-row ${lv.cls}" data-id="${C.esc(m.id)}" title="${C.esc(m.method)} · ${C.esc(m.host)} · 注意 ≥ ${m.yellowFrom} 次 · 異常 > ${m.redAbove} 次">
         <span class="api-light"><i></i></span>
         <span class="api-name"><b>${C.esc(m.name)}</b>${showErr ? `<small class="err">${C.esc(m.last.err)}</small>` : `<small>${C.esc(m.method)} · ${C.esc(m.host)}</small>`}</span>
         <span class="api-row-stat">${m.fails ?? 0} 異常<br><em>成功率 ${m.uptime != null ? m.uptime + '%' : '—'}</em></span>
@@ -49,9 +51,13 @@
     $('#sideCount').innerHTML = data.length
       ? `<span class="c g">${n('green')}</span><span class="c y">${n('yellow')}</span><span class="c r">${n('red')}</span>`
       : '';
+    if (all.length && !data.length) {
+      box.innerHTML = '<div class="api-empty">沒有符合的監控</div>';
+      return;
+    }
     if (!data.length) {
       box.innerHTML = `<div class="api-empty">${mode === 'server'
-        ? '還沒有監控項目。<br>在桌面小工具按 🩺 逐一新增，並填上「系統別」來分組。'
+        ? '還沒有監控項目。<br>請從「偏好設定」開啟 API 監控設定。'
         : '開著桌面程式時，從 127.0.0.1:3939 開啟就會顯示即時燈號。'}</div>`;
       return;
     }
@@ -62,10 +68,10 @@
       return { name, list, level: worst(list) };
     }).sort((a, b) => (ORDER[a.level] ?? 5) - (ORDER[b.level] ?? 5));
 
-    box.innerHTML = (mode === 'demo' ? '<div class="api-demo">示範資料</div>' : '') + '<div class="isle-grid">' + systems.map(s => {
+    box.innerHTML = '<div class="isle-grid">' + systems.map(s => {
       const cls = (LEVEL[s.level] || LEVEL.unknown).cls;
-      const raw = data.filter(m => sysOf(m) === s.name);                 // 依原本順序：前 6 支就是島上畫出來的那幾支
-      const shown = raw.slice(0, CAP), hidden = raw.length - shown.length;
+      const raw = all.filter(m => sysOf(m) === s.name);
+      const shown = s.list, hidden = Math.max(0, raw.length - CAP);
       const ups = s.list.filter(m => m.uptime != null).map(m => m.uptime);
       const up = ups.length ? Math.round(ups.reduce((x, y) => x + y, 0) / ups.length * 10) / 10 + '%' : '—';
       const p95 = Math.max(0, ...s.list.map(m => m.p95Ms || 0));
@@ -87,12 +93,12 @@
         </span>
         <div class="isle-rows">${shown.map(row).join('')}</div>
         ${hidden > 0 ? `<div class="isle-more">+${hidden} 支未畫在島上，仍在監控</div>` : ''}
-        <button class="api-goto" data-system="${C.esc(s.name)}" title="在 3D 監控島上看這個系統">🏝️ 看島</button>
+        <button class="api-goto" data-system="${C.esc(s.name)}" title="在 3D 監控島上看這個系統">定位場景 ↗</button>
       </article>`;
     }).join('') + '</div>';
   }
 
-  // 「看島」→ 捲到下方 3D 監控島並選取那座島
+  // 定位到對應的 3D 場景
   box.addEventListener('click', e => {
     const b = e.target.closest('.api-goto');
     if (!b) return;
@@ -100,20 +106,17 @@
     window.dispatchEvent(new CustomEvent('island-focus', { detail: b.dataset.system }));
   });
 
-  // 「幾秒前」每 5 秒更新
-  setInterval(() => {
-    if (document.hidden) return;
-    box.querySelectorAll('[data-ago]').forEach(el => {
-      el.textContent = ago(Number(el.dataset.ago) || null);
-    });
-  }, 5000);
-
   C.connectMonitors((list, m) => {
     mode = m;
     const raw = Array.isArray(list) ? list : [];
-    data = C.settleLevels(raw);            // 這裡的燈號用「恢復後」的：API 連續成功 2 次就回到綠燈，不用等 1 小時
-    render();
+    all = C.settleLevels(raw);            // 這裡的燈號用「恢復後」的：API 達到設定的連續成功次數就回到綠燈，不用等 1 小時
+    filterKey = '';
     window.__monitorsData = { list: raw, mode };   // 事件給 dashboard（要看 1 小時燈號）和 3D 島（自己再套同一個判斷）用原始資料
     window.dispatchEvent(new CustomEvent('monitors-data', { detail: window.__monitorsData }));
+    // 若 dashboard 尚未同步套用篩選，保留目前篩選結果或全部顯示，避免每 15 秒閃現未篩選列表
+    if (filterKey === '') {
+      data = activeIds ? all.filter(x => activeIds.has(x.id)) : all;
+      render();
+    }
   });
 })();

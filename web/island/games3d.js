@@ -67,7 +67,7 @@
     if (!host.ok) { drop(); return { ok: false, error: host.error }; }
     let game;
     try {
-      host.setSize(W,H,Math.max(1.6,window.devicePixelRatio||1));
+      host.setSize(W, H, Math.min(2, window.devicePixelRatio || 1));
       game = def.create(DF, host);
     }
     catch (e) { host.dispose(); drop(); return { ok: false, error: e }; }

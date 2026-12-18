@@ -5,30 +5,46 @@ module.exports = function createDock({ window: win, screen, bounds, collapsed = 
   // 收合時光靠最小＝最大尺寸就已經鎖死大小，所以 Windows 上不再動這個屬性。
   styleResizable = process.platform !== 'win32', trace = () => {},
   timers = { setTimeout, clearTimeout } }) {
-  let expanded = { ...bounds }, manualEdge = !!collapsed, edge = !!collapsed, small = false, side = 'right';
+  let expanded = sanitizeBounds(bounds), manualEdge = !!collapsed, edge = !!collapsed, small = false, side = 'right';
   let hideTimer, alertTimer, alertUntil = 0, alertTitle = '', hovering = false, applying = false, applyingUntil = 0, disposed = false;
-  const areaFor = b => screen.getDisplayMatching(b).workArea;
-  const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, Math.max(lo, hi)));
-  function fit(b) {
-    const a = areaFor(b), width = Math.min(360, a.width), height = Math.min(Math.max(420, b.height), a.height);
-    return { x: clamp(b.x, a.x, a.x + a.width - width), y: clamp(b.y, a.y, a.y + a.height - height), width, height };
+  function sanitizeBounds(b) {
+    const o = b && typeof b === 'object' ? b : {};
+    const n = (v, d) => Number.isFinite(Number(v)) ? Math.round(Number(v)) : d;
+    return { x: n(o.x, 0), y: n(o.y, 0), width: Math.max(48, n(o.width, 360)), height: Math.max(176, n(o.height, 650)) };
   }
-  function state() { return { collapsed: small, edge, side, alertTitle, alertUntil, top: win.isAlwaysOnTop() }; }
-  function save() { persist({ ...expanded, top: win.isAlwaysOnTop(), collapsed: manualEdge }); }
+  const areaFor = b => screen.getDisplayMatching(sanitizeBounds(b)).workArea;
+  const clamp = (v, lo, hi) => Math.round(Math.max(lo, Math.min(v, Math.max(lo, hi))));
+  function fit(b) {
+    const s = sanitizeBounds(b);
+    const a = areaFor(s), width = Math.round(Math.min(360, a.width)), height = Math.round(Math.min(Math.max(420, s.height), a.height));
+    return { x: clamp(s.x, a.x, a.x + a.width - width), y: clamp(s.y, a.y, a.y + a.height - height), width, height };
+  }
+  function state() { return { collapsed: small, edge, side, alertTitle, alertUntil, top: !disposed && !win.isDestroyed() ? win.isAlwaysOnTop() : false }; }
+  function save() {
+    if (disposed || win.isDestroyed()) return;
+    persist({ ...expanded, top: win.isAlwaysOnTop(), collapsed: manualEdge });
+  }
   function apply(collapse) {
     if (disposed || win.isDestroyed()) return;
     expanded = fit(expanded);
-    const a = areaFor(expanded), width = Math.min(48, a.width), height = Math.min(176, a.height);
+    const a = areaFor(expanded), width = Math.round(Math.min(48, a.width)), height = Math.round(Math.min(176, a.height));
     side = expanded.x + expanded.width / 2 < a.x + a.width / 2 ? 'left' : 'right';
-    if (edge) expanded.x = side === 'left' ? a.x : a.x + a.width - expanded.width;
+    if (edge) expanded.x = Math.round(side === 'left' ? a.x : a.x + a.width - expanded.width);
     small = !!collapse; applying = true;
     const before = win.getBounds();
+    const target = small
+      ? { x: Math.round(side === 'left' ? a.x : a.x + a.width - width), y: clamp(expanded.y, a.y, a.y + a.height - height), width, height }
+      : { ...expanded };
     try {
       win.setMaximumSize(Math.max(10000, a.width), Math.max(10000, a.height));
-      win.setMinimumSize(small ? width : expanded.width, small ? height : Math.min(420, a.height));
+      win.setMinimumSize(small ? width : expanded.width, small ? height : Math.round(Math.min(420, a.height)));
       win.setMaximumSize(small ? width : expanded.width, small ? height : Math.max(10000, a.height));
       if (styleResizable) win.setResizable(!small);
-      win.setBounds(small ? { x: side === 'left' ? a.x : a.x + a.width - width, y: clamp(expanded.y, a.y, a.y + a.height - height), width, height } : expanded);
+      win.setBounds(target);
+      const mid = win.getBounds();
+      if (Math.abs(mid.x - target.x) > 2 || Math.abs(mid.y - target.y) > 2 || Math.abs(mid.width - target.width) > 2 || Math.abs(mid.height - target.height) > 2) {
+        win.setBounds(target);
+      }
     } finally { applying = false; applyingUntil = Date.now() + 400; }
     const after = win.getBounds(), want = small ? 'collapsed' : 'expanded';
     trace('apply', { want, before, after, expanded, area: a, scale: screen.getDisplayMatching(after).scaleFactor });
@@ -62,18 +78,31 @@ module.exports = function createDock({ window: win, screen, bounds, collapsed = 
     if (!disposed && !win.isDestroyed()) trace('bounds-event', { b: win.getBounds(), applying, ignored: applying || Date.now() < applyingUntil, small });
     if (disposed || applying || Date.now() < applyingUntil || win.isDestroyed()) return;
     const b = win.getBounds();
-    if (small) { const a = areaFor(b); expanded = fit({ ...expanded, x: b.x + b.width / 2 < a.x + a.width / 2 ? a.x : a.x + a.width - expanded.width, y: b.y }); }
-    else expanded = fit(b);
+    if (small) {
+      const a = areaFor(b);
+      expanded = fit({ ...expanded, x: b.x + b.width / 2 < a.x + a.width / 2 ? a.x : a.x + a.width - expanded.width, y: b.y });
+      save();
+      apply(true);
+      return;
+    }
+    expanded = fit(b);
     save();
   }
   function reveal(title) {
-    if (!edge || !win.isVisible() || disposed) return;
+    if (!edge || disposed || win.isDestroyed() || !win.isVisible()) return;
     alertTitle = String(title).slice(0, 100); alertUntil = Date.now() + 12000;
     cancelHide(); timers.clearTimeout(alertTimer); apply(false);
     alertTimer = timers.setTimeout(() => { alertUntil = 0; alertTitle = ''; if (edge && !hovering) apply(true); else publish(state()); }, 12000);
   }
-  function dispose() { disposed = true; cancelHide(); timers.clearTimeout(alertTimer); }
+  function dispose() {
+    if (disposed) return;
+    disposed = true; cancelHide(); timers.clearTimeout(alertTimer);
+    if (!win.isDestroyed() && typeof win.removeListener === 'function') {
+      win.removeListener('moved', onBounds); win.removeListener('resized', onBounds);
+      win.removeListener('close', save); win.removeListener('closed', dispose);
+    }
+  }
   win.on('moved', onBounds); win.on('resized', onBounds); win.on('close', save); win.on('closed', dispose);
   apply(edge);
-  return { state, action, setProfile, reveal, save, dispose, displayChanged: () => { apply(small); save(); } };
+  return { state, action, setProfile, reveal, save, dispose, displayChanged: () => { if (!disposed && !win.isDestroyed()) apply(small); } };
 };

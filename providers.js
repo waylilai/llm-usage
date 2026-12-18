@@ -15,6 +15,8 @@
 //     這裡用的是網站自己的內部 API 或直接讀網頁文字，網站改版就可能失效。
 // =============================================================
 
+const fs = require('fs'), path = require('path'), os = require('os');
+
 // ---------- 在網頁裡執行的函式（會被轉成文字注入頁面，所以必須自給自足） ----------
 
 // 主程序與登入頁共用同一套篩選，只有可解析的額度才算成功。
@@ -92,6 +94,7 @@ async function codexApi(ses) {
   const h = { Authorization: 'Bearer ' + s.accessToken };
   if (s.account && s.account.id) h['ChatGPT-Account-Id'] = s.account.id;
   const r = await sessionFetch(ses, B, '/backend-api/wham/usage', { headers: h });
+  if (r.status === 401 || r.status === 403) throw new Error('NOT_LOGGED_IN');
   if (!r.ok) throw new Error('HTTP_' + r.status);
   return r.json();
 }
@@ -104,7 +107,7 @@ async function grokApi(ses, models) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ requestKind: 'DEFAULT', modelName: m })
     });
-    if (r.status === 401 || r.status === 403) throw new Error('NOT_LOGGED_IN');
+    if (r.status === 401 || r.status === 403 || (r.url && /(accounts\.x\.ai|\/sign-?in|\/log-?in)/i.test(r.url))) throw new Error('NOT_LOGGED_IN');
     if (!r.ok) continue;
     out.push({ model: m, ...(await r.json()) });
   }
@@ -113,16 +116,22 @@ async function grokApi(ses, models) {
 }
 
 async function codexUsage() {
-  const s = await fetch('/api/auth/session', { credentials: 'include' }).then(r => r.json());
+  if (typeof location !== 'undefined' && /(auth\.openai\.com|\/auth\/login|\/login\b)/i.test(location.href)) throw new Error('NOT_LOGGED_IN');
+  const sr = await fetch('/api/auth/session', { credentials: 'include' });
+  if (sr.status === 401 || sr.status === 403) throw new Error('NOT_LOGGED_IN');
+  let s = null;
+  try { s = await sr.json(); } catch { throw new Error('NOT_LOGGED_IN'); }
   if (!s || !s.accessToken) throw new Error('NOT_LOGGED_IN');
   const h = { Authorization: 'Bearer ' + s.accessToken };
   if (s.account && s.account.id) h['ChatGPT-Account-Id'] = s.account.id;
   const r = await fetch('/backend-api/wham/usage', { headers: h, credentials: 'include' });
+  if (r.status === 401 || r.status === 403) throw new Error('NOT_LOGGED_IN');
   if (!r.ok) throw new Error('HTTP_' + r.status);
   return r.json();
 }
 
 async function grokUsage(models) {
+  if (typeof location !== 'undefined' && /(accounts\.x\.ai|\/sign-?in|\/log-?in)/i.test(location.href)) throw new Error('NOT_LOGGED_IN');
   const out = [];
   for (const m of models) {
     const r = await fetch('/rest/rate-limits', {
@@ -130,7 +139,7 @@ async function grokUsage(models) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ requestKind: 'DEFAULT', modelName: m })
     });
-    if (r.status === 401 || r.status === 403) throw new Error('NOT_LOGGED_IN');
+    if (r.status === 401 || r.status === 403 || (r.url && /(accounts\.x\.ai|\/sign-?in|\/log-?in)/i.test(r.url))) throw new Error('NOT_LOGGED_IN');
     if (!r.ok) continue;
     out.push({ model: m, ...(await r.json()) });
   }
@@ -170,55 +179,408 @@ const DEEP_TEXT_FN = function deepText() {
   return out.filter(s => !seen.has(s) && seen.add(s));
 };
 
-// Gemini 的用量頁是 Angular 應用，在隱藏／背景視窗裡常常不會把介面畫出來。
-// 但伺服器已經把資料以 GraphQL 串流的形式預先塞在 HTML 裡（window.__BG3_DATA__ 之後的
-// {"events":[...]} 區塊），直接解析那段比等它渲染可靠得多。
-// 讀不到的話再退回讀畫面文字。
+// Gemini Web（gemini.google.com/u/<gu>/usage）：
+//   1. 主程序先用該帳號分區 Cookie 直接抓用量頁 HTML 與 Relay GraphQL executeQuery（快速、省記憶體）
+//   2. 若需執行前端 JS 或被擋，退回隱藏網頁 geminiUsage（同時支援 HTML 串流、頁內 GraphQL、DOM 文字與 ARIA 進度條）
+const GEMINI_GQL_PATH = '/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery';
+const GEMINI_USAGE_SIG = '2/5lDNmBrHIZkSoin7wYb4bP/STTnKMgWgTsrorauoKeg=';
+const GEMINI_USAGE_VARS = JSON.stringify({
+  g1Request: { entrypoints: ['GEMINI_USAGE_SETTINGS_UPGRADE_BANNER'] },
+  workspaceRequest: { recommendationsForSurfaceRequests: [] },
+  includeUsageLimits: true
+});
+
+function parseTimestampAny(v) {
+  if (v == null) return null;
+  if (typeof v === 'number') {
+    const ms = v > 1e12 ? v : v * 1000;
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  }
+  if (typeof v === 'string') {
+    const s = v.trim();
+    if (!s) return null;
+    if (/^\d{10,13}$/.test(s)) {
+      const n = Number(s);
+      return n > 1e12 ? n : n * 1000;
+    }
+    const ms = Date.parse(s);
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  }
+  if (typeof v === 'object') {
+    const sec = Number(v.seconds ?? v.sec ?? v.epochSeconds);
+    if (Number.isFinite(sec) && sec > 0) return sec * 1000 + Math.round((Number(v.nanos) || 0) / 1e6);
+  }
+  return null;
+}
+
+function unescapeGeminiPayload(raw) {
+  let text = String(raw || '');
+  if (text.includes('&quot;')) text = text.replace(/&quot;/g, '"');
+  // 還原多層跳脫的 JSON 引號（例如 \\\" → \" → "）
+  for (let i = 0; i < 3 && text.includes('\\"'); i++) {
+    text = text.replace(/\\\\"/g, '\\"').replace(/\\"/g, '"');
+  }
+  return text;
+}
+
+function mergeGeminiPool(map, item) {
+  if (!item || !item.type) return;
+  const prev = map.get(item.type);
+  if (!prev) { map.set(item.type, { ...item }); return; }
+  const score = o => (o.usedPct != null || o.remainingPct != null || o.remainingFraction != null || o.usedFraction != null ? 2 : 0)
+    + (o.resetAt ? 2 : 0)
+    + (o.left != null ? 1 : 0)
+    + (o.total != null ? 1 : 0)
+    + ((Number(o.usedPct) > 0 || Number(o.usedFraction) > 0 || (o.remainingPct != null && Number(o.remainingPct) < 100) || (o.remainingFraction != null && Number(o.remainingFraction) < 1)) ? 3 : 0);
+  const base = score(item) >= score(prev) ? { ...prev, ...item } : { ...item, ...prev };
+  // 任何一方有非空欄位就補齊，避免前段空殼 0 蓋掉後段真實數值
+  if (base.resetAt == null) base.resetAt = prev.resetAt ?? item.resetAt ?? null;
+  if (base.left == null) base.left = prev.left ?? item.left ?? null;
+  if (base.total == null) base.total = prev.total ?? item.total ?? null;
+  if (base.usedCredits == null) base.usedCredits = prev.usedCredits ?? item.usedCredits ?? null;
+  map.set(item.type, base);
+}
+
+function poolFromObject(o) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+  const nested = ['gxu', 'creditPool', 'usage', 'quota', 'details', 'limit']
+    .map(k => (o[k] && typeof o[k] === 'object' && !Array.isArray(o[k]) ? o[k] : null))
+    .filter(Boolean);
+  const src = Object.assign({}, ...nested, o);
+  const type = typeof src.poolType === 'string' ? src.poolType : typeof src.type === 'string' && /^GXU_|OVERAGE|BOUNDED/i.test(src.type) ? src.type : null;
+  if (!type) return null;
+  const num = k => {
+    const cands = [o[k], ...nested.map(n => n[k])].map(v => (typeof v === 'string' && v.trim() !== '' ? Number(v) : v))
+      .filter(v => typeof v === 'number' && Number.isFinite(v));
+    if (!cands.length) return null;
+    const nonZero = cands.find(v => v > 0);
+    return nonZero != null ? nonZero : cands[0];
+  };
+  const usedPct = num('percentageUsed') ?? num('usedPercentage') ?? num('percentUsed') ?? num('usagePercentage') ?? num('utilization');
+  const remainingPct = num('percentageRemaining') ?? num('remainingPercentage') ?? num('percentRemaining');
+  const remainingFraction = num('remainingFraction');
+  const usedFraction = num('usedFraction') ?? num('fractionUsed');
+  const left = num('remainingCredits') ?? num('creditsRemaining') ?? num('remainingAmount');
+  const total = num('totalCredits') ?? num('creditLimit') ?? num('maxCredits') ?? num('totalAmount') ?? num('initialCredits') ?? num('allocatedCredits') ?? num('quotaCredits');
+  const usedCredits = num('usedCredits') ?? num('consumedCredits') ?? num('creditsUsed');
+  const resetCands = [
+    src.windowRefreshesAt, src.resetAt, src.resetsAt, src.refreshAt, src.nextRefreshTime, src.refreshesAt, src.resetTime,
+    ...nested.flatMap(n => [n.windowRefreshesAt, n.resetAt, n.resetsAt, n.refreshAt, n.nextRefreshTime, n.refreshesAt, n.resetTime])
+  ];
+  let resetAt = null;
+  for (const c of resetCands) { const ts = parseTimestampAny(c); if (ts) { resetAt = ts; break; } }
+  if (usedPct == null && remainingPct == null && remainingFraction == null && usedFraction == null && left == null && usedCredits == null) return null;
+  return { type, usedPct, remainingPct, remainingFraction, usedFraction, left, total, usedCredits, resetAt };
+}
+
+function extractGeminiPoolsFromObject(obj, outMap = new Map(), depth = 0) {
+  if (!obj || typeof obj !== 'object' || depth > 14) return [...outMap.values()];
+  if (Array.isArray(obj)) {
+    for (const item of obj) extractGeminiPoolsFromObject(item, outMap, depth + 1);
+    return [...outMap.values()];
+  }
+  const hit = poolFromObject(obj);
+  if (hit) mergeGeminiPool(outMap, hit);
+  for (const v of Object.values(obj)) {
+    if (v && typeof v === 'object') extractGeminiPoolsFromObject(v, outMap, depth + 1);
+  }
+  return [...outMap.values()];
+}
+
+function extractGeminiPoolsFromText(raw) {
+  const rawStr = String(raw || '');
+  if (!/poolType|percentageUsed|percentageRemaining|remainingFraction|getUsageInfo/i.test(rawStr)) return [];
+  const text = unescapeGeminiPayload(rawStr);
+  const outMap = new Map();
+
+  // 先嘗試直接解析乾淨的 JSON（例如 GraphQL executeQuery 回應，含 XSSI 前綴 )]}'）
+  const cleaned = text.replace(/^\s*\)\]\}'\s*/, '').trim();
+  if (cleaned.startsWith('{') || cleaned.startsWith('[')) {
+    try { extractGeminiPoolsFromObject(JSON.parse(cleaned), outMap); } catch { /* 改走區段解析 */ }
+  }
+  // 多行 JSON 串流
+  if (!outMap.size && cleaned.includes('\n')) {
+    for (const line of cleaned.split(/\r?\n/)) {
+      const s = line.trim();
+      if (!s || (s[0] !== '{' && s[0] !== '[')) continue;
+      if (!/poolType|getUsageInfo|percentage/i.test(s)) continue;
+      try { extractGeminiPoolsFromObject(JSON.parse(s), outMap); } catch { /* 忽略非 JSON 行 */ }
+    }
+  }
+
+  // 再從 HTML / JS 字串中以大括號平衡抽取每個包含 poolType 的物件（前後順序不限、支援巢狀 gxu）
+  const re = /"poolType"\s*:\s*"([A-Z0-9_]+)"/g;
+  let m;
+  while ((m = re.exec(text))) {
+    const type = m[1];
+    const pos = m.index;
+    const prevPool = text.lastIndexOf('"poolType"', pos - 1);
+    const leftBound = Math.max(prevPool >= 0 ? prevPool + 10 : 0, pos - 1200);
+    let start = pos, depth = 0, foundStart = false;
+    for (let i = pos; i >= leftBound; i--) {
+      const ch = text[i];
+      if (ch === '}') depth++;
+      else if (ch === '{') {
+        if (depth === 0) { start = i; foundStart = true; break; }
+        depth--;
+      }
+    }
+    const nextPool = text.indexOf('"poolType"', pos + m[0].length);
+    const rightBound = Math.min(nextPool >= 0 ? nextPool : text.length, pos + 1200);
+    let end = rightBound;
+    if (foundStart) {
+      depth = 0;
+      for (let i = start; i < Math.min(text.length, start + 2400); i++) {
+        const ch = text[i];
+        if (ch === '{') depth++;
+        else if (ch === '}') {
+          depth--;
+          if (depth === 0) { end = i + 1; break; }
+        }
+      }
+    } else {
+      let cut = Math.max(leftBound, pos - 600), d = 0;
+      for (let i = cut; i < pos; i++) {
+        if (text[i] === '{') d++;
+        else if (text[i] === '}') { if (d === 0) cut = i + 1; else d--; }
+      }
+      start = cut;
+    }
+    const chunk = text.slice(start, end);
+    let parsed = null;
+    if (foundStart) {
+      try { parsed = poolFromObject(JSON.parse(chunk)); } catch { /* 退回正則擷取該物件欄位 */ }
+    }
+    if (parsed) { mergeGeminiPool(outMap, parsed); continue; }
+
+    const pickNum = pat => { const mm = chunk.match(pat); return mm ? Number(mm[1]) : null; };
+    const usedPct = pickNum(/"(?:percentageUsed|usedPercentage|percentUsed|utilization)"\s*:\s*"?([\d.]+)"?/);
+    const remainingPct = pickNum(/"(?:percentageRemaining|remainingPercentage|percentRemaining)"\s*:\s*"?([\d.]+)"?/);
+    const remainingFraction = pickNum(/"remainingFraction"\s*:\s*"?([\d.]+)"?/);
+    const usedFraction = pickNum(/"(?:usedFraction|fractionUsed)"\s*:\s*"?([\d.]+)"?/);
+    const left = pickNum(/"(?:remainingCredits|creditsRemaining|remainingAmount)"\s*:\s*"?([\d.]+)"?/);
+    const total = pickNum(/"(?:totalCredits|creditLimit|maxCredits|totalAmount)"\s*:\s*"?([\d.]+)"?/);
+    const usedCredits = pickNum(/"(?:usedCredits|consumedCredits)"\s*:\s*"?([\d.]+)"?/);
+    let resetAt = null;
+    const atStr = chunk.match(/"(?:windowRefreshesAt|resetAt|resetsAt|refreshAt|nextRefreshTime|refreshesAt|resetTime)"\s*:\s*"([^"]+)"/);
+    if (atStr) resetAt = parseTimestampAny(atStr[1]);
+    if (resetAt == null) {
+      const atSec = chunk.match(/"(?:windowRefreshesAt|resetAt|resetsAt|refreshAt|nextRefreshTime|refreshesAt)"\s*:\s*\{[^}]{0,80}"seconds"\s*:\s*"?(\d+)"?/);
+      if (atSec) resetAt = parseTimestampAny(Number(atSec[1]));
+    }
+    if (resetAt == null) {
+      const atNum = chunk.match(/"(?:windowRefreshesAt|resetAt|resetsAt|refreshAt|nextRefreshTime|refreshesAt)"\s*:\s*(\d{10,13})\b/);
+      if (atNum) resetAt = parseTimestampAny(Number(atNum[1]));
+    }
+    if (usedPct == null && remainingPct == null && remainingFraction == null && usedFraction == null && left == null && usedCredits == null) continue;
+    mergeGeminiPool(outMap, { type, usedPct, remainingPct, remainingFraction, usedFraction, left, total, usedCredits, resetAt });
+  }
+  return [...outMap.values()];
+}
+
+async function geminiApi(ses, a) {
+  const gu = Math.max(0, Number(a && a.options && a.options.gu) || 0);
+  const base = 'https://gemini.google.com';
+  const htmlRes = await sessionFetch(ses, base, `/u/${gu}/usage`, {
+    headers: { Accept: 'text/html,application/xhtml+xml' }
+  });
+  if (htmlRes.status === 401 || htmlRes.status === 403) throw new Error('NOT_LOGGED_IN');
+  const finalUrl = htmlRes.url || '';
+  if (/(sign-?in|log-?in|accounts\.google\.com|\/auth\b)/i.test(finalUrl)) throw new Error('NOT_LOGGED_IN');
+  if (finalUrl && /gemini\.google\.com/.test(finalUrl) && !/\/usage\b/.test(finalUrl)) {
+    throw new Error('這個 Google 帳號還看不到 Gemini 用量頁（被導回首頁）。Google 是分批開放的；'
+      + '若你有多個 Google 帳號，請在設定裡調整「Google 帳號順位」。');
+  }
+  const hasNonZero = list => list.some(p =>
+    (Number(p.usedPct) > 0) || (Number(p.usedFraction) > 0)
+    || (p.remainingPct != null && Number(p.remainingPct) < 100)
+    || (p.remainingFraction != null && Number(p.remainingFraction) < 1)
+    || (p.left != null && p.total != null && p.total > 0)
+  );
+  let htmlPools = [];
+  if (htmlRes.ok) {
+    const html = await htmlRes.text();
+    htmlPools = extractGeminiPoolsFromText(html);
+    if (htmlPools.length && hasNonZero(htmlPools)) {
+      return { pools: htmlPools };
+    }
+  }
+  // HTML 沒有內嵌用量，或只拿到全為 0 的初始殼資料 → 再補打 GEMINI_WEB_GRAPHQL executeQuery 合併
+  const qs = new URLSearchParams({
+    authuser: String(gu),
+    operationName: 'UsagePageQuery',
+    query_signature: GEMINI_USAGE_SIG,
+    variables: GEMINI_USAGE_VARS
+  });
+  try {
+    const gRes = await sessionFetch(ses, base, `${GEMINI_GQL_PATH}?${qs.toString()}`, {
+      headers: { Accept: 'application/json, text/plain, */*', Referer: `${base}/u/${gu}/usage` }
+    });
+    if (gRes.status === 401 || gRes.status === 403) throw new Error('NOT_LOGGED_IN');
+    if (gRes.ok) {
+      const body = await gRes.text();
+      const gPools = extractGeminiPoolsFromText(body);
+      if (gPools.length) {
+        const merged = new Map();
+        for (const p of htmlPools) mergeGeminiPool(merged, p);
+        for (const p of gPools) mergeGeminiPool(merged, p);
+        return { pools: [...merged.values()] };
+      }
+    }
+  } catch (e) {
+    if (e && e.message === 'NOT_LOGGED_IN') throw e;
+  }
+  if (htmlPools.length && htmlPools.some(p => p.usedPct != null || p.remainingPct != null || p.remainingFraction != null || p.usedFraction != null || (p.left != null && p.total != null))) {
+    return { pools: htmlPools };
+  }
+  // 退回隱藏網頁（可能需執行 Angular SPA 才能取得最新簽章或 DOM 文字）
+  throw new Error('CF_BLOCK');
+}
+
 async function geminiUsage() {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const deepText = DEEP_TEXT_PLACEHOLDER;
 
-  const pools = () => {
-    // 內層 JSON 被轉義過一層（\" ），先還原再比對
-    const raw = document.documentElement.innerHTML;
-    const text = raw.indexOf('poolType') < 0 ? '' : raw.replace(/\\"/g, '"');
-    if (!text) return [];
-    const out = [];
-    const re = /"poolType"\s*:\s*"([A-Z0-9_]+)"([\s\S]{0,500}?)(?="poolType"|$)/g;
-    let m;
-    while ((m = re.exec(text))) {
-      const [, type, body] = m;
-      const pct = body.match(/"percentageUsed"\s*:\s*([\d.]+)/);
-      if (!pct) continue;                       // 另一份只有 remainingCredits，跳過
-      const at = body.match(/"windowRefreshesAt"\s*:\s*"([^"]+)"/);
-      const left = body.match(/"remainingCredits"\s*:\s*"?([\d.]+)"?/);
-      if (!out.some(o => o.type === type)) {
-        out.push({ type, used: Number(pct[1]), resetAt: at ? at[1] : null, left: left ? Number(left[1]) : null });
-      }
+  const parseTs = v => {
+    if (v == null) return null;
+    if (typeof v === 'number') { const ms = v > 1e12 ? v : v * 1000; return Number.isFinite(ms) && ms > 0 ? ms : null; }
+    if (typeof v === 'string') {
+      const s = v.trim();
+      if (!s) return null;
+      if (/^\d{10,13}$/.test(s)) { const n = Number(s); return n > 1e12 ? n : n * 1000; }
+      const ms = Date.parse(s); return Number.isFinite(ms) && ms > 0 ? ms : null;
     }
-    // 剩餘點數在另一個區塊，補進來
-    const cre = /"poolType"\s*:\s*"([A-Z0-9_]+)"\s*,\s*"remainingCredits"\s*:\s*"?([\d.]+)"?/g;
-    while ((m = cre.exec(text))) {
-      const hit = out.find(o => o.type === m[1]);
-      if (hit && hit.left == null) hit.left = Number(m[2]);
+    if (typeof v === 'object') {
+      const sec = Number(v.seconds ?? v.sec);
+      if (Number.isFinite(sec) && sec > 0) return sec * 1000 + Math.round((Number(v.nanos) || 0) / 1e6);
     }
-    return out;
+    return null;
   };
 
-  for (let i = 0; i < 12; i++) {
-    const p = pools();
-    if (p.length) return { pools: p };
+  const extractPools = rawInput => {
+    let text = String(rawInput || '');
+    if (!/poolType|percentageUsed|percentageRemaining|remainingFraction|getUsageInfo/i.test(text)) return [];
+    if (text.includes('&quot;')) text = text.replace(/&quot;/g, '"');
+    for (let i = 0; i < 3 && text.includes('\\"'); i++) text = text.replace(/\\\\"/g, '\\"').replace(/\\"/g, '"');
+    const outMap = new Map();
+    const merge = item => {
+      if (!item || !item.type) return;
+      const prev = outMap.get(item.type);
+      if (!prev) { outMap.set(item.type, item); return; }
+      const sc = o => (o.usedPct != null || o.remainingPct != null || o.remainingFraction != null || o.usedFraction != null ? 2 : 0)
+        + (o.resetAt ? 2 : 0) + (o.left != null ? 1 : 0)
+        + ((Number(o.usedPct) > 0 || Number(o.usedFraction) > 0 || (o.remainingPct != null && Number(o.remainingPct) < 100)) ? 3 : 0);
+      const base = sc(item) >= sc(prev) ? { ...prev, ...item } : { ...item, ...prev };
+      if (base.resetAt == null) base.resetAt = prev.resetAt ?? item.resetAt ?? null;
+      if (base.left == null) base.left = prev.left ?? item.left ?? null;
+      if (base.total == null) base.total = prev.total ?? item.total ?? null;
+      outMap.set(item.type, base);
+    };
+    const re = /"poolType"\s*:\s*"([A-Z0-9_]+)"/g;
+    let m;
+    while ((m = re.exec(text))) {
+      const type = m[1], pos = m.index;
+      const prevPool = text.lastIndexOf('"poolType"', pos - 1);
+      const leftBound = Math.max(prevPool >= 0 ? prevPool + 10 : 0, pos - 1200);
+      let start = pos, depth = 0, foundStart = false;
+      for (let i = pos; i >= leftBound; i--) {
+        if (text[i] === '}') depth++;
+        else if (text[i] === '{') { if (depth === 0) { start = i; foundStart = true; break; } depth--; }
+      }
+      const nextPool = text.indexOf('"poolType"', pos + m[0].length);
+      const rightBound = Math.min(nextPool >= 0 ? nextPool : text.length, pos + 1200);
+      let end = rightBound;
+      if (foundStart) {
+        depth = 0;
+        for (let i = start; i < Math.min(text.length, start + 2400); i++) {
+          if (text[i] === '{') depth++;
+          else if (text[i] === '}') { depth--; if (depth === 0) { end = i + 1; break; } }
+        }
+      } else {
+        let cut = Math.max(leftBound, pos - 600), d = 0;
+        for (let i = cut; i < pos; i++) {
+          if (text[i] === '{') d++;
+          else if (text[i] === '}') { if (d === 0) cut = i + 1; else d--; }
+        }
+        start = cut;
+      }
+      const chunk = text.slice(start, end);
+      const pick = pat => { const mm = chunk.match(pat); return mm ? Number(mm[1]) : null; };
+      const usedPct = pick(/"(?:percentageUsed|usedPercentage|percentUsed|utilization)"\s*:\s*"?([\d.]+)"?/);
+      const remainingPct = pick(/"(?:percentageRemaining|remainingPercentage|percentRemaining)"\s*:\s*"?([\d.]+)"?/);
+      const remainingFraction = pick(/"remainingFraction"\s*:\s*"?([\d.]+)"?/);
+      const usedFraction = pick(/"(?:usedFraction|fractionUsed)"\s*:\s*"?([\d.]+)"?/);
+      const left = pick(/"(?:remainingCredits|creditsRemaining|remainingAmount)"\s*:\s*"?([\d.]+)"?/);
+      const total = pick(/"(?:totalCredits|creditLimit|maxCredits|totalAmount)"\s*:\s*"?([\d.]+)"?/);
+      const usedCredits = pick(/"(?:usedCredits|consumedCredits)"\s*:\s*"?([\d.]+)"?/);
+      let resetAt = null;
+      const atStr = chunk.match(/"(?:windowRefreshesAt|resetAt|resetsAt|refreshAt|nextRefreshTime|refreshesAt|resetTime)"\s*:\s*"([^"]+)"/);
+      if (atStr) resetAt = parseTs(atStr[1]);
+      if (resetAt == null) {
+        const atSec = chunk.match(/"(?:windowRefreshesAt|resetAt|resetsAt|refreshAt|nextRefreshTime|refreshesAt)"\s*:\s*\{[^}]{0,80}"seconds"\s*:\s*"?(\d+)"?/);
+        if (atSec) resetAt = parseTs(Number(atSec[1]));
+      }
+      if (usedPct == null && remainingPct == null && remainingFraction == null && usedFraction == null && left == null && usedCredits == null) continue;
+      merge({ type, usedPct, remainingPct, remainingFraction, usedFraction, left, total, usedCredits, resetAt });
+    }
+    return [...outMap.values()];
+  };
+
+  const tryGraphQL = async () => {
+    try {
+      const locStr = typeof location !== 'undefined' ? (location.pathname || location.href || '') : '';
+      const mGu = locStr.match(/\/u\/(\d+)\//);
+      const gu = mGu ? mGu[1] : '0';
+      const vars = JSON.stringify({
+        g1Request: { entrypoints: ['GEMINI_USAGE_SETTINGS_UPGRADE_BANNER'] },
+        workspaceRequest: { recommendationsForSurfaceRequests: [] },
+        includeUsageLimits: true
+      });
+      const qs = `authuser=${encodeURIComponent(gu)}&operationName=UsagePageQuery&query_signature=${encodeURIComponent('2/5lDNmBrHIZkSoin7wYb4bP/STTnKMgWgTsrorauoKeg=')}&variables=${encodeURIComponent(vars)}`;
+      const r = await fetch(`/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery?${qs}`, { credentials: 'include' });
+      if (r.status === 401 || r.status === 403) throw new Error('NOT_LOGGED_IN');
+      if (!r.ok) return [];
+      return extractPools(await r.text());
+    } catch (e) {
+      if (e && e.message === 'NOT_LOGGED_IN') throw e;
+      return [];
+    }
+  };
+
+  let gqlTried = false;
+  for (let i = 0; i < 10; i++) {
+    const html = document.documentElement.innerHTML;
+    const p = extractPools(html);
+    if (p.length && p.some(x => x.usedPct != null || x.remainingPct != null || x.remainingFraction != null || x.usedFraction != null || (x.left != null && x.total != null))) {
+      return { pools: p };
+    }
+    if (!gqlTried && i >= 1) {
+      gqlTried = true;
+      const gp = await tryGraphQL();
+      if (gp.length) return { pools: gp };
+    }
     await sleep(800);
   }
-  // 資料區塊找不到：退回讀畫面文字（頁面若真的有渲染就讀得到）
+  // 資料區塊找不到：退回讀畫面文字與 ARIA 進度條
   if (/(sign-?in|log-?in|accounts\.google\.com|\/auth\b)/i.test(location.href)) throw new Error('NOT_LOGGED_IN');
   if (/gemini\.google\.com/.test(location.href) && !/\/usage\b/.test(location.href)) {
     throw new Error('這個 Google 帳號還看不到 Gemini 用量頁（被導回首頁）。Google 是分批開放的；'
       + '若你有多個 Google 帳號，請在設定裡調整「Google 帳號順位」。');
   }
   const lines = deepText();
-  if (!lines.length) throw new Error('頁面沒有資料，也沒有文字可讀');
-  return { lines };
+  const bars = [];
+  if (document.querySelectorAll) {
+    document.querySelectorAll('[role="progressbar"][aria-valuenow], mat-progress-bar[aria-valuenow], progress[value]').forEach(el => {
+      const val = Number(el.getAttribute('aria-valuenow') ?? el.getAttribute('value'));
+      const max = Number(el.getAttribute('aria-valuemax') ?? el.getAttribute('max') ?? 100) || 100;
+      if (!Number.isFinite(val)) return;
+      const card = el.closest('section, article, [class*="card"], [class*="usage"], [class*="quota"], [class*="pool"], li, div') || el.parentElement;
+      const ctxText = (card && (card.innerText || card.textContent) || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+      bars.push({ label: (el.getAttribute('aria-label') || '').trim(), val, max, ctxText });
+    });
+  }
+  if (!lines.length && !bars.length) throw new Error('頁面沒有資料，也沒有文字可讀');
+  return { lines, bars };
 }
 
 async function scrapeUsage() {
@@ -314,6 +676,9 @@ const KEY = {
   reset: /reset|period_end|ends_at|expires|renew|next_/i
 };
 
+const clampPct = n => Math.max(0, Math.min(100, Number(n)));
+const validTs = t => (typeof t === 'number' && Number.isFinite(t) && t > 0 ? t : null);
+
 // 從一個物件裡找出 已用 / 上限 / 剩餘 / 重置時間
 function claudeWindow(key, v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
@@ -361,9 +726,9 @@ function claudeWindow(key, v) {
   }
 
   // 格式一：直接給百分比
-  if (typeof v.utilization === 'number') return { key, label, used: v.utilization, resetAt };
+  if (typeof v.utilization === 'number' && Number.isFinite(v.utilization)) return { key, label, used: Math.max(0, Math.min(100, v.utilization)), resetAt };
   for (const k of ['used_percent', 'percent_used', 'percentage', 'percent']) {
-    if (typeof v[k] === 'number') return { key, label, used: v[k], resetAt };
+    if (typeof v[k] === 'number' && Number.isFinite(v[k])) return { key, label, used: Math.max(0, Math.min(100, v[k])), resetAt };
   }
 
   // 格式二：給數量，自己換算成百分比
@@ -384,20 +749,244 @@ function claudeWindow(key, v) {
   };
 }
 
+const MONTHS_EN = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+
+// 解析相對重置時間（3 小時後重置 / resets in 2h 15m）與絕對重置時間（下午 4:30 重置 / Resets Dec 20, 4:30 PM）
+function parseResetText(s, now = Date.now()) {
+  const str = String(s || '');
+  const k = str.search(/reset|refresh|renew|重置|重設|恢復|刷新|更新/i);
+  if (k < 0) return null;
+  const tail = str.slice(Math.max(0, k - 28), k + 72);
+  // 1. 相對時間（先遮掉「X月Y日」日期寫法，避免把「20日」誤當 20 天後）
+  const relTail = tail.replace(/\d{1,2}\s*[月/]\s*\d{1,2}\s*日?/g, ' ');
+  const UNIT = {
+    h: 3600, hr: 3600, hrs: 3600, hour: 3600, hours: 3600, '小時': 3600, '小时': 3600, '時': 3600,
+    m: 60, min: 60, mins: 60, minute: 60, minutes: 60, '分鐘': 60, '分钟': 60, '分': 60,
+    d: 86400, day: 86400, days: 86400, '天': 86400, '日': 86400
+  };
+  const relRe = /(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?|m|days?|d|小時|小时|時|分鐘|分钟|分|天|日)(?![a-z])/gi;
+  let sec = 0, rm;
+  while ((rm = relRe.exec(relTail))) sec += parseFloat(rm[1]) * (UNIT[rm[2].toLowerCase()] || 0);
+  if (sec > 0) return now + sec * 1000;
+
+  // 2. 絕對時間（含可選日期＋上午/下午/AM/PM＋HH:MM）
+  const tm = tail.match(/(上午|下午|凌晨|中午|晚上)?\s*(\d{1,2}):(\d{2})(?:\s*(AM|PM))?/i);
+  if (!tm) return null;
+  let hour = Number(tm[2]), min = Number(tm[3]);
+  if (hour > 23 || min > 59) return null;
+  const zhMer = tm[1] || '', enMer = (tm[4] || '').toUpperCase();
+  if ((zhMer === '下午' || zhMer === '晚上' || enMer === 'PM') && hour < 12) hour += 12;
+  if ((zhMer === '上午' || zhMer === '凌晨' || enMer === 'AM') && hour === 12) hour = 0;
+
+  const base = new Date(now);
+  let target = new Date(base.getFullYear(), base.getMonth(), base.getDate(), hour, min, 0, 0);
+  const zhDate = tail.match(/(\d{1,2})\s*[月/]\s*(\d{1,2})\s*日?/);
+  const enDate = tail.match(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2})\b/i);
+  if (zhDate) {
+    target = new Date(base.getFullYear(), Number(zhDate[1]) - 1, Number(zhDate[2]), hour, min, 0, 0);
+    if (target.getTime() < now - 12 * 3600e3) target.setFullYear(target.getFullYear() + 1);
+  } else if (enDate) {
+    const mon = MONTHS_EN[enDate[1].slice(0, 3).toLowerCase()];
+    target = new Date(base.getFullYear(), mon, Number(enDate[2]), hour, min, 0, 0);
+    if (target.getTime() < now - 12 * 3600e3) target.setFullYear(target.getFullYear() + 1);
+  } else if (/明天|明日|tomorrow/i.test(tail)) {
+    target.setDate(target.getDate() + 1);
+  } else if (target.getTime() <= now) {
+    target.setDate(target.getDate() + 1);
+  }
+  return validTs(target.getTime());
+}
+
+function parseScrapedLines(lines, now = Date.now()) {
+  if (!Array.isArray(lines) || !lines.length) return [];
+  const RE_REM = /(remaining|left|available|剩餘|剩下|剩余|可用)/i;
+  const RE_USED = /(used|consumed|spent|已使用|已用|消耗)/i;
+  const out = [], seen = new Set();
+  lines.forEach((rawLine, i) => {
+    const line = String(rawLine || '');
+    const m = line.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+    if (!m) return;
+    const pct = parseFloat(m[1]);
+    if (!Number.isFinite(pct) || pct > 100) return;
+    const after = lines.slice(i, i + 3).join('  ');
+    const before = lines.slice(Math.max(0, i - 2), i).join('  ');
+    // 先看百分比同一行；若同一行只有純數字（如 "80%"），再看緊鄰前後 1 行（排除其他百分比行避免跨卡片誤判）
+    let isRemaining = false;
+    if (RE_REM.test(line) && !RE_USED.test(line)) isRemaining = true;
+    else if (!RE_USED.test(line)) {
+      const prev1 = i > 0 && !/%/.test(String(lines[i - 1] || '')) ? String(lines[i - 1]) : '';
+      const next1 = i + 1 < lines.length && !/%/.test(String(lines[i + 1] || '')) ? String(lines[i + 1]) : '';
+      const near = prev1 + ' ' + next1;
+      if (RE_REM.test(near) && !RE_USED.test(near)) isRemaining = true;
+    }
+    let label = lines.slice(Math.max(0, i - 3), i).reverse()
+      .find(l => typeof l === 'string' && !/%/.test(l) && l.length <= 40
+        && !/reset|refresh|重置|重設|恢復/i.test(l)
+        && !/^(remaining|left|used|available|剩餘|剩下|已使用|已用)$/i.test(l.trim())) || '額度';
+    if (seen.has(label)) label += ' ' + (out.length + 1);
+    seen.add(label);
+    out.push({ label, used: clampPct(isRemaining ? 100 - pct : pct), resetAt: parseResetText(after, now) ?? parseResetText(before, now) });
+  });
+  return out.slice(0, 6);
+}
+
 const GEMINI_LABEL = {
   GXU_FIVE_HOURLY: '5 小時額度', GXU_WEEKLY: '每週額度',
-  GXU_DAILY: '每日額度', GXU_MONTHLY: '每月額度'
+  GXU_DAILY: '每日額度', GXU_MONTHLY: '每月額度',
+  BOUNDED_CAP_DAILY: '每日上限', GXU_BOUNDED_CAP_DAILY: '每日上限',
+  OVERAGE_CREDITS: '額外點數', AI_CREDITS: 'AI 點數'
 };
-function parseGemini(raw) {
+function parseGemini(raw, _acct, now = Date.now()) {
   if (!raw || typeof raw !== 'object') return [];
-  if (Array.isArray(raw.lines)) return [];          // 退回文字模式時交給通用解析（這裡不再處理）
-  if (!Array.isArray(raw.pools)) return [];
-  return raw.pools.map(p => ({
-    label: (GEMINI_LABEL[p.type] || p.type.replace(/^GXU_/, '').replace(/_/g, ' '))
-      + (p.left != null ? `（剩 ${p.left.toLocaleString('en-US')} 點）` : ''),
-    used: Math.max(0, Math.min(100, p.used)),
-    resetAt: p.resetAt ? new Date(p.resetAt).getTime() : null
-  })).filter(w => isFinite(w.used));
+  let pools = Array.isArray(raw.pools) ? raw.pools : null;
+  if (!pools && (raw.data || raw.viewer || raw.rpcs || raw.getUsageInfo)) {
+    pools = extractGeminiPoolsFromObject(raw);
+  }
+  if (pools && pools.length) {
+    // 偵測這批資料的 percentageUsed / percentageRemaining 是否使用 0–1 小數制
+    const rawPcts = pools.flatMap(p => [p.usedPct ?? p.used, p.remainingPct]).filter(v => typeof v === 'number' && Number.isFinite(v));
+    const hasDecimalFrac = rawPcts.some(v => v > 0 && v < 1);
+    const hasOverOne = rawPcts.some(v => v > 1);
+    const isFracScale = !hasOverOne && (hasDecimalFrac || pools.some(p => (p.usedPct === 1 || p.used === 1) && p.left === 0));
+    const scalePct = v => isFracScale && v <= 1 ? v * 100 : v;
+
+    const out = [];
+    for (const p of pools) {
+      if (!p || typeof p !== 'object' || typeof p.type !== 'string') continue;
+      let used = null;
+      const rawUsedPct = typeof p.usedPct === 'number' ? p.usedPct : typeof p.used === 'number' ? p.used : null;
+      if (typeof p.remainingFraction === 'number' && Number.isFinite(p.remainingFraction)) {
+        used = (1 - (p.remainingFraction > 1 ? p.remainingFraction / 100 : p.remainingFraction)) * 100;
+      } else if (typeof p.usedFraction === 'number' && Number.isFinite(p.usedFraction)) {
+        used = (p.usedFraction > 1 ? p.usedFraction : p.usedFraction * 100);
+      } else if (typeof p.remainingPct === 'number' && Number.isFinite(p.remainingPct)) {
+        used = 100 - scalePct(p.remainingPct);
+      } else if (rawUsedPct != null && Number.isFinite(rawUsedPct)) {
+        used = scalePct(rawUsedPct);
+      } else if (typeof p.left === 'number' && typeof p.total === 'number' && p.total > 0) {
+        used = (1 - p.left / p.total) * 100;
+      } else if (typeof p.usedCredits === 'number' && typeof p.total === 'number' && p.total > 0) {
+        used = (p.usedCredits / p.total) * 100;
+      }
+      if (used == null || !Number.isFinite(used)) continue;
+      const baseLabel = GEMINI_LABEL[p.type] || p.type.replace(/^GXU_/, '').replace(/_/g, ' ');
+      out.push({
+        label: baseLabel + (p.left != null && Number.isFinite(Number(p.left)) ? `（剩 ${Number(p.left).toLocaleString('en-US')} 點）` : ''),
+        used: clampPct(used),
+        resetAt: parseTimestampAny(p.resetAt)
+      });
+    }
+    if (out.length) return out;
+  }
+  if (Array.isArray(raw.lines) && raw.lines.length) {
+    const fromLines = parseScrapedLines(raw.lines, now);
+    if (fromLines.length) return fromLines;
+  }
+  if (Array.isArray(raw.bars) && raw.bars.length) {
+    const out = [];
+    for (const b of raw.bars) {
+      if (!b || !Number.isFinite(Number(b.val)) || !(Number(b.max) > 0)) continue;
+      const pct = clampPct(Number(b.val) / Number(b.max) * 100);
+      const ctx = String(b.ctxText || b.label || '');
+      const isRemaining = /(remaining|left|available|剩餘|剩下|可用)/i.test(ctx) && !/(used|consumed|已使用|已用)/i.test(ctx);
+      const label = b.label || (/5\s*(小時|hour)/i.test(ctx) ? '5 小時額度' : /(每週|weekly|7\s*day)/i.test(ctx) ? '每週額度' : `額度 ${out.length + 1}`);
+      out.push({ label, used: clampPct(isRemaining ? 100 - pct : pct), resetAt: parseResetText(ctx, now) });
+    }
+    return out.slice(0, 6);
+  }
+  return [];
+}
+
+// ---------- Gemini CLI / Code Assist（本機 ~/.gemini/oauth_creds.json → retrieveUserQuota） ----------
+const GEMINI_CLI_HOSTS = ['https://cloudcode-pa.googleapis.com', 'https://daily-cloudcode-pa.googleapis.com'];
+
+function geminiCliCredsPath(a) {
+  const custom = String(a && a.options && a.options.credsPath || '').trim();
+  if (custom) return custom;
+  const home = process.env.GEMINI_CLI_HOME || path.join(os.homedir(), '.gemini');
+  return path.join(home, 'oauth_creds.json');
+}
+
+function prettyGeminiModel(id) {
+  return String(id || 'Gemini')
+    .replace(/^models\//i, '')
+    .replace(/-preview$/i, '')
+    .replace(/-latest$/i, '')
+    .split('-')
+    .map(w => (w.toLowerCase() === 'gemini' ? 'Gemini' : /^[a-z]/.test(w) ? w[0].toUpperCase() + w.slice(1) : w))
+    .join(' ');
+}
+
+function parseGeminiCli(raw) {
+  if (!raw || typeof raw !== 'object') return [];
+  const buckets = Array.isArray(raw.buckets) ? raw.buckets
+    : Array.isArray(raw.quotaBuckets) ? raw.quotaBuckets
+    : Array.isArray(raw) ? raw : [];
+  if (!buckets.length) return [];
+  // 同模型若有多個 bucket（如輸入/輸出分開），取剩餘最少（最吃緊）的那筆
+  const byModel = new Map();
+  for (const b of buckets) {
+    if (!b || typeof b !== 'object') continue;
+    const rawId = b.modelId || b.model || b.quotaId || '';
+    if (!rawId) continue;
+    let frac = null;
+    if (typeof b.remainingFraction === 'number' && Number.isFinite(b.remainingFraction)) {
+      frac = b.remainingFraction > 1 ? b.remainingFraction / 100 : b.remainingFraction;
+    } else if (typeof b.remainingAmount === 'number' && typeof b.totalAmount === 'number' && b.totalAmount > 0) {
+      frac = b.remainingAmount / b.totalAmount;
+    } else if (b.remainingFraction == null && b.remainingAmount == null) {
+      // Google Code Assist 已知行為：滿格 100% 時後端省略 remainingFraction / remainingAmount
+      frac = 1;
+    }
+    if (frac == null || !Number.isFinite(frac)) continue;
+    const used = clampPct((1 - Math.max(0, Math.min(1, frac))) * 100);
+    const resetAt = parseTimestampAny(b.resetTime ?? b.resetAt ?? b.windowRefreshesAt);
+    const label = prettyGeminiModel(rawId);
+    const prev = byModel.get(label);
+    if (!prev || used > prev.used || (used === prev.used && !prev.resetAt && resetAt)) {
+      byModel.set(label, { label, used, resetAt });
+    }
+  }
+  return [...byModel.values()].sort((a, b) => b.used - a.used || a.label.localeCompare(b.label)).slice(0, 8);
+}
+
+async function geminiCliNode(a, _sec, net) {
+  const file = geminiCliCredsPath(a);
+  if (!fs.existsSync(file)) throw new Error('NEED_SETUP');
+  let creds;
+  try { creds = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { throw new Error('BAD_TOKEN'); }
+  const token = creds && (creds.access_token || creds.accessToken);
+  if (!token) throw new Error('NOT_LOGGED_IN');
+  const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+  const postJson = async (host, endpoint, body) => {
+    const r = await net.fetch(host + endpoint, { method: 'POST', headers, body: JSON.stringify(body) });
+    if (r.status === 401 || r.status === 403) throw new Error('NOT_LOGGED_IN');
+    if (!r.ok) throw new Error('HTTP_' + r.status);
+    return r.json();
+  };
+  let project = String(a && a.options && a.options.project || '').trim();
+  let lastErr = null;
+  for (const host of GEMINI_CLI_HOSTS) {
+    try {
+      if (!project) {
+        try {
+          const info = await postJson(host, '/v1internal:loadCodeAssist', { metadata: { ideType: 'IDE_UNSPECIFIED' } });
+          const p = info && info.cloudaicompanionProject;
+          project = typeof p === 'string' ? p : (p && p.id) || '';
+        } catch (e) {
+          if (e && e.message === 'NOT_LOGGED_IN') throw e;
+        }
+      }
+      const data = await postJson(host, '/v1internal:retrieveUserQuota', project ? { project } : {});
+      const windows = parseGeminiCli(data);
+      if (windows.length) return windows;
+    } catch (e) {
+      if (e && e.message === 'NOT_LOGGED_IN') throw e;
+      lastErr = e;
+    }
+  }
+  if (lastErr) throw lastErr;
+  return [];
 }
 
 function parseClaude(raw) {
@@ -425,11 +1014,11 @@ function parseCodex(raw) {
   if (!raw || typeof raw !== 'object') return [];
   const rl = raw.rate_limit || raw;
   if (!rl || typeof rl !== 'object') return [];
-  const toWin = (w, label) => w && ({
+  const toWin = (w, label) => w && typeof w === 'object' && ({
     label,
-    used: w.used_percent ?? 0,
-    resetAt: w.reset_at ? w.reset_at * 1000
-      : w.reset_after_seconds ? Date.now() + w.reset_after_seconds * 1000 : null
+    used: clampPct(Number.isFinite(Number(w.used_percent)) ? w.used_percent : 0),
+    resetAt: validTs(w.reset_at ? Number(w.reset_at) * 1000
+      : w.reset_after_seconds ? Date.now() + Number(w.reset_after_seconds) * 1000 : null)
   });
   return [toWin(rl.primary_window, '5 小時額度'), toWin(rl.secondary_window, '每週額度')].filter(Boolean);
 }
@@ -442,8 +1031,8 @@ function parseGrok(raw) {
     .filter(x => x && typeof x.remainingQueries === 'number' && x.totalQueries > 0)
     .map(x => ({
       label: x.windowSizeSeconds ? `${x.model}（每 ${fmtWindow(x.windowSizeSeconds)}）` : x.model,
-      used: (1 - x.remainingQueries / x.totalQueries) * 100,
-      resetAt: x.waitTimeSeconds ? Date.now() + x.waitTimeSeconds * 1000 : null
+      used: clampPct((1 - x.remainingQueries / x.totalQueries) * 100),
+      resetAt: validTs(x.waitTimeSeconds ? Date.now() + Number(x.waitTimeSeconds) * 1000 : null)
     }));
 }
 
@@ -452,8 +1041,8 @@ function parseOllamaApi(j) {
   const L = j.limits || {};
   const names = { session: '工作階段額度', weekly: '每週額度', monthly: '每月額度' };
   return Object.entries(names)
-    .filter(([k]) => L[k] && typeof L[k].usage === 'number')
-    .map(([k, label]) => ({ label, used: L[k].usage * 100, resetAt: null }));
+    .filter(([k]) => L[k] && typeof L[k].usage === 'number' && Number.isFinite(L[k].usage))
+    .map(([k, label]) => ({ label, used: clampPct(L[k].usage * 100), resetAt: null }));
 }
 
 // ---------- 類型定義 ----------
@@ -502,13 +1091,28 @@ const TYPES = {
     usageUrl: a => `https://gemini.google.com/u/${Number(a.options.gu) || 0}/usage`,
     experimental: true,
     fields: [{ key: 'gu', label: 'Google 帳號順位', placeholder: '0＝第一個登入的帳號，第二個填 1' }],
-    note: '直接解析 gemini.google.com/u/<順位>/usage 預先載入的用量資料。這頁 Google 是分批開放的，'
-      + '帳號還沒拿到就會被導回 Gemini 首頁，這時讀不到額度不是程式的問題。'
-      + '登入多個 Google 帳號時，請填對「帳號順位」。',
+    note: '優先以帳號 Cookie 直接讀取 Gemini 用量頁與 GraphQL 資料，失敗再退回隱藏網頁與進度條解析。'
+      + '若帳號尚未開放 /usage 頁面會被導回首頁；登入多個 Google 帳號時請填對「帳號順位」。',
+    api: (a, ses) => geminiApi(ses, a),
     page: () => inject(geminiUsage),
     parse: parseGemini,
     reload: true,
-    emptyHint: '頁面裡找不到用量資料。這頁 Google 是分批開放的，帳號還沒拿到就讀不到。'
+    emptyHint: '頁面裡找不到用量資料。這頁 Google 是分批開放的，帳號還沒拿到就讀不到；可改用「Gemini CLI」讀取本機額度。'
+  },
+  'gemini-cli': {
+    label: 'Gemini CLI（本機 Code Assist 額度）',
+    home: 'https://gemini.google.com/u/0/usage',
+    experimental: true,
+    tokenOnly: true,
+    note: '讀取本機 Gemini CLI 登入後的 ~/.gemini/oauth_creds.json 並查詢各模型剩餘額度與重置時間。'
+      + '若顯示尚未登入或權限過期，請在終端機執行一次 gemini 指令重新授權即可。',
+    fields: [
+      { key: 'credsPath', label: 'OAuth 憑證檔路徑', placeholder: '可留空，預設讀取 ~/.gemini/oauth_creds.json' },
+      { key: 'project', label: 'Google Cloud 專案 ID', placeholder: '可留空，自動向 Code Assist 查詢' }
+    ],
+    node: geminiCliNode,
+    parse: parseGeminiCli,
+    emptyHint: '已連上 Code Assist，但目前沒有回傳模型額度資料。請確認已在終端機登入 Gemini CLI。'
   },
   ollama: {
     label: 'Ollama Cloud',
@@ -580,4 +1184,8 @@ function publicTypes() {
   }]));
 }
 
-module.exports = { TYPES, publicTypes, scrapeUsage, parseClaude, parseCodex, parseGrok, parseOllamaApi };
+module.exports = {
+  TYPES, publicTypes, scrapeUsage,
+  parseClaude, parseCodex, parseGrok, parseOllamaApi,
+  parseGemini, parseGeminiCli, parseScrapedLines, parseResetText, extractGeminiPoolsFromText
+};

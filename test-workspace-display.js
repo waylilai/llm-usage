@@ -14,7 +14,7 @@ function browser(storage = new Map()) {
     querySelectorAll() { return []; }
     setAttribute() {} after() {} append() {}
   }
-  for (const id of ['topbar', 'islandWrap']) nodes.set(id, new Element());
+  for (const id of ['topbar', 'islandWrap', 'motionMode']) nodes.set(id, new Element());
   const document = { body: new Element(), getElementById: id => nodes.get(id), createElement: () => { const n = new Element(); created.push(n); return n; }, querySelector: s => nodes.get(s === '.topbar' ? 'topbar' : s.slice(1)), querySelectorAll: () => [] };
   let hash = '#miner'; const location = { search: '' }; Object.defineProperty(location, 'hash', { get: () => hash, set: value => { hash = value.startsWith('#') ? value : '#' + value; } });
   const window = { Workspaces, addEventListener: (type, fn) => (listeners[type] ||= []).push(fn), dispatchEvent: e => { for (const fn of listeners[e.type] || []) fn(e); } };
