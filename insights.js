@@ -26,11 +26,12 @@ const DEFAULTS = {
   snoozeUntil: 0, maintenanceUntil: 0,
   usageRefreshSec: 60,                    // 預測會在重置前用完時提醒
   quiet: { on: false, from: '22:00', to: '08:00' },
-  teams: { on: false, usage: true, api: true, daily: false },
+  teams: { on: false, usage: true, api: true, daily: false, format: 'auto' },
   daily: { on: false, time: '09:00' },
   shortcut: { on: true, key: 'Control+Alt+L' },
   costBudget: { on: false, dailyUsd: 0, monthlyUsd: 0 },     // AI 花費預算（估算值）；0＝不限
   agentAlerts: true,                                          // AI 員工進入「等你批准」時通知
+  useBeforeReset: true,                                       // 額度將在 30 分鐘內重置且仍剩 ≥60% 時發出防浪費輕提示
   prices: {}                                                  // 覆寫單價：{ "模型名稱的一段": [輸入, 輸出, 快取讀, 快取寫] }（每百萬 tokens 美元）
 };
 
@@ -106,10 +107,10 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
     usageRefreshSec: settings.usageRefreshSec || 60,
     workspaces: Workspaces.normalize(settings.workspaces),
     quiet: { ...settings.quiet },
-    teams: { on: !!settings.teams.on, usage: !!settings.teams.usage, api: !!settings.teams.api, daily: !!settings.teams.daily, urlSet: teamsUrlSet },
+    teams: { on: !!settings.teams.on, usage: !!settings.teams.usage, api: !!settings.teams.api, daily: !!settings.teams.daily, format: settings.teams.format || 'auto', urlSet: teamsUrlSet },
     daily: { ...settings.daily },
     shortcut: { ...settings.shortcut },
-    costBudget: { ...settings.costBudget }, agentAlerts: settings.agentAlerts !== false, prices: { ...settings.prices }
+    costBudget: { ...settings.costBudget }, agentAlerts: settings.agentAlerts !== false, useBeforeReset: settings.useBeforeReset !== false, prices: { ...settings.prices }
   });
 
   async function saveSettings(input = {}, commit = true) {
@@ -140,9 +141,11 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
       next.costBudget = { on: !!input.costBudget.on, dailyUsd: money(input.costBudget.dailyUsd), monthlyUsd: money(input.costBudget.monthlyUsd) };
     }
     if (input.agentAlerts !== undefined) next.agentAlerts = !!input.agentAlerts;
+    if (input.useBeforeReset !== undefined) next.useBeforeReset = !!input.useBeforeReset;
     if (input.prices !== undefined) next.prices = cleanPrices(input.prices);
     if (input.teams) {
       for (const k of ['on', 'usage', 'api', 'daily']) if (input.teams[k] !== undefined) next.teams[k] = !!input.teams[k];
+      if (input.teams.format && ['auto', 'teams', 'discord', 'slack', 'telegram', 'generic'].includes(input.teams.format)) next.teams.format = input.teams.format;
       // url：undefined＝不變、''＝清除、其他＝更新
       if (input.teams.url === '') delete next.teams.urlEnc;
       else if (typeof input.teams.url === 'string') {
@@ -304,20 +307,52 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
     };
   }
 
+  function detectWebhookKind(url, format = 'auto') {
+    if (format && format !== 'auto') return format;
+    const u = String(url || '').toLowerCase();
+    if (u.includes('discord.com/api/webhooks') || u.includes('discordapp.com/api/webhooks')) return 'discord';
+    if (u.includes('hooks.slack.com/')) return 'slack';
+    if (u.includes('api.telegram.org/bot')) return 'telegram';
+    if (u.includes('notify-api.line.me') || u.includes('api.line.me')) return 'generic';
+    return 'teams';
+  }
+
+  function webhookPayload(url, title, body, level, format = 'auto') {
+    const kind = detectWebhookKind(url, format);
+    const footer = `LLM 能量站${version ? ' v' + version : ''} · ${fmtDate(now())}`;
+    if (kind === 'discord') {
+      const color = { bad: 0xef4444, warn: 0xf59e0b, good: 0x22c55e }[level] || 0x38bdf8;
+      return { embeds: [{ title, description: body, color, footer: { text: footer } }] };
+    }
+    if (kind === 'slack') {
+      return { text: `*${title}*\n${body}\n_${footer}_` };
+    }
+    if (kind === 'telegram') {
+      let chatId;
+      try { chatId = new URL(url).searchParams.get('chat_id') || undefined; } catch { /* 略過 */ }
+      return { ...(chatId ? { chat_id: chatId } : {}), text: `${title}\n${body}\n(${footer})` };
+    }
+    if (kind === 'generic') {
+      return { title, body, text: `${title}\n${body}`, level, timestamp: now(), source: 'llm-usage-widget' };
+    }
+    return teamsPayload(title, body, level);
+  }
+
   async function sendTeams(title, body, level) {
     const url = await teamsUrl();
-    if (!url) return { ok: false, error: '還沒設定 Teams Webhook 網址' };
+    if (!url) return { ok: false, error: '還沒設定 Webhook 網址' };
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 10e3);
     try {
+      const payload = webhookPayload(url, title, body, level, settings.teams.format || 'auto');
       const r = await fetchImpl(url, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(teamsPayload(title, body, level)), signal: ctrl.signal
+        body: JSON.stringify(payload), signal: ctrl.signal
       });
       if (r.status >= 200 && r.status < 300) return { ok: true };
-      return { ok: false, error: `Teams 回應狀態碼 ${r.status}` };
+      return { ok: false, error: `Webhook 回應狀態碼 ${r.status}` };
     } catch (e) {
-      return { ok: false, error: e && e.name === 'AbortError' ? 'Teams 連線逾時' : '無法連線到 Teams' };
+      return { ok: false, error: e && e.name === 'AbortError' ? 'Webhook 連線逾時' : '無法連線到 Webhook' };
     } finally { clearTimeout(timer); }
   }
 
@@ -390,6 +425,21 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
               kind: 'usage-predict', level: 'warn', channel: 'usage',
               title: '⏳ 照這個速度會提早用完',
               body: `${name}預計 ${fmtTime(pr.etaAt)} 用完，比重置早 ${early} 分鐘（目前每小時用掉 ${pr.ratePerHour}%）`
+            });
+          }
+        }
+
+        // 防浪費輕提示：額度將在 30 分鐘內重置且仍剩 ≥60% → 每輪重置只提醒一次
+        if (settings.useBeforeReset !== false && w.resetAt) {
+          const untilMs = w.resetAt - now();
+          const sameSurplus = st.surplusFor != null && Math.abs(st.surplusFor - w.resetAt) < 15 * MIN;
+          if (untilMs > 2 * MIN && untilMs <= 30 * MIN && left >= 60 && !sameSurplus) {
+            st.surplusFor = w.resetAt;
+            const minsLeft = Math.max(1, Math.round(untilMs / MIN));
+            alert({
+              kind: 'usage-surplus', level: 'info', channel: 'usage',
+              title: '🎁 額度即將重置但餘額充裕',
+              body: `${name}還剩 ${Math.round(left)}%，將在 ${minsLeft} 分鐘後（${fmtTime(w.resetAt)}）重置，適合把握時間跑批次測試或重構`
             });
           }
         }
@@ -470,9 +520,42 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
     waitingSeen.set(id, t);
     if (waitingSeen.size > 200) for (const [k, v] of waitingSeen) if (t - v > 3600e3) waitingSeen.delete(k);
     const ask = wait === 'answer';
+    const srcLabel = ({ claude: 'Claude Code', codex: 'Codex', agy: 'AGY', gemini: 'Gemini' })[String(source || '').toLowerCase()] || source || 'AI';
     alert({ kind: 'agent-waiting', level: 'warn', title: ask ? '🙋 AI 員工有問題要問你' : '🖐️ AI 員工在等你批准',
-      body: `「${project || '任務'}」（${source || 'AI'}）${ask ? '在等你回答問題' : '需要你批准才能繼續'}` });
+      body: `「${project || '任務'}」（${srcLabel}）${ask ? '在等你回答問題' : '需要你批准才能繼續'}` });
     return true;
+  }
+
+  // AI 員工久候二次輕提醒：持續停在 waiting 超過 3 分鐘仍未處理時補提醒一次（同一段等待不重複打擾）
+  const longWaiting = new Map();
+  function checkLongWaiting(agentList = []) {
+    if (settings.agentAlerts === false) return 0;
+    const t = now(), active = new Set();
+    let count = 0;
+    for (const a of agentList || []) {
+      if (!a || a.state !== 'waiting' || !a.id) continue;
+      active.add(a.id);
+      let rec = longWaiting.get(a.id);
+      if (!rec) {
+        const since = Number.isFinite(a.last) && a.last <= t ? a.last : t;
+        rec = { since, reminded: false };
+        longWaiting.set(a.id, rec);
+      }
+      if (!rec.reminded && t - rec.since >= 3 * MIN) {
+        rec.reminded = true;
+        count++;
+        const mins = Math.max(3, Math.round((t - rec.since) / MIN));
+        const ask = a.wait === 'answer';
+        const srcLabel = ({ claude: 'Claude Code', codex: 'Codex', agy: 'AGY', gemini: 'Gemini' })[String(a.source || '').toLowerCase()] || a.source || 'AI';
+        alert({
+          kind: 'agent-waiting-long', level: 'warn',
+          title: '⏰ AI 員工仍在等你回應',
+          body: `「${a.project || '任務'}」（${srcLabel}）已等待約 ${mins} 分鐘，${ask ? '請回答問題以繼續' : '請回視窗批准權限'}`
+        });
+      }
+    }
+    for (const id of [...longWaiting.keys()]) if (!active.has(id)) longWaiting.delete(id);
+    return count;
   }
 
   // 每分鐘呼叫一次：過了設定的時間、今天還沒發過，就發
@@ -498,7 +581,8 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
     'pm-reminder': '個人行程提醒', 'pm-digest': '總 PM 簡報', 'pm-nudge': '總 PM 催辦', 'pm-job': '派工進度',
     'usage-low': '額度偏低', 'usage-reset': '額度重置', 'usage-predict': '耗盡預測',
     'api-down': 'API 異常', 'api-up': 'API 恢復', daily: '每日摘要', 'teams-fail': 'Teams 失敗', test: '測試',
-    'cost-near': 'AI 花費接近預算', 'cost-over': 'AI 花費超過預算', 'agent-waiting': 'AI 員工等你批准'
+    'cost-near': 'AI 花費接近預算', 'cost-over': 'AI 花費超過預算', 'agent-waiting': 'AI 員工等你批准',
+    'agent-waiting-long': 'AI 員工久候提醒', 'usage-surplus': '重置前餘額提醒'
   };
   function eventsCsv() {
     // 開頭是 = + - @ 的儲存格在 Excel 會被當公式，前面補單引號擋掉
@@ -533,11 +617,11 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
   }
 
   return {
-    load, flush, tick, onUsage, onApiNotify, alert, checkCost, agentWaiting,
+    load, flush, tick, onUsage, onApiNotify, alert, checkCost, agentWaiting, checkLongWaiting,
     publicSettings, saveSettings, prepareSettings: input => saveSettings(input, false), settings: () => settings,
     predictions: () => predict(lastResults), historyFor, listEvents, eventsCsv,
     overall, testTeams, inQuiet,
     acknowledge: id => { const e = events.find(x => x.id === id); if (e) { e.acknowledged = true; saveEvents(); } return !!e; },
-    _teamsPayload: teamsPayload, _keyOf: keyOf
+    _teamsPayload: teamsPayload, _webhookPayload: webhookPayload, _detectWebhookKind: detectWebhookKind, _keyOf: keyOf
   };
 };

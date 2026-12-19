@@ -80,15 +80,15 @@
       g.strokeStyle = 'rgba(30,15,5,.35)'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke();
     }
   };
-  const checker = (g) => {                               // 黑白格磁磚（咖啡館經典）
+  const checker = (g) => {                               // 精品咖啡館：暖白洞石×濃縮咖啡大理石方磚
     for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
-      g.fillStyle = (x + y) % 2 ? 'rgba(60,45,35,.55)' : 'rgba(255,250,240,.55)';
+      g.fillStyle = (x + y) % 2 ? 'rgba(68,52,42,.40)' : 'rgba(255,248,236,.58)';
       g.fillRect(x * 32, y * 32, 32, 32);
-      g.strokeStyle = 'rgba(120,100,80,.35)'; g.lineWidth = 1; g.strokeRect(x * 32 + 0.5, y * 32 + 0.5, 31, 31);   // 磁磚縫
-      g.fillStyle = 'rgba(255,255,255,.16)'; g.fillRect(x * 32 + 2, y * 32 + 2, 12, 2);                       // 釉面反光
+      g.strokeStyle = 'rgba(176,144,98,.32)'; g.lineWidth = 1; g.strokeRect(x * 32 + 0.5, y * 32 + 0.5, 31, 31);   // 黃銅細磚縫
+      g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(x * 32 + 2, y * 32 + 2, 14, 2);
     }
-    g.fillStyle = 'rgba(80,60,40,.07)';
-    for (let i = 0; i < 90; i++) g.fillRect((i * 53) % 256, (i * 97) % 256, 2, 1);                               // 細小磨損
+    g.fillStyle = 'rgba(90,68,48,.05)';
+    for (let i = 0; i < 80; i++) g.fillRect((i * 53) % 256, (i * 97) % 256, 2, 1);
   };
   const terracotta = (g, rnd) => {                       // 步道：赤陶方磚
     for (let y = 0; y < 256; y += 32) for (let x = 0; x < 256; x += 32) {
@@ -516,16 +516,25 @@
     layout: { maxApis: 6, shape: 'rect', plate: { w: 3.6, d: 3.6 }, spacing: 1.0, links: false, groundFlush: true },
     world: {
       terrain: false, noFireflies: false, noBob: true, clouds: false,
-      ground: { day: '#a9784a', night: '#24180f', deepDay: '#8f6238', deepNight: '#170f09' },
-      groundTex: { scale: 0.16, draw: (g) => {                                                            // 區域外面的整片木地板（灰階，乘在上面）
+      // 歐風海濱石板大道廣場（取代原本無止境延伸的木地板海，與外圍柏油車道及摩天樓自然銜接）
+      ground: { day: '#5a6370', night: '#1c2536', deepDay: '#3e4756', deepNight: '#111827' },
+      groundTex: { scale: 0.14, draw: (g) => {
         g.fillStyle = '#808080'; g.fillRect(0, 0, 256, 256);
-        for (let y = 0; y < 256; y += 32) { for (let x = (y / 32) % 2 ? 40 : -40; x < 256; x += 160) { const v = 112 + ((x * 7 + y * 13) % 40); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(x + 1, y + 1, 158, 30); } g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(0, y, 256, 2); }
+        for (let y = 0; y < 256; y += 32) {
+          const off = (y / 32) % 2 ? 32 : 0;
+          for (let x = -off; x < 256; x += 64) {
+            const v = 114 + ((x * 11 + y * 17) % 28);
+            g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(x + 1.5, y + 1.5, 61, 29);
+            g.fillStyle = 'rgba(255,255,255,.07)'; g.fillRect(x + 2, y + 2, 59, 2);
+          }
+          g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(0, y, 256, 2);
+        }
       } },
       backdrop
     },
     pad: {
-      tex: { top: { base: ['#c49a6c', '#b98a5e', '#a9c2a0', '#d6c3a0', '#c4876a', '#9bb5c4'], draw: plank }, pave: { base: '#e9dcc3', draw: checker }, path: { base: '#a8603f', draw: terracotta } },
-      seam: 0.01, lip: '#7a5436', plazaEdge: '#c8a46a', glow: '#ffb454', roughness: 0.8,
+      tex: { top: { base: ['#c49a6c', '#b7895c', '#9eb59a', '#d6c3a4', '#be8468', '#96aebc'], draw: plank }, pave: { base: '#efe2cb', draw: checker }, path: { base: '#9e5d40', draw: terracotta } },
+      seam: 0.01, lip: '#4f3728', plazaEdge: '#d4af6e', glow: '#ffbe64', roughness: 0.72,
       underside: { type: 'none' }
     },
     apiArch: ARCH, core, decorate,

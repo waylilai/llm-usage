@@ -76,6 +76,66 @@
     try{const r=await fetch('/api/open?target='+b.dataset.open,{method:'POST',headers:{'X-Widget-Action':'open'}});if(!r.ok)throw new Error();}
     catch{transientAlert='請先啟動桌面程式，再從 http://127.0.0.1:3939 開啟此頁。設定將在桌面視窗開啟。';transientUntil=Date.now()+8000;connection();}
   });
+  // ---------- 偏好設定：Hooks 狀態燈與一鍵安裝／本機帳號自動偵測 ----------
+  const hooksBox = document.getElementById('prefHooks');
+  function paintHooks(hs) {
+    if (!hooksBox || !hs) return;
+    const rows = [
+      ['claude', 'Claude Code', hs.claude || hs],
+      ['codex',  'Codex',       hs.codex],
+      ['agy',    'AGY',         hs.agy]
+    ];
+    hooksBox.innerHTML = rows.map(([k, label, st]) => {
+      const on = !!(st && st.installed), part = !!(st && st.partial), inter = !!(st && st.interactive);
+      const cls = on && inter ? 'on' : (on || part) ? 'part' : 'off';
+      const txt = on && inter ? '已啟用 3D 回覆' : on ? '需升級互動' : part ? '部分' : '未安裝';
+      const mode = on && !inter ? 'install' : 'toggle';
+      const btnTxt = on && !inter ? '升級 3D 回覆' : (on || part ? '移除' : '一鍵安裝');
+      return `<div class="hk-row"><span><i class="hk-dot ${cls}"></i>${esc(label)} <small>${txt}</small></span>
+        <button type="button" data-hook="${k}" data-hook-mode="${mode}">${btnTxt}</button></div>`;
+    }).join('');
+  }
+  if (hooksBox && C.getMode() === 'server') {
+    fetch('/api/hooks', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => d && paintHooks(d.hooks)).catch(() => {});
+    hooksBox.addEventListener('click', async e => {
+      const b = e.target.closest('button[data-hook]');
+      if (!b || b.disabled) return;
+      b.disabled = true; b.textContent = '處理中…';
+      try {
+        const mode = b.dataset.hookMode || 'toggle';
+        const r = await fetch('/api/hooks?target=' + encodeURIComponent(b.dataset.hook) + '&mode=' + encodeURIComponent(mode), { method: 'POST', headers: { 'x-widget-action': 'hooks' } });
+        const d = await r.json();
+        if (d.hooks) paintHooks(d.hooks);
+        transientAlert = d.ok ? d.message : ('Hooks 設定失敗：' + (d.error || '未知錯誤'));
+        transientUntil = Date.now() + 6000; connection();
+      } catch {
+        transientAlert = '無法連線到桌面版設定 Hooks'; transientUntil = Date.now() + 6000; connection();
+      }
+    });
+  }
+  window.addEventListener('agents-data', e => { if (e.detail && e.detail.hooks) paintHooks(e.detail.hooks); });
+  const detectBtn = document.getElementById('prefDetect');
+  if (detectBtn) {
+    detectBtn.onclick = async () => {
+      if (preferences) preferences.open = false;
+      if (C.getMode() !== 'server') {
+        transientAlert = '請從桌面版開啟即時儀表板後再執行自動偵測。'; transientUntil = Date.now() + 6000; connection(); return;
+      }
+      try {
+        const g = await fetch('/api/accounts-detect', { cache: 'no-store' }).then(r => r.json());
+        const cands = g.candidates || [];
+        if (!cands.length) {
+          transientAlert = '✓ 本機已安裝的 AI 工具皆已在監控清單中。'; transientUntil = Date.now() + 5000; connection(); return;
+        }
+        const add = await fetch('/api/accounts-detect', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-widget-action': 'accounts-detect' }, body: '{}' }).then(r => r.json());
+        transientAlert = `✓ 已自動加入 ${add.added} 個本機 AI 帳號（${cands.map(c => c.name).join('、')}），正在讀取額度…`;
+        transientUntil = Date.now() + 7000; connection();
+        C.refresh(d => window.dispatchEvent(new CustomEvent('usage-data', { detail: d })));
+      } catch {
+        transientAlert = '自動偵測失敗，請確認桌面程式正在執行。'; transientUntil = Date.now() + 6000; connection();
+      }
+    };
+  }
   function selected(name, bad, favorite, system){if(system !== undefined && currentProfile?.system && String(system).toLowerCase() !== currentProfile.system.toLowerCase()) return false;const q=document.getElementById('dashboardSearch').value.trim().toLowerCase(),f=document.getElementById('dashboardFilter').value;return String(name || '').toLowerCase().includes(q)&&(f!=='bad'||bad)&&(f!=='favorite'||favorite);}
   function render(){
     connection();

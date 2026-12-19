@@ -19,6 +19,7 @@ handle('dock:action',(e,action)=>{if(action==='dock')dockState={...dockState,col
 handle('app:health',()=>({settings,storageIssues:[],encryptionAvailable:true}));handle('settings:get',()=>settings);
 handle('settings:events',()=>[event]);handle('settings:save',(_,v)=>({ok:true,settings:Object.assign(settings,v)}));handle('settings:ack',()=>true);
 handle('accounts:get',()=>({accounts,types,results:usage}));handle('accounts:retry',()=>true);
+handle('accounts:detect',()=>({candidates:[]}));handle('settings:hooks',()=>({installed:false}));
 const savedAccounts=[];
 handle('accounts:save',(_,a)=>{
   savedAccounts.push(a);

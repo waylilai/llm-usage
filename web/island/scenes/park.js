@@ -638,25 +638,25 @@
     layout: { maxApis: 6, shape: 'rect', plate: { w: 3.8, d: 3.8 }, spacing: 1.0, links: false, groundFlush: true },   // 草地上的園區，以彩旗串連
     world: {
       terrain: false, noFireflies: false, noBob: true,
-      ground: { day: '#7ccf6a', night: '#2f6150', deepDay: '#6cc05e', deepNight: '#244d44' },
-      groundTex: {                                                                                  // 割草條紋＋小花＋碎石
+      ground: { day: '#45805d', night: '#173638', deepDay: '#2c5a46', deepNight: '#0e2228' },
+      groundTex: {                                                                                  // 精品海濱公園草坪＋花徑微紋
         scale: 0.12,
         draw(g, size) {
           const S = size || 256;
           g.fillStyle = 'rgb(128,128,128)'; g.fillRect(0, 0, S, S);
-          for (let i = 0; i < 16; i++) { g.fillStyle = i % 2 ? 'rgba(255,255,255,.05)' : 'rgba(0,0,0,.05)'; g.fillRect(0, i * S / 16, S, S / 16); }
+          for (let i = 0; i < 16; i++) { g.fillStyle = i % 2 ? 'rgba(255,255,255,.04)' : 'rgba(0,0,0,.04)'; g.fillRect(0, i * S / 16, S, S / 16); }
           let s = 7; const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
-          for (let i = 0; i < 40; i++) { g.fillStyle = 'rgba(0,0,0,.12)'; g.fillRect(r() * S, r() * S, 2, 5); }
-          const fc = ['rgba(255,255,255,.9)', 'rgba(255,230,120,.9)', 'rgba(255,150,200,.8)'];
-          for (let i = 0; i < 14; i++) { g.fillStyle = fc[i % 3]; g.beginPath(); g.arc(r() * S, r() * S, 1.6, 0, 7); g.fill(); }
-          for (let i = 0; i < 10; i++) { g.fillStyle = 'rgba(200,190,170,.5)'; g.beginPath(); g.arc(r() * S, r() * S, 2, 0, 7); g.fill(); }
+          for (let i = 0; i < 48; i++) { g.fillStyle = 'rgba(0,0,0,.10)'; g.fillRect(r() * S, r() * S, 2, 5); }
+          const fc = ['rgba(255,255,255,.82)', 'rgba(255,226,130,.85)', 'rgba(255,154,204,.8)'];
+          for (let i = 0; i < 16; i++) { g.fillStyle = fc[i % 3]; g.beginPath(); g.arc(r() * S, r() * S, 1.5, 0, 7); g.fill(); }
+          for (let i = 0; i < 10; i++) { g.fillStyle = 'rgba(200,190,170,.42)'; g.beginPath(); g.arc(r() * S, r() * S, 2, 0, 7); g.fill(); }
         }
       },
       backdrop
     },
     pad: {
-      tex: { top: { base: ['#ffd1e3', '#c9f2e2', '#fff0b3', '#ffd1e3'], draw: candy }, pave: { base: '#fff3d6', draw: wheelTile }, path: { base: '#ffffff', draw: stripes } },
-      seam: 0.01, lip: '#ff7eb6', plazaEdge: '#ffd84d', glow: '#ffcf6a', roughness: 0.6,
+      tex: { top: { base: ['#ecc4d6', '#bbe3d4', '#f2e0ad', '#ecc4d6'], draw: candy }, pave: { base: '#f4e6c6', draw: wheelTile }, path: { base: '#efe8de', draw: stripes } },
+      seam: 0.01, lip: '#d85c94', plazaEdge: '#f8c848', glow: '#ffcf6a', roughness: 0.56,
       underside: { type: 'none' }
     },
     apiArch: ARCH, core, decorate,

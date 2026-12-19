@@ -49,7 +49,7 @@ const check = async (name, fn) => { await fn(); count++; console.log('✓', name
     const m = /const workSpell = \(\) => (\d+) \+ Math\.random\(\) \* (\d+);\s*const walkSpell = \(\) => (\d+) \+ Math\.random\(\) \* (\d+);/.exec(crew);
     assert(m, '找不到工作／走動時間');
     const [work, walk] = [[+m[1], +m[2]], [+m[3], +m[4]]];
-    assert(work[0] >= 30 && walk[0] + walk[1] <= 20 && work[0] > 3 * (walk[0] + walk[1]), '工作時間要遠長於走動時間');
+    assert(work[0] + work[1] / 2 >= 9 && work[0] + work[1] / 2 <= 11 && walk[0] + walk[1] <= 8, '每約 10 秒離開工位走動一小段');
     // 浮島工作點：24 格去掉主機前 3 格＝21 格，7 種角色 × 3 個位置剛好用完、不重複
     const slots = []; for (let i = 0; i < 24; i++) if (Math.abs(i / 24 - 0.5) > 1.5 / 24) slots.push(i / 24);
     const used = new Set(); for (let r = 0; r < 7; r++) for (let j = 0; j < 3; j++) used.add(slots[(r + j * 7) % slots.length]);

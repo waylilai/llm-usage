@@ -663,13 +663,13 @@
     minutes: 1260,
     world: {
       terrain: false, noFireflies: false, noBob: true,
-      ground: { day: '#6a6468', night: '#4a3a42', deepDay: '#55505a', deepNight: '#2a2028' },
+      ground: { day: '#505664', night: '#1f2232', deepDay: '#393e4c', deepNight: '#121422' },
       groundTex: { scale: 0.12, draw: roadTexF },
       backdrop
     },
     pad: {
-      tex: { top: { base: ['#3a3338', '#37313a', '#3d363a', '#352f35'], draw: asphaltF }, pave: { base: '#8a5d4a', draw: parquetF }, path: { base: '#a07a5a', draw: smallTileF } },
-      seam: 0.01, lip: '#2a1a1c', plazaEdge: GOLD, glow: '#ff6a3a', roughness: 0.7,
+      tex: { top: { base: ['#2b2a36', '#282938', '#2e2b38', '#262733'], draw: asphaltF }, pave: { base: '#744b3c', draw: parquetF }, path: { base: '#967154', draw: smallTileF } },
+      seam: 0.01, lip: '#1e1620', plazaEdge: GOLD, glow: '#ff6e40', roughness: 0.56,
       underside: { type: 'none' }
     },
     layout: { maxApis: 6,

@@ -1,4 +1,4 @@
-CC0 1.0 — https://creativecommons.org/publicdomain/zero/1.0/
+=== 內建離線曲目（CC0 1.0 — https://creativecommons.org/publicdomain/zero/1.0/）===
 
 green-hills.mp3 | Igor Gundarev | https://opengameart.org/content/green-hills | https://opengameart.org/sites/default/files/Green%20Hills.mp3
 magic-town.mp3 | controllerhead | https://opengameart.org/content/magic-town | https://opengameart.org/sites/default/files/Magic%20Town_0.mp3
@@ -9,3 +9,44 @@ carnival-rides.ogg | Écrivain | https://opengameart.org/content/carnival-rides 
 adventure-time.mp3 | Scribe | https://opengameart.org/content/adventure-time | https://opengameart.org/sites/default/files/adventuring_song.mp3
 8-bit-the-hero.ogg | Sygil | https://opengameart.org/content/8-bit-the-hero | https://opengameart.org/sites/default/files/The%20Hero_0.ogg
 happy-synths-loop-with-slight-christmas-feeling.ogg | 3xBlast | https://opengameart.org/content/happy-synths-loop-with-slight-christmas-feeling | https://opengameart.org/sites/default/files/Christmas%20synths.ogg
+
+=== YouTube 當年度熱門無版權音樂（36 首 · 透過官方 YouTube IFrame Player API 串流播放，不打包音檔）===
+來源頻道：NoCopyrightSounds (NCS) — https://www.youtube.com/@NoCopyrightSounds
+排序依據：Kworb NoCopyrightSounds YouTube 頻道當年度日均點播率排行（全數經 YouTube oEmbed 驗證可嵌入）
+
+01. Cartoon, Jéja - On & On (feat. Daniel Levi) | https://www.youtube.com/watch?v=K4DyBUG242c
+02. Lost Sky - Fearless pt.II (feat. Chris Linton) | https://www.youtube.com/watch?v=S19UcWdOA-I
+03. Janji - Heroes Tonight (feat. Johnning) | https://www.youtube.com/watch?v=3nQNiWdeH2Q
+04. Lost Sky - Dreams pt. II (feat. Sara Skinner) | https://www.youtube.com/watch?v=L7kF4MXXCoA
+05. Elektronomia - Sky High | https://www.youtube.com/watch?v=TW9d8vYrVFQ
+06. Warriyo - Mortals (feat. Laura Brehm) | https://www.youtube.com/watch?v=yJg-Y5byMMw
+07. Cartoon, Jéja - Why We Lose (feat. Coleman Trapp) | https://www.youtube.com/watch?v=zyXmsVwZqX4
+08. Different Heaven & EH!DE - My Heart | https://www.youtube.com/watch?v=jK2aIUmmdP4
+09. Disfigure - Blank | https://www.youtube.com/watch?v=p7ZsBPK656s
+10. DEAF KEV - Invincible | https://www.youtube.com/watch?v=J2X5mJ3HDYE
+11. Robin Hustin x TobiMorrow - Light It Up (feat. Jex) | https://www.youtube.com/watch?v=bdE_SyHad90
+12. Syn Cole - Feel Good | https://www.youtube.com/watch?v=q1ULJ92aldE
+13. Julius Dreisig & Zeus X Crona - Invisible | https://www.youtube.com/watch?v=QglaLzo_aPk
+14. Jim Yosef & Anna Yvette - Linked | https://www.youtube.com/watch?v=yHLtE1wFeRQ
+15. Lost Sky - Where We Started (feat. Jex) | https://www.youtube.com/watch?v=U9pGr6KMdyg
+16. Spektrem - Shine | https://www.youtube.com/watch?v=n4tK7LYFxI0
+17. Jim Yosef - Firefly | https://www.youtube.com/watch?v=x_OwcYTNbHs
+18. Unknown Brain - Why Do I? (feat. Bri Tolani) | https://www.youtube.com/watch?v=tcHJodG5hX8
+19. Unknown Brain - Say Goodbye (ft. Marvin Divine) | https://www.youtube.com/watch?v=rdD-DMTWqU4
+20. Elektronomia - Energy | https://www.youtube.com/watch?v=fzNMd3Tu1Zw
+21. Jo Cohen & Sex Whales - We Are | https://www.youtube.com/watch?v=C6IaUMAg3Dc
+22. Cartoon, Jéja - C U Again (ft. Mikk Mäe) VIP | https://www.youtube.com/watch?v=NJNp6DnAAIo
+23. Culture Code - Make Me Move (feat. Karra) | https://www.youtube.com/watch?v=vBGiFtb8Rpw
+24. Jim Yosef - Link | https://www.youtube.com/watch?v=9iHM6X6uUH8
+25. Electro-Light - Symbolism | https://www.youtube.com/watch?v=__CRWE-L45k
+26. Lensko - Let's Go! | https://www.youtube.com/watch?v=mSLuJYtl89Y
+27. Ship Wrek & Zookeepers - Ark | https://www.youtube.com/watch?v=8xlDwukxjnA
+28. Different Heaven - Nekozilla | https://www.youtube.com/watch?v=6FNHe3kf8_s
+29. Elektronomia - Limitless | https://www.youtube.com/watch?v=cNcy3J4x62M
+30. Axol x Alex Skrindo - You | https://www.youtube.com/watch?v=sA_p0rQtDXE
+31. Unknown Brain - Superhero (feat. Chris Linton) | https://www.youtube.com/watch?v=LHvYrn3FAgI
+32. Egzod & Maestro Chives - Royalty (ft. Neoni) | https://www.youtube.com/watch?v=C5fLxtJH2Qs
+33. Different Heaven - Safe And Sound | https://www.youtube.com/watch?v=13ARO0HDZsQ
+34. Diviners - Savannah (feat. Philly K) | https://www.youtube.com/watch?v=u1I9ITfzqFs
+35. Unknown Brain - MATAFAKA (feat. Marvin Divine) | https://www.youtube.com/watch?v=AlXfbVpDUdo
+36. Prismo - Stronger | https://www.youtube.com/watch?v=IIwiM777OzQ

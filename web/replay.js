@@ -5,6 +5,7 @@
 (function () {
   const $ = id => document.getElementById(id);
   const COLORS = { edit: '#4aa3ff', bash: '#ff9f43', read: '#34d1d1', search: '#7bd88f', web: '#b48cff', agent: '#ff6ad5', task: '#ffd166', mcp: '#9aa5ff', other: '#8f99b3', thinking: '#5b6489', waiting: '#f59e0b' };
+  const SRC = { claude: 'Claude', codex: 'Codex', agy: 'AGY', gemini: 'Gemini' };
   const NAMES = { edit: '修改檔案', bash: '執行指令', read: '讀資料', search: '搜尋', web: '上網', agent: '小幫手', task: '整理待辦', mcp: '外部工具', other: '其他工具', thinking: '思考中', waiting: '等你回應' };
   const GAP = 10 * 60e3;                 // 兩個事件間隔超過 10 分鐘，不當成一直在忙
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -42,8 +43,8 @@
     cursor = t0;
     $('legend').innerHTML = Object.keys(NAMES).map(k => `<span><i style="background:${COLORS[k]}"></i>${NAMES[k]}</span>`).join('');
     const box = $('lanes');
-    if (!lanes.length) { box.innerHTML = '<p class="empty">這段時間沒有 AI 員工事件。需要先在桌面版系統匣安裝「Claude Code 即時事件」，之後新開的對話才會被記錄。</p>'; draw(); return; }
-    box.innerHTML = lanes.map((l, i) => `<section class="lane"><header><b>${esc(l.source)} · ${esc(l.project)}</b><span id="st${i}"></span></header><canvas id="cv${i}" height="34"></canvas></section>`).join('');
+    if (!lanes.length) { box.innerHTML = '<p class="empty">這段時間沒有 AI 員工事件。需要先在桌面版系統匣安裝「AI 員工即時事件（Claude Code／Codex／AGY）」，之後新開的對話才會被記錄。</p>'; draw(); return; }
+    box.innerHTML = lanes.map((l, i) => `<section class="lane"><header><b>${esc(SRC[l.source] || l.source)} · ${esc(l.project)}</b><span id="st${i}"></span></header><canvas id="cv${i}" height="34"></canvas></section>`).join('');
     draw();
   }
 

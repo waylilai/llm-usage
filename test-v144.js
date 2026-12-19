@@ -26,7 +26,7 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
   // ---------- 掛鉤與檔案是否都接上了 ----------
   await check('場景包：掛鉤都在（浮島預設不變）、頁面載入所有場景檔、有切換按鈕與標題', () => {
     const island = read('web/island/island.js'), crew = read('web/island/crew.js'), html = read('web/index.html');
-    for (const need of ['applyScene', 'putApiBuilding', 'putCore', 'SCN.pad', 'SCN.hub', 'SCN.packet', 'padTex', 'uFlat', 'noBob', "data-act === 'scene'".replace("data-act", 'act'), 'visibleApis', 'maxApis', 'HC.noTanks', 'HC.screens', 'o.tick', '後牆螢幕']) assert(island.includes(need), 'island.js 缺 ' + need);
+    for (const need of ['applyScene', 'putApiBuilding', 'putCore', 'SCN.pad', 'SCN.hub', 'padTex', 'uFlat', 'noBob', "data-act === 'scene'".replace("data-act", 'act'), 'visibleApis', 'maxApis', 'HC.noTanks', 'HC.screens', 'o.tick', '後牆螢幕']) assert(island.includes(need), 'island.js 缺 ' + need);
     for (const need of ['SCN.server', 'SCN.bot', 'faceTexture', 'linesFor', 'titleOf', 'setScene', 'agentHome', 'hub.seats']) assert(crew.includes(need), 'crew.js 缺 ' + need);
     for (const id of ['island', 'cafe', 'office', 'market', 'airport', 'park']) assert(html.includes(`island/scenes/${id}.js`), '頁面沒載入 ' + id);
     assert(html.includes('data-act="scene"') && html.includes('islBrandTitle') && html.includes('islBrandBlurb'));

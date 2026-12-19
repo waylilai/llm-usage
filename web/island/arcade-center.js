@@ -28,7 +28,7 @@ window.buildArcadeCenter = function({T, CSS2DObject, group, pickables, bounds, t
       let mat = skins.get(kind);
       if (!mat) {
         const tex=window.arcadeArt(T,def.id,kind,true);
-        mat=new T.MeshLambertMaterial({map:tex});
+        mat=new T.MeshStandardMaterial({map:tex,roughness:.58,metalness:.06});
         skins.set(kind,mat);
       }
       const mesh=new T.Mesh(new T.PlaneGeometry(w,h),mat);
@@ -39,15 +39,23 @@ window.buildArcadeCenter = function({T, CSS2DObject, group, pickables, bounds, t
     }
     function part(x,y,z,w,h,d,c,geo=cube,lit=false) {
       const key=c+lit;
-      if (!mats.has(key)) mats.set(key,lit?new T.MeshStandardMaterial({color:c,emissive:c,emissiveIntensity:calmScene?.55:.85,roughness:.4}):new T.MeshStandardMaterial({color:c,roughness:.72}));
+      if (!mats.has(key)) mats.set(key,lit
+        ? new T.MeshStandardMaterial({color:c,emissive:c,emissiveIntensity:calmScene?.52:.76,roughness:.28,metalness:.08})
+        : new T.MeshStandardMaterial({color:c,roughness:.46,metalness:.24}));
       const m=new T.Mesh(geo,mats.get(key));
       m.position.set(x,y,z);m.scale.set(w,h,d);
+      m.castShadow=!lit;
       m.receiveShadow=true;
       room.add(m);
       return m;
     }
     const lamp=(x,y,z,w,h,d,c=color)=>part(x,y,z,w,h,d,c,cube,true);
-    if (sceneId === 'island') part(0,-.86,0,3.6,.72,3.5,'#4c5664');
+    if (sceneId === 'island') {
+      // 浮島專屬：海上漂浮碼頭基座＋四根入海支柱＋水面青光燈帶
+      part(0,-.62,0,4.55,.22,4.45,'#2a394a');
+      lamp(0,-.74,0,4.58,.055,4.48,'#3ff4e6');
+      for (const sx of [-1.85,1.85]) for (const sz of [-1.8,1.8]) part(sx,-1.25,sz,.24,1.35,.24,'#3c4b5c');
+    }
     part(0,-.32,0,4.25,.55,4.12,navy);
     lamp(0,-.19,0,4.28,.07,4.15);
     part(0,-.04,0,4.2,.1,4,floor);

@@ -15,40 +15,34 @@
     ok: '額度充足', warn: '額度偏低', danger: '額度即將用盡', empty: '額度已用盡', unknown: '等待帳號資料'
   };
 
-  // 220° 現代弧形計量表：弧長 r=40（半徑 40，角度從 160° 到 380°）
-  // 圓周 2*PI*40 = 251.327，220/360 * 251.327 = 153.59
-  const ARC_LEN = 153.6;
+  // 180° 彩色漸層指針計量表（紅 → 黃 → 綠光條＋指針）
   function gaugeSVG() {
     let ticks = '';
-    for (let i = 0; i <= 8; i++) {
-      const deg = 160 + (220 * i) / 8;
-      const rad = (deg * Math.PI) / 180;
-      const major = i % 2 === 0;
-      const r1 = major ? 31.5 : 33.5, r2 = 36;
-      const x1 = 56 + r1 * Math.cos(rad), y1 = 54 + r1 * Math.sin(rad);
-      const x2 = 56 + r2 * Math.cos(rad), y2 = 54 + r2 * Math.sin(rad);
+    for (let i = 0; i <= 10; i++) {
+      const a = Math.PI * (1 - i / 10);
+      const major = i % 5 === 0;
+      const r1 = major ? 34 : 37, r2 = 42;
+      const x1 = 60 + r1 * Math.cos(a), y1 = 62 - r1 * Math.sin(a);
+      const x2 = 60 + r2 * Math.cos(a), y2 = 62 - r2 * Math.sin(a);
       ticks += `<line class="g-tick${major ? ' major' : ''}" x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`;
     }
-    // 起點 160°: (56 + 40*cos160, 54 + 40*sin160) = (18.41, 67.68)
-    // 終點 380°(20°): (56 + 40*cos20, 54 + 40*sin20) = (93.59, 67.68)
-    const d = 'M 18.4 67.7 A 40 40 0 1 1 93.6 67.7';
-    return `<svg class="g-svg" viewBox="0 0 112 82" aria-hidden="true">
-      <path class="g-bg" d="${d}"/>
-      <path class="g-fill" d="${d}" pathLength="100"/>
+    return `<svg class="g-svg" viewBox="0 0 120 76" aria-hidden="true">
+      <path class="g-bg" d="M12 62 A48 48 0 0 1 108 62"/>
+      <path class="g-arc" d="M12 62 A48 48 0 0 1 108 62"/>
       ${ticks}
-      <circle class="g-knob" cx="18.4" cy="67.7" r="4.2"/>
+      <text class="g-t" x="3" y="74">E</text>
+      <text class="g-t" x="55" y="10">½</text>
+      <text class="g-t" x="110" y="74">F</text>
+      <g class="g-needle"><line x1="60" y1="62" x2="60" y2="21"/></g>
+      <circle class="g-hub" cx="60" cy="62" r="5.5"/>
     </svg>`;
   }
 
   function createGauge() {
     const el = document.createElement('div');
     el.className = 'gauge';
-    el.innerHTML = `<div class="g-dial">${gaugeSVG()}
-        <div class="g-center">
-          <div class="g-val"><span class="num">0</span><small>%</small></div>
-          <span class="g-sub">剩餘</span>
-        </div>
-      </div>
+    el.innerHTML = `<div class="g-dial">${gaugeSVG()}</div>
+      <div class="g-val"><span class="num">0</span><small>%</small></div>
       <div class="g-lbl"></div>
       <div class="g-cd" data-reset=""></div>`;
     return el;
@@ -59,15 +53,6 @@
     el.dataset.level = C.levelOf(left);
     el.style.setProperty('--left', left / 100);
     el.style.setProperty('--c', C.colorOf(left));
-    const fill = el.querySelector('.g-fill');
-    if (fill) fill.style.strokeDashoffset = (100 - left).toFixed(2);
-    const knob = el.querySelector('.g-knob');
-    if (knob) {
-      const deg = 160 + (220 * left) / 100;
-      const rad = (deg * Math.PI) / 180;
-      knob.setAttribute('cx', (56 + 40 * Math.cos(rad)).toFixed(1));
-      knob.setAttribute('cy', (54 + 40 * Math.sin(rad)).toFixed(1));
-    }
     const lbl = el.querySelector('.g-lbl');
     lbl.textContent = w.label;
     lbl.title = w.label;
@@ -161,7 +146,27 @@
     heroChoice = pick.value;
     try { localStorage.setItem('llm-hero-pick', heroChoice); } catch { /* 忽略 */ }
     renderHero();
+    window.dispatchEvent(new CustomEvent('hero-target-change'));
   };
+
+  function cycleHero(step = 1) {
+    buildPicker();
+    const opts = [...pick.options];
+    if (opts.length <= 1) return null;
+    const cur = Math.max(0, opts.findIndex(o => o.value === pick.value));
+    const next = (cur + (step >= 0 ? 1 : -1) + opts.length) % opts.length;
+    pick.value = heroChoice = opts[next].value;
+    try { localStorage.setItem('llm-hero-pick', heroChoice); } catch { /* 忽略 */ }
+    renderHero();
+    window.dispatchEvent(new CustomEvent('hero-target-change'));
+    return selectedTarget();
+  }
+  zone.addEventListener('wheel', e => {
+    if (!e.deltaY) return;
+    e.preventDefault();
+    cycleHero(e.deltaY > 0 ? 1 : -1);
+  }, { passive: false });
+  window.__widgetHero = { cycle: cycleHero, target: () => selectedTarget() };
 
   function selectedTarget() {
     const [id, idx] = (pick.value || 'auto').split(':');

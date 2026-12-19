@@ -22,6 +22,113 @@ const DEFAULTS = {
   expectText: '', slowMs: 0, yellowFrom: 1, redAbove: 5, enabled: true
 };
 
+// 解析貼上的 cURL 指令、OpenAPI 3／Swagger 2 JSON 或監控陣列 JSON → 監控設定草稿清單
+function tokenizeCurl(cmd) {
+  const out = [];
+  const s = String(cmd || '').replace(/\\\r?\n|\^\r?\n/g, ' ');
+  const re = /'([^']*)'|"((?:\\.|[^"\\])*)"|(\S+)/g;
+  let m;
+  while ((m = re.exec(s))) {
+    if (m[1] !== undefined) out.push(m[1]);
+    else if (m[2] !== undefined) out.push(m[2].replace(/\\(["\\nrt])/g, (_, c) => ({ n: '\n', r: '\r', t: '\t' }[c] || c)));
+    else out.push(m[3]);
+  }
+  return out;
+}
+
+function parseSingleCurl(cmd, defaultSystem = '') {
+  const toks = tokenizeCurl(cmd);
+  if (!toks.length) return null;
+  let url = '', method = '', body = '';
+  const headers = [];
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (i === 0 && /^curl(\.exe)?$/i.test(t)) continue;
+    if ((t === '-X' || t === '--request') && toks[i + 1]) { method = toks[++i].toUpperCase(); continue; }
+    if ((t === '-H' || t === '--header') && toks[i + 1]) { headers.push(toks[++i]); continue; }
+    if ((t === '-d' || t === '--data' || t === '--data-raw' || t === '--data-binary') && toks[i + 1] !== undefined) {
+      body = body ? body + '&' + toks[++i] : toks[++i];
+      continue;
+    }
+    if ((t === '-u' || t === '--user') && toks[i + 1]) {
+      headers.push('Authorization: Basic ' + Buffer.from(toks[++i]).toString('base64'));
+      continue;
+    }
+    if (t === '-I' || t === '--head') { method = 'HEAD'; continue; }
+    if (t === '--url' && toks[i + 1]) { url = toks[++i]; continue; }
+    if (!t.startsWith('-') && /^https?:\/\//i.test(t)) url = t;
+  }
+  if (!url) return null;
+  if (!method) method = body ? 'POST' : 'GET';
+  let name = '';
+  try {
+    const u = new URL(url);
+    const seg = u.pathname.split('/').filter(Boolean).slice(-2).join('/');
+    name = (seg ? `${u.hostname}/${seg}` : u.hostname).slice(0, 40);
+  } catch { name = url.slice(0, 40); }
+  return { name, system: defaultSystem || UNGROUPED, url, method, headers: headers.join('\n'), body, enabled: false };
+}
+
+function parseMonitorImport(raw, defaultSystem = '') {
+  const text = String(raw || '').trim();
+  if (!text) return [];
+  if (text.startsWith('{') || text.startsWith('[')) {
+    let data;
+    try { data = JSON.parse(text); } catch { throw new Error('JSON 格式無法解析'); }
+    if (Array.isArray(data)) {
+      return data.filter(x => x && x.url).map(x => ({
+        name: String(x.name || '').slice(0, 40),
+        system: String(x.system || defaultSystem || UNGROUPED).slice(0, 30),
+        url: String(x.url),
+        method: String(x.method || 'GET').toUpperCase(),
+        headers: typeof x.headers === 'string' ? x.headers : '',
+        body: typeof x.body === 'string' ? x.body : (x.body ? JSON.stringify(x.body) : ''),
+        expectStatus: x.expectStatus || DEFAULTS.expectStatus,
+        enabled: !!x.enabled
+      }));
+    }
+    if (data && typeof data === 'object' && Array.isArray(data.monitors)) return parseMonitorImport(JSON.stringify(data.monitors), defaultSystem);
+    // OpenAPI 3.x / Swagger 2.0
+    if (data && typeof data.paths === 'object') {
+      let base = '';
+      if (Array.isArray(data.servers) && data.servers[0]?.url) base = String(data.servers[0].url).replace(/\/+$/, '');
+      else if (data.host) base = `${(Array.isArray(data.schemes) && data.schemes[0]) || 'https'}://${data.host}${String(data.basePath || '').replace(/\/+$/, '')}`;
+      if (!/^https?:\/\//i.test(base)) throw new Error('OpenAPI 缺少完整伺服器網址（servers[0].url 或 host）');
+      const sys = String(defaultSystem || data.info?.title || UNGROUPED).slice(0, 30);
+      const out = [];
+      for (const [p, ops] of Object.entries(data.paths)) {
+        if (!ops || typeof ops !== 'object') continue;
+        for (const m of ['get', 'head', 'post', 'put']) {
+          const op = ops[m];
+          if (!op || typeof op !== 'object') continue;
+          const fullUrl = base + (p.startsWith('/') ? p : '/' + p);
+          const tag = Array.isArray(op.tags) && op.tags[0] ? String(op.tags[0]).slice(0, 30) : sys;
+          const title = String(op.summary || op.operationId || `${m.toUpperCase()} ${p}`).slice(0, 40);
+          out.push({ name: title, system: defaultSystem ? sys : tag, url: fullUrl, method: m.toUpperCase(), headers: '', body: '', enabled: false });
+          if (out.length >= 100) return out;
+        }
+      }
+      return out;
+    }
+    throw new Error('不認得的 JSON 格式（支援 OpenAPI 3／Swagger 2 或監控清單陣列）');
+  }
+  // 支援一次貼上多段 curl 指令或純網址清單
+  const chunks = text.split(/(?:^|\r?\n)\s*(?=curl(?:\.exe)?\s)/i).map(s => s.trim()).filter(Boolean);
+  const out = [];
+  for (const ch of chunks) {
+    if (/^curl(\.exe)?\s/i.test(ch)) {
+      const item = parseSingleCurl(ch, defaultSystem);
+      if (item) out.push(item);
+    } else {
+      for (const line of ch.split(/\r?\n/)) {
+        const u = line.trim();
+        if (/^https?:\/\//i.test(u)) out.push(parseSingleCurl('curl ' + u, defaultSystem));
+      }
+    }
+  }
+  return out.filter(Boolean).slice(0, 100);
+}
+
 module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, onChange }) {
   const dir = () => app.getPath('userData');
   const listFile = () => path.join(dir(), 'monitors.json');
@@ -389,8 +496,27 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       const headers = typeof input.headers === 'string' ? input.headers : await decrypt(m.headersEnc);
       return runCheck(m, headers);
     });
+
+    // 批次匯入 cURL／OpenAPI／JSON 清單
+    ipcMain.handle('monitors:importBatch', storage.configChange(async (_, payload) => {
+      const items = typeof payload?.text === 'string'
+        ? parseMonitorImport(payload.text, payload.system || '')
+        : (Array.isArray(payload) ? payload : []);
+      if (!items.length) throw new Error('沒有解析到任何有效的 HTTP/HTTPS API 項目');
+      const additions = [];
+      for (const raw of items.slice(0, 100)) {
+        const m = clean({ ...raw, enabled: payload?.enabled !== undefined ? !!payload.enabled : !!raw.enabled }, { id: crypto.randomUUID().slice(0, 8) });
+        if (typeof raw.headers === 'string' && raw.headers.trim()) m.headersEnc = await encrypt(raw.headers.trim(), m.sessionOnly);
+        additions.push(m);
+      }
+      await saveList([...list, ...additions]);
+      additions.forEach((m, i) => schedule(m, 400 + i * 250));
+      onChange(summaries());
+      return { added: additions.length, monitors: list.map(publicMonitor) };
+    }));
   }
 
+  const checkOne = id => { const m = list.find(x => x.id === id); return m ? check(m) : null; };
   const exportUrl = u => { try { const p = new URL(u); return p.origin + p.pathname; } catch { return ''; } };
   return { exportConfig: () => list.filter(m => !m.sessionOnly).map(m => ({ ...publicMonitor(m), url: exportUrl(m.url), body: '', headersSet: false, enabled: false, sessionOnly: false })),
     prepareImport: entries => serialize([...list, ...entries.map(input => clean({ ...input, enabled: false, sessionOnly: false, headers: '', body: '' }, { id: crypto.randomUUID().slice(0,8) }))]),
@@ -401,5 +527,6 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       list.forEach((m, i) => schedule(m, 800 + i * 400));
       onChange(summaries());
     },
-    start, summaries, registerIpc, statusOk, parseHeaders, safeUrl, _check: check, _list: () => list };
+    start, summaries, registerIpc, statusOk, parseHeaders, safeUrl, checkOne, _check: check, _list: () => list };
 };
+module.exports.parseMonitorImport = parseMonitorImport;

@@ -26,6 +26,43 @@
     state = await A.get();
     $('#btnAdd').disabled = false;
     renderList();
+    refreshDetect();
+  }
+
+  async function refreshDetect(showEmpty = false) {
+    if (!A.detect) return;
+    const box = $('#detectBanner');
+    if (!box) return;
+    try {
+      const r = await A.detect();
+      const cands = (r && r.candidates) || [];
+      if (!cands.length) {
+        if (showEmpty) {
+          box.hidden = false;
+          box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px"><span>✓ 已涵蓋所有偵測到的本機 AI 工具</span><button type="button" class="ghost" data-close-detect>關閉</button></div>';
+          box.querySelector('[data-close-detect]').onclick = () => { box.hidden = true; };
+        } else box.hidden = true;
+        return;
+      }
+      box.hidden = false;
+      box.innerHTML = `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:space-between">
+        <div style="font-size:12.5px"><b>🔍 偵測到 ${cands.length} 個本機 AI 服務尚未加入：</b>${cands.map(c => `${esc(c.name)}（${esc(c.reason)}）`).join('、')}</div>
+        <div style="display:flex;gap:6px">
+          <button type="button" class="primary" id="btnAddAllDetected">一鍵全部加入</button>
+          ${cands.map(c => `<button type="button" data-add-det="${esc(c.type)}">＋ ${esc(c.name)}</button>`).join('')}
+        </div>
+      </div>`;
+      box.querySelector('#btnAddAllDetected').onclick = async e => {
+        e.currentTarget.disabled = true;
+        await A.addDetected(cands.map(c => c.type));
+        await load();
+      };
+      box.querySelectorAll('[data-add-det]').forEach(btn => btn.onclick = async () => {
+        btn.disabled = true;
+        await A.addDetected([btn.dataset.addDet]);
+        await load();
+      });
+    } catch { box.hidden = true; }
   }
 
   function statusOf(id) {
@@ -56,7 +93,7 @@
           </div>
           <div class="btns">
             <button class="primary" data-act="login">${t.tokenOnly ? '設定' : '登入'}</button>
-            <button data-act="retry" ${busyActs.get(a.id) === 'retry' ? 'disabled' : ''}>${busyActs.get(a.id) === 'retry' ? '重試中…' : '重試'}</button><button data-act="edit">編輯</button>
+            <button data-act="retry" ${busyActs.get(a.id) === 'retry' ? 'disabled' : ''}>${busyActs.get(a.id) === 'retry' ? '重試中…' : '重試'}</button><button data-act="edit">編輯</button><button data-act="copy" title="複製此帳號設定並自動遞增順位">複製</button>
             ${t.tokenOnly ? '' : '<button data-act="logout" title="清除這個帳號的登入資料">登出</button>'}
             ${t.tokenOnly ? '' : `<button data-act="diag" title="讀不到額度時，把網站的原始回應存成檔案" ${busyActs.get(a.id) === 'diag' ? 'disabled' : ''}>${busyActs.get(a.id) === 'diag' ? '讀取中…' : '診斷'}</button>`}
             <button class="icon" data-act="up" title="往上移" ${i === 0 ? 'disabled' : ''}>↑</button>
@@ -78,6 +115,7 @@
       switch (b.dataset.act) {
         case 'login': t.tokenOnly ? openEditor(a) : U.login(id); break;
         case 'edit': openEditor(a); break;
+        case 'copy': openDuplicateEditor(a); break;
         case 'retry':
           if (busyActs.has(id)) return;
           busyActs.set(id, 'retry'); b.disabled = true; b.textContent = '重試中…';
@@ -150,13 +188,32 @@
     });
   }
 
-  function openEditor(acct) {
-    editing = acct ? acct.id : null;
+  function openDuplicateEditor(acct) {
+    const opts = { ...(acct.options || {}) };
+    let nextName = `${acct.name} (2)`;
+    if (acct.type === 'gemini') {
+      const usedGu = new Set(state.accounts.filter(x => x.type === 'gemini').map(x => Number(x.options?.gu) || 0));
+      let nextGu = (Number(opts.gu) || 0) + 1;
+      while (usedGu.has(nextGu)) nextGu++;
+      opts.gu = String(nextGu);
+      nextName = `${acct.name.replace(/\s*\(\/u\/\d+\)|\s*\(\d+\)$/g, '')} (/u/${nextGu})`;
+    } else {
+      let n = 2;
+      const base = acct.name.replace(/\s*\(\d+\)$/, '');
+      const names = new Set(state.accounts.map(x => x.name));
+      while (names.has(`${base} (${n})`)) n++;
+      nextName = `${base} (${n})`;
+    }
+    openEditor({ ...acct, id: null, name: nextName.slice(0, 40), options: opts, secretsSet: {} }, true);
+  }
+
+  function openEditor(acct, isDuplicate = false) {
+    editing = acct && !isDuplicate ? acct.id : null;
     document.getElementById('edTemporarySecrets').checked = !!acct?.temporarySecrets;
     document.getElementById('edFavorite').checked = !!acct?.favorite; document.getElementById('edCost').value = acct?.monthlyCost || 0; document.getElementById('edCurrency').value = acct?.currency || 'TWD';
-    $('#edTitle').textContent = acct ? `編輯「${acct.name}」` : '新增帳號';
+    $('#edTitle').textContent = editing ? `編輯「${acct.name}」` : isDuplicate ? `複製「${acct.name}」` : '新增帳號';
     const typeKey = acct ? acct.type : Object.keys(state.types)[0];
-    buildTypeOptions(typeKey, !!acct);
+    buildTypeOptions(typeKey, !!editing);
     $('#edName').value = acct ? acct.name : '';
     $('#edName').placeholder = (state.types[typeKey] || { label: typeKey }).label;
     renderFields(typeKey, acct);
@@ -177,6 +234,7 @@
   };
   $('#btnAdd').disabled = true;
   $('#btnAdd').onclick = () => openEditor(null);
+  if ($('#btnDetect')) $('#btnDetect').onclick = () => refreshDetect(true);
   $('#edCancel').onclick = closeEditor;
 
   $('#edSave').onclick = async () => {

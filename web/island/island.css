@@ -15,6 +15,10 @@
   font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
 }
 .isl-stage { position: absolute; inset: 0; z-index: 0; }
+.isl-stage::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  background: radial-gradient(ellipse at 50% 48%, rgba(0, 0, 0, 0) 64%, rgba(4, 10, 22, 0.34) 100%);
+}
 .isl-brand, .isl-tools, .isl-hud, .isl-legend, .isl-card, .isl-zoom { z-index: 3; }
 .isl-loading { z-index: 6; }
 .isl-stage canvas { display: block; outline: none; touch-action: none; }
@@ -44,7 +48,7 @@
 .isl-tools button:active, .isl-hud button:active { background: var(--ink); color: #fff; }
 .isl-tools button:focus-visible, .isl-hud button:focus-visible, .isl-card button:focus-visible { outline: 3px solid var(--coral); outline-offset: 1px; }
 .isl-tools button.on { background: #fff; box-shadow: 0 2px 8px #4a2a1420; }
-.isl-tools button:not(.on)[data-act="packets"], .isl-tools button:not(.on)[data-act="clock"] { opacity: .5; }
+.isl-tools button:not(.on)[data-act="clock"] { opacity: .5; }
 
 /* 下方時段 HUD */
 .isl-hud {
@@ -243,7 +247,7 @@
 .island-wrap .isl-tools button, .island-wrap .isl-hud button { color: var(--night-fg); }
 .island-wrap .isl-tools button:hover, .island-wrap .isl-hud button:hover { background: rgba(95, 240, 216, .16); color: #fff; }
 .island-wrap .isl-tools button.on { background: rgba(95, 240, 216, .2); box-shadow: inset 0 0 0 1px rgba(95, 240, 216, .55); }
-.island-wrap .isl-tools button:not(.on)[data-act="packets"], .island-wrap .isl-tools button:not(.on)[data-act="clock"] { opacity: .65; }
+.island-wrap .isl-tools button:not(.on)[data-act="clock"] { opacity: .65; }
 .island-wrap .isl-hud button.on { background: rgba(95, 240, 216, .18); box-shadow: inset 0 0 0 1px rgba(95, 240, 216, .5); }
 .island-wrap .isl-clock { color: #c8fff5; }
 .island-wrap .isl-zoom button { background: rgba(255, 255, 255, .06); color: var(--night-fg); box-shadow: inset 0 0 0 1px rgba(95, 240, 216, .3); }
@@ -252,28 +256,28 @@
 .island-wrap .isl-zoom-bar i { background: linear-gradient(#5ff0d8, #2fb8a6); box-shadow: 0 0 8px #5ff0d888; }
 .island-wrap #islZoomLv::after { color: var(--night-muted); }
 
-/* 島名標籤：深色玻璃＋青綠描邊 */
+/* 島名標籤：精緻深色層次＋柔光描邊（不使用 backdrop-filter 以維持 3D 幀率） */
 .island-wrap .isl-pill {
-  background: rgba(8, 22, 40, .82); color: var(--night-fg); border: 1px solid rgba(95, 240, 216, .55);
-  box-shadow: 0 0 14px rgba(63, 240, 210, .25), 0 4px 12px rgba(0, 0, 0, .35);
+  background: linear-gradient(180deg, rgba(15, 31, 52, .92), rgba(8, 18, 34, .94)); color: var(--night-fg); border: 1px solid rgba(110, 238, 220, .48);
+  box-shadow: 0 0 14px rgba(63, 240, 210, .22), 0 6px 16px rgba(0, 0, 0, .4), inset 0 1px 0 rgba(255, 255, 255, .13);
 }
-.island-wrap .isl-pill .no { color: #5ff0d8; }
+.island-wrap .isl-pill .no { color: #7ff5e0; }
 .island-wrap .isl-pill .cnt { color: var(--night-muted); }
-.island-wrap .isl-pill.r { border-color: rgba(239, 68, 68, .8); box-shadow: 0 0 16px rgba(239, 68, 68, .45); }
-.island-wrap .isl-pill.y { border-color: rgba(245, 158, 11, .75); }
+.island-wrap .isl-pill.r { background: linear-gradient(180deg, rgba(72, 18, 28, .94), rgba(48, 11, 18, .96)); border-color: rgba(255, 96, 108, .8); box-shadow: 0 0 16px rgba(239, 68, 68, .42), inset 0 1px 0 rgba(255, 200, 200, .14); }
+.island-wrap .isl-pill.y { background: linear-gradient(180deg, rgba(64, 46, 16, .94), rgba(44, 30, 10, .96)); border-color: rgba(251, 191, 36, .75); box-shadow: 0 4px 12px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 240, 190, .14); }
 .island-wrap .isl-pill.sel { background: #5ff0d8; color: #062027; }
 .island-wrap .isl-pill.sel .cnt { color: #0d3b40; }
-.island-wrap .isl-pin { background: rgba(8, 22, 40, .85); color: var(--night-fg); border: 1px solid rgba(95, 240, 216, .4); }
-.island-wrap .isl-geo { color: #c9d8e6; text-shadow: 0 0 8px #000a; opacity: .7; }
+.island-wrap .isl-pin { background: linear-gradient(180deg, rgba(14, 28, 48, .92), rgba(8, 18, 32, .94)); color: var(--night-fg); border: 1px solid rgba(95, 240, 216, .42); box-shadow: 0 4px 12px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .1); }
+.island-wrap .isl-geo { color: #c9d8e6; text-shadow: 0 0 8px #000a; opacity: .72; }
 .island-wrap .isl-geo.sea { color: #7fd8d0; text-shadow: 0 0 8px #000a; }
-.island-wrap .isl-tag { background: rgba(8, 22, 40, .85); color: var(--night-fg); }
+.island-wrap .isl-tag { background: linear-gradient(180deg, rgba(14, 28, 48, .92), rgba(8, 18, 32, .94)); color: var(--night-fg); border: 1px solid rgba(148, 226, 213, .28); box-shadow: 0 4px 10px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .1); }
 
 /* 能量站名牌與能量槽 */
 .isl-hub-name {
   display: inline-flex; align-items: center; gap: 6px; padding: 5px 14px; border-radius: 10px; white-space: nowrap;
-  background: rgba(6, 30, 34, .86); border: 1px solid rgba(95, 240, 216, .7); color: #e9fffb;
+  background: linear-gradient(180deg, rgba(12, 36, 46, .93), rgba(6, 22, 30, .96)); border: 1px solid rgba(95, 240, 216, .65); color: #e9fffb;
   font: 800 14px "Noto Sans TC", "Microsoft JhengHei", sans-serif; letter-spacing: 1px;
-  box-shadow: 0 0 18px rgba(63, 240, 210, .45); pointer-events: none;
+  box-shadow: 0 0 18px rgba(63, 240, 210, .38), 0 6px 16px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .15); pointer-events: none;
 }
 .isl-hub-name i { font-style: normal; color: #ffd84a; text-shadow: 0 0 8px #ffb300; }
 .isl-tank-name {
@@ -510,7 +514,10 @@
 .radio label {display:flex;align-items:center;gap:4px}
 .radio input {accent-color:#66efcb;width:84px;margin:0}
 .radio input[type=checkbox] {width:auto}
-.radio select {padding:5px}
+.radio select {padding:5px;max-width:100%;flex:1 1 240px;min-width:0;text-overflow:ellipsis}
+.radio-meta {flex-basis:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:#9cc2d9;opacity:.92}
+.radio-meta a {color:#7bf1d8;text-decoration:none;white-space:nowrap}
+.radio-meta a:hover {text-decoration:underline}
 .isl-games:not(.in-room) :is(.radio,.room-controls),.isl-games.in-room :is(.ig-menu,.ig-sub,.ig-tags,.ig-name) {display:none}
 .isl-games.in-room {padding:0;background:#091425;container-type:size}
 .isl-games.in-room .ig-panel {width:100%;height:100%;box-sizing:border-box;border:0;border-radius:0}

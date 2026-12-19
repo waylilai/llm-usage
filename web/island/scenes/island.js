@@ -7,13 +7,14 @@
   const bot = (a, pl, h) => {
     const { THREE, mat, mesh, geo, SPH, SPH_LO, BOX, CYL } = h;
     const body = new THREE.Group();
-    const white = mat('#eef2f7', { roughness: 0.35, metalness: 0.05 });
-    const dark = mat('#1d2432', { roughness: 0.3, metalness: 0.3 });
-    const accent = mat(pl.color, { roughness: 0.35, metalness: 0.15 });
-    const glow = mat(pl.eye, { emissive: pl.eye, emissiveIntensity: 1.6, roughness: 0.2 });
-    body.add(mesh(SPH, white, [0, 0.17, 0], [0.105, 0.12, 0.1]));                                // 蛋形身體
-    body.add(mesh(CYL, accent, [0, 0.135, 0], [0.108, 0.026, 0.103]));                           // 腰上的平台色帶
-    body.add(mesh(CYL, dark, [0, 0.055, 0], [0.07, 0.03, 0.07]));                                // 底部推進器外殼
+    const white = mat('#f3f7fc', { roughness: 0.22, metalness: 0.18 });
+    const dark = mat('#1a2333', { roughness: 0.22, metalness: 0.62 });
+    const accent = mat(pl.color, { roughness: 0.26, metalness: 0.35 });
+    const glow = mat(pl.eye, { emissive: pl.eye, emissiveIntensity: 1.9, roughness: 0.14 });
+    body.add(mesh(SPH, white, [0, 0.17, 0], [0.105, 0.12, 0.1]));                                // 珍珠白流線機身
+    body.add(mesh(CYL, accent, [0, 0.135, 0], [0.108, 0.026, 0.103]));                           // 金屬烤漆平台色帶
+    body.add(mesh(CYL, dark, [0, 0.055, 0], [0.072, 0.032, 0.072]));                             // 底部推進器外殼
+    body.add(mesh(CYL, glow, [0, 0.038, 0], [0.048, 0.012, 0.048], [0, 0, 0], false));           // 推進器發光噴口
     const head = new THREE.Group(); head.position.set(0, 0.34, 0); body.add(head);
     head.add(mesh(SPH, white, [0, 0, 0], [0.115, 0.088, 0.098]));                                // 頭
     const faceMat = new THREE.MeshBasicMaterial({ map: h.faceTexture('#10151f', pl.eye, 'idle', 'round') });

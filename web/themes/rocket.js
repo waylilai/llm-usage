@@ -1,81 +1,91 @@
 // =============================================================
-//  風格 3：火箭升空 🚀
-//  剩餘額度 = 火箭燃料；燃料越多飛得越高，用完就只能停在發射台
+//  風格 3：火箭升空 🚀（大氣層全景發射場圖）
+//  一張從發射坪延伸到外太空的全景圖同時比較所有帳號與額度：
+//  餘量越多飛得越高，身後拖曳垂直彩色能量光軌（紅→橘→黃→綠→青），
+//  低額度低空搖晃，耗盡則熄火冒煙停在發射坪上
 // =============================================================
 window.UsageThemes = window.UsageThemes || {};
 
 window.UsageThemes.rocket = {
   name: '火箭升空',
   icon: '🚀',
-  legend: '<b>怎麼看：</b>每座發射台代表一個額度。剩餘額度就是火箭的燃料：燃料越多飛得越高、火焰越大；' +
-          '燃料用完，火箭就只能冒著煙停在發射台上，等重置後再加滿起飛。',
+  legend: '<b>怎麼看：</b>整座星際發射場同框比較全部額度，每枚火箭對應一個額度。' +
+          '剩餘額度越多飛得越高，身後彩色光軌對應不同高度層（紅 → 橘 → 黃 → 綠 → 外太空青）；' +
+          '燃料耗盡時火箭熄火冒煙停在發射坪上。',
 
-  // 火箭：太空人從圓窗探頭、透明燃料艙、鉚釘與信號燈
+  // 精巧火箭 SVG（保留透明燃料艙與信號燈；每週額度會自動顯示雙側助推器）
   rocketSVG: `
-    <svg class="rk-ship" viewBox="0 0 60 120" aria-hidden="true">
-      <path d="M13 72 Q4 84 1 106 L13 99 Z" fill="url(#gRed)"/>
-      <path d="M47 72 Q56 84 59 106 L47 99 Z" fill="url(#gRed)"/>
-      <path d="M30 3 C47 20 50 46 48 100 H12 C10 46 13 20 30 3 Z" fill="url(#gRocket)"/>
-      <path d="M30 3 C38 11 42 19 44 29 H16 C18 19 22 11 30 3 Z" fill="url(#gRed)"/>
-      <path d="M15.6 29 H44.4" stroke="#991b1b" stroke-width="1.2"/>
-      <path d="M13 55 H47 M12.3 97 H47.7" stroke="#cbd5e1" stroke-width="1"/>
-      <g fill="#94a3b8"><circle cx="17" cy="33" r=".8"/><circle cx="43" cy="33" r=".8"/>
-        <circle cx="16" cy="58" r=".8"/><circle cx="44" cy="58" r=".8"/></g>
-      <circle class="rk-light" cx="30" cy="6.5" r="1.4" fill="#fde047"/>
-
-      <!-- 圓窗與太空人 -->
-      <circle cx="30" cy="43" r="9" fill="#cbd5e1"/>
-      <circle cx="30" cy="43" r="7.4" fill="url(#gPort)"/>
-      <circle cx="30" cy="44" r="5.4" fill="#f8fafc"/>
-      <rect x="25.6" y="41" width="8.8" height="5.6" rx="2.8" fill="url(#gSkin)"/>
-      <ellipse class="rk-astro-eye" cx="28.2" cy="43.5" rx=".7" ry=".9" fill="#1f2937"/>
-      <ellipse class="rk-astro-eye" cx="31.8" cy="43.5" rx=".7" ry=".9" fill="#1f2937"/>
-      <path d="M28.6 45.3 Q30 46.3 31.4 45.3" fill="none" stroke="#9a3412" stroke-width=".6" stroke-linecap="round"/>
-      <path d="M24.6 39.4 Q30 35.8 35.4 39.4" fill="none" stroke="rgba(255,255,255,.55)" stroke-width="1"/>
-      <circle cx="33.2" cy="39.6" r="1.3" fill="rgba(255,255,255,.7)"/>
-
+    <svg class="rk-ship" viewBox="0 0 76 112" aria-hidden="true">
+      <!-- 每週重型雙側助推器（只有 data-kind="week" 顯示） -->
+      <g class="rk-boosters">
+        <rect x="6" y="42" width="11" height="54" rx="5.5" fill="#cbd5e1" stroke="#64748b" stroke-width="1"/>
+        <path d="M6 48 Q11.5 34 17 48 Z" fill="#818cf8"/>
+        <rect x="7.5" y="94" width="8" height="6" rx="1.5" fill="#475569"/>
+        <rect x="59" y="42" width="11" height="54" rx="5.5" fill="#cbd5e1" stroke="#64748b" stroke-width="1"/>
+        <path d="M59 48 Q64.5 34 70 48 Z" fill="#818cf8"/>
+        <rect x="60.5" y="94" width="8" height="6" rx="1.5" fill="#475569"/>
+        <path d="M17 58 H22 M54 58 H59 M17 82 H21 M55 82 H59" stroke="#94a3b8" stroke-width="2"/>
+      </g>
+      <!-- 主火箭本體 -->
+      <path class="rk-fin" d="M21 68 Q12 80 9 100 L21 94 Z" fill="url(#gRed)"/>
+      <path class="rk-fin" d="M55 68 Q64 80 67 100 L55 94 Z" fill="url(#gRed)"/>
+      <path d="M38 4 C54 20 57 44 55 95 H21 C19 44 22 20 38 4 Z" fill="url(#gRocket)"/>
+      <path class="rk-nose" d="M38 4 C46 12 50 19 51.5 28 H24.5 C26 19 30 12 38 4 Z" fill="url(#gRed)"/>
+      <circle class="rk-light" cx="38" cy="7" r="1.8" fill="#fde047"/>
+      <!-- 圓窗 -->
+      <circle cx="38" cy="40" r="8.2" fill="#cbd5e1"/>
+      <circle cx="38" cy="40" r="6.5" fill="url(#gPort)"/>
+      <circle cx="40.4" cy="37.6" r="1.5" fill="rgba(255,255,255,.75)"/>
       <!-- 燃料艙 -->
-      <rect x="22.5" y="60" width="15" height="33" rx="4.5" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/>
-      <rect class="rk-fuel" x="22.5" y="60" width="15" height="33" rx="4.5"/>
-      <path d="M38.5 68 H40 M38.5 76.5 H40 M38.5 85 H40" stroke="#94a3b8" stroke-width="1"/>
-      <rect x="24.3" y="62" width="2.2" height="28" rx="1.1" fill="rgba(255,255,255,.28)"/>
-
-      <rect x="27.5" y="96" width="5" height="13" rx="2.5" fill="#b91c1c"/>
-      <path d="M18 100 H42 L39 108 H21 Z" fill="url(#gNozzle)"/>
+      <rect x="30.5" y="54" width="15" height="33" rx="4.5" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/>
+      <rect class="rk-fuel" x="30.5" y="54" width="15" height="33" rx="4.5"/>
+      <rect x="32.3" y="56" width="2.2" height="28" rx="1.1" fill="rgba(255,255,255,.28)"/>
+      <!-- 尾噴嘴 -->
+      <path d="M26 95 H50 L47 104 H29 Z" fill="url(#gNozzle)"/>
     </svg>`,
 
-  create(p, w) {
+  shortLabel(label) {
+    const s = String(label || '');
+    if (/5\s*小時|5h/i.test(s)) return '5 小時';
+    if (/每週|weekly|7\s*天/i.test(s)) return '每週';
+    return s.replace(/（.*?）|\(.*?\)/g, '').trim() || s;
+  },
+
+  create() {
     const el = document.createElement('div');
-    el.className = 'rk-pad';
+    el.className = 'rk-pad pano-col';
     el.innerHTML = `
-      <div class="rk-head"><span class="rk-tag">${window.UsageCommon.esc(p.name)}</span><b class="rk-label"></b></div>
-      <div class="rk-sky">
-        <div class="rk-alt"><span>100</span><span>75</span><span>50</span><span>25</span><span>0</span></div>
-        <div class="rk-tower"></div><div class="rk-arm"></div>
+      <div class="rk-well pano-well">
+        <span class="rk-kind-tag" aria-hidden="true"></span>
+        <div class="rk-trail"><i></i></div>
         <div class="rk-rocket">
           ${this.rocketSVG}
           <div class="rk-flame"><i></i></div>
         </div>
-        <div class="rk-smoke"><i></i><i></i><i></i></div>
+        <div class="rk-smoke"><i></i><i></i></div>
         <div class="rk-ground"><div class="rk-base"></div></div>
       </div>
-      <div class="rk-gauge"><div class="rk-gauge-fill"></div></div>
-      <div class="rk-foot">
-        <span class="rk-status"></span>
-        <span class="pill">⏳ <span data-reset></span></span>
+      <div class="pano-foot">
+        <span class="pano-pct"></span>
+        <span class="pano-lbl"></span>
+        <span class="pano-cd" data-reset></span>
       </div>`;
     return el;
   },
 
-  update(el, p, w, { left, level }) {
-    el.querySelector('.rk-label').textContent = w.label;
+  update(el, p, w, { left, level, kind, C }) {
+    const pct = Math.round(left);
+    const short = this.shortLabel(w.label);
+    el.querySelector('.pano-pct').textContent = pct + '%';
+    el.querySelector('.pano-lbl').textContent = kind === 'week' ? '📅 每週' : kind === 'short' ? '⏱ ' + short : short;
+    const hr = /(\d+)\s*小時|(\d+)\s*h\b/i.exec(String(w.label || ''));
+    el.querySelector('.rk-kind-tag').textContent = kind === 'week' ? '週' : kind === 'short' ? ((hr ? (hr[1] || hr[2]) + 'h' : '短')) : '';
     const status = {
       ok: '🚀 燃料充足，高空巡航中',
       warn: '🛰️ 燃料偏低，注意油量',
-      danger: '⚠️ 燃料告急，準備降落',
+      danger: '⚠️ 燃料告急，低空警示',
       empty: '🧯 燃料耗盡，停在發射台'
     }[level];
-    el.querySelector('.rk-status').innerHTML =
-      `燃料 <span class="pct">${Math.round(left)}%</span> · ${status}`;
+    el.title = `${p.name} · ${w.label}\n燃料 ${pct}% · ${status}\n重置：${C.countdown(w.resetAt)}`;
   }
 };

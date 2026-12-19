@@ -71,45 +71,90 @@ function send(payload) {
   return new Promise(resolve => {
     const body = Buffer.from(JSON.stringify(payload));
     const req = http.request({ host: '127.0.0.1', port: PORT, path: '/api/agent-event', method: 'POST', timeout: 500,
-      headers: { 'Content-Type': 'application/json', 'Content-Length': body.length, 'X-Agent-Event': '1' } }, res => { res.resume(); res.on('end', resolve); });
+      headers: { 'Content-Type': 'application/json', 'Content-Length': body.length, 'X-Agent-Event': '1', 'X-Agent-Pid': String(process.ppid || '') } }, res => { res.resume(); res.on('end', resolve); });
     req.on('timeout', () => req.destroy());
     req.on('error', resolve);
     req.end(body);
   });
 }
 
-// 只有明確配對的 AskUserQuestion 使用同步模式。傳回選項索引後由本機原始資料組成答案。
-async function answer(data,p) {
-  if(data.hook_event_name!=='PreToolUse'||data.tool_name!=='AskUserQuestion'||data.tool_input?.answers)return;
-  const questions=data.tool_input?.questions;
-  if(!Array.isArray(questions)||!questions.length)return;
-  const body=Buffer.from(JSON.stringify({...p,questions:questions.map(q=>({
-    question:q.question,multiSelect:q.multiSelect===true,options:q.options.map(o=>({label:o.label,description:o.description}))
-  }))}));
-  if(body.length>65536)return;
-  const picks=await new Promise(resolve=>{
-    const req=http.request({host:'127.0.0.1',port:PORT,path:'/api/agent-event',method:'POST',
-      headers:{'X-Agent-Event':'1','Content-Type':'application/json','Content-Length':body.length}},res=>{
-        clearTimeout(connect);
-        let text='';
-        res.on('data',c=>{if(text.length<8192)text+=c;});
-        res.on('error',()=>resolve(null));
-        res.on('end',()=>{try{resolve(JSON.parse(text).picks);}catch{resolve(null);}});
-      });
-    const connect=setTimeout(()=>req.destroy(),1500);
-    req.on('error',()=>{clearTimeout(connect);resolve(null);});
+function waitDecision(payload) {
+  return new Promise(resolve => {
+    const body = Buffer.from(JSON.stringify(payload));
+    if (body.length > 65536) return resolve(null);
+    const req = http.request({
+      host: '127.0.0.1', port: PORT, path: '/api/agent-event', method: 'POST',
+      headers: { 'X-Agent-Event': '1', 'X-Agent-Pid': String(process.ppid || ''), 'Content-Type': 'application/json', 'Content-Length': body.length }
+    }, res => {
+      clearTimeout(connect);
+      let text = '';
+      res.on('data', c => { if (text.length < 16384) text += c; });
+      res.on('error', () => resolve(null));
+      res.on('end', () => { try { resolve(JSON.parse(text)); } catch { resolve(null); } });
+    });
+    const connect = setTimeout(() => req.destroy(), 1500);
+    req.on('error', () => { clearTimeout(connect); resolve(null); });
     req.end(body);
   });
-  if(!Array.isArray(picks)||picks.length!==questions.length)return;
-  const answers=Object.create(null);
-  for(const [i,q] of questions.entries()){
-    const row=picks[i];
-    if(!Array.isArray(row)||!row.length||(!q.multiSelect&&row.length!==1)||new Set(row).size!==row.length||
-      !row.every(n=>Number.isInteger(n)&&n>=0&&n<q.options.length))return;
-    answers[q.question]=row.map(n=>q.options[n].label).join(', ');
+}
+
+// 只有明確配對的 AskUserQuestion 或 PermissionRequest 使用同步模式。傳回選項索引後由本機原始資料組成答案。
+async function answer(data, p) {
+  if (data.hook_event_name === 'PermissionRequest') {
+    const tool = String(data.tool_name || '工具');
+    const inp = data.tool_input && typeof data.tool_input === 'object' ? data.tool_input : {};
+    const detail = String(inp.command || inp.file_path || inp.path || inp.url || '').trim().slice(0, 260);
+    const questions = [{
+      question: `允許 Claude Code 執行「${tool}」嗎？${detail ? '\n' + detail : ''}`,
+      multiSelect: false,
+      allowCustom: true,
+      options: [
+        { label: '✅ 允許執行', description: '立即核准此次操作，不需切回 CLI' },
+        { label: '❌ 拒絕執行', description: '可於下方補充修正指示' }
+      ]
+    }];
+    const resp = await waitDecision({ ...p, event: 'waiting', kind: 'approve', questions });
+    if (!resp || !Array.isArray(resp.picks) || resp.picks.length !== 1) return;
+    const row = resp.picks[0], note = typeof resp.note === 'string' ? resp.note.trim() : '';
+    if (Array.isArray(row) && row[0] === 0) {
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } }));
+    } else if ((Array.isArray(row) && row[0] === 1) || note) {
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: note || '使用者已在 3D 儀表板拒絕此操作' } } }));
+    }
+    return;
   }
-  process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',
-    permissionDecision:'allow',updatedInput:{questions,answers}}}));
+  if (data.hook_event_name !== 'PreToolUse' || data.tool_name !== 'AskUserQuestion' || data.tool_input?.answers) return;
+  const questions = data.tool_input?.questions;
+  if (!Array.isArray(questions) || !questions.length) return;
+  const resp = await waitDecision({
+    ...p, kind: 'ask',
+    questions: questions.map(q => ({
+      question: q.question, multiSelect: q.multiSelect === true, allowCustom: true,
+      options: q.options.map(o => ({ label: o.label, description: o.description }))
+    }))
+  });
+  const picks = resp && resp.picks;
+  const note = resp && typeof resp.note === 'string' ? resp.note.trim() : '';
+  if (!Array.isArray(picks) || picks.length !== questions.length) return;
+  const answers = Object.create(null);
+  for (const [i, q] of questions.entries()) {
+    const row = picks[i];
+    if (!Array.isArray(row)) return;
+    if (!row.length) {
+      if (note && questions.length === 1) { answers[q.question] = note; continue; }
+      return;
+    }
+    if ((!q.multiSelect && row.length !== 1) || new Set(row).size !== row.length ||
+      !row.every(n => Number.isInteger(n) && n >= 0 && n < q.options.length)) return;
+    const val = row.map(n => q.options[n].label).join(', ');
+    answers[q.question] = note && questions.length === 1 ? `${val}（補充：${note}）` : val;
+  }
+  process.stdout.write(JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'allow', updatedInput: { questions, answers }
+    }
+  }));
 }
 
 async function main() {

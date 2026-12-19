@@ -12,8 +12,21 @@ const MARK = 'llm-energy-claude-hook.js';
 const EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest',
   'Notification', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', 'SessionEnd'];
 
+const CODEX_MARK = 'llm-energy-codex-hook.js';
+const CODEX_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PermissionRequest', 'Stop'];
+const CODEX_MATCHER_EVENTS = new Set(['PreToolUse', 'PostToolUse', 'PermissionRequest']);
+
+const AGY_MARK = 'llm-energy-agy-hook.js';
+const AGY_HOOK_KEY = 'llm-energy';
+const AGY_FLAT_EVENTS = ['SessionStart', 'PreInvocation', 'PostInvocation', 'Stop'];
+const AGY_GROUPED_EVENTS = ['PreToolUse', 'PostToolUse'];
+const AGY_EVENTS = [...AGY_FLAT_EVENTS, ...AGY_GROUPED_EVENTS];
+
 const settingsPathOf = (env = process.env) => path.join(env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'settings.json');
-const isOurs = group => (group && Array.isArray(group.hooks) ? group.hooks : []).some(h => String(h && h.command || '').includes(MARK));
+const codexSettingsPathOf = (env = process.env) => path.join(env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'hooks.json');
+const agySettingsPathOf = (env = process.env) => path.join(env.AGY_CONFIG_DIR || env.GEMINI_CONFIG_DIR || path.join(os.homedir(), '.gemini', 'config'), 'hooks.json');
+const isOursWith = (group, mark) => (group && Array.isArray(group.hooks) ? group.hooks : []).some(h => String(h && h.command || '').includes(mark));
+const isOurs = group => isOursWith(group, MARK);
 
 function findNode(env = process.env) {
   try {
@@ -81,7 +94,10 @@ function install({ interactive=false, settingsFile = settingsPathOf(), hookDir, 
   const cmd = commandFor(node, hookFile);
   const hooks = data.hooks && typeof data.hooks === 'object' && !Array.isArray(data.hooks) ? data.hooks : (data.hooks = {});
   for (const ev of EVENTS) hooks[ev] = [...(Array.isArray(hooks[ev]) ? hooks[ev] : []).filter(g => !isOurs(g)), { hooks: [{ type: 'command', command: cmd, async: true, timeout: 5 }] }];
-  if(interactive) hooks.PreToolUse.push({matcher:'^AskUserQuestion$', hooks:[{type:'command',command:cmd+' --answer',timeout:100}]});
+  if (interactive) {
+    hooks.PreToolUse.push({ matcher: '^AskUserQuestion$', hooks: [{ type: 'command', command: cmd + ' --answer', timeout: 100 }] });
+    hooks.PermissionRequest.push({ matcher: '.*', hooks: [{ type: 'command', command: cmd + ' --answer', timeout: 100 }] });
+  }
   writeSettings(settingsFile, data);
   return { ok: true, settingsFile, backup, hookFile, command: cmd };
 }
@@ -105,4 +121,156 @@ function remove({ settingsFile = settingsPathOf() } = {}) {
   return { ok: true, settingsFile, backup, removed };
 }
 
-module.exports = { install, remove, status, findNode, settingsPathOf, commandFor, EVENTS, MARK };
+function codexStatus({ settingsFile = codexSettingsPathOf() } = {}) {
+  try {
+    const hooks = readSettings(settingsFile).hooks || {};
+    const installed = CODEX_EVENTS.filter(ev => Array.isArray(hooks[ev]) && hooks[ev].some(g => isOursWith(g, CODEX_MARK)));
+    const interactive = Array.isArray(hooks.PermissionRequest) && hooks.PermissionRequest.some(g => isOursWith(g, CODEX_MARK) && Array.isArray(g.hooks) && g.hooks.some(h => h.command?.endsWith(' --answer')));
+    return {
+      ok: true, settingsFile, interactive,
+      installed: installed.length === CODEX_EVENTS.length,
+      partial: installed.length > 0 && installed.length < CODEX_EVENTS.length,
+      found: fs.existsSync(path.dirname(settingsFile))
+    };
+  } catch (e) { return { ok: false, settingsFile, error: e.message }; }
+}
+
+function installCodex({ interactive = false, settingsFile = codexSettingsPathOf(), hookDir, node = findNode(), source = path.join(__dirname, 'hooks', 'codex-hook.js') } = {}) {
+  if (!hookDir) throw new Error('缺少轉接器資料夾');
+  if (!node) throw new Error('找不到 node。Codex hooks 需要 Node.js，請先到 nodejs.org 安裝 LTS 版再試一次。');
+  const data = readSettings(settingsFile);
+  fs.mkdirSync(hookDir, { recursive: true });
+  const hookFile = path.join(hookDir, CODEX_MARK);
+  fs.writeFileSync(hookFile, fs.readFileSync(source));
+  let backup = null;
+  const already = Object.values(data.hooks && typeof data.hooks === 'object' ? data.hooks : {})
+    .some(list => Array.isArray(list) && list.some(g => isOursWith(g, CODEX_MARK)));
+  if (fs.existsSync(settingsFile)) {
+    backup = settingsFile + '.bak-llm-energy';
+    if (!already || !fs.existsSync(backup)) fs.copyFileSync(settingsFile, backup);
+  }
+  const cmd = commandFor(node, hookFile);
+  const hooks = data.hooks && typeof data.hooks === 'object' && !Array.isArray(data.hooks) ? data.hooks : (data.hooks = {});
+  for (const ev of CODEX_EVENTS) {
+    const isPermAns = interactive && ev === 'PermissionRequest';
+    const entry = {
+      ...(CODEX_MATCHER_EVENTS.has(ev) ? { matcher: '.*' } : {}),
+      hooks: [{ type: 'command', command: isPermAns ? cmd + ' --answer' : cmd, timeout: isPermAns ? 100 : 5 }]
+    };
+    hooks[ev] = [...(Array.isArray(hooks[ev]) ? hooks[ev] : []).filter(g => !isOursWith(g, CODEX_MARK)), entry];
+  }
+  if (interactive) {
+    hooks.PreToolUse.push({ matcher: '^request_user_input$', hooks: [{ type: 'command', command: cmd + ' --answer', timeout: 100 }] });
+  }
+  writeSettings(settingsFile, data);
+  return { ok: true, settingsFile, backup, hookFile, command: cmd };
+}
+
+function removeCodex({ settingsFile = codexSettingsPathOf() } = {}) {
+  if (!fs.existsSync(settingsFile)) return { ok: true, settingsFile, backup: null, removed: 0 };
+  const data = readSettings(settingsFile);
+  const hooks = data.hooks && typeof data.hooks === 'object' ? data.hooks : {};
+  let removed = 0;
+  for (const ev of Object.keys(hooks)) {
+    if (!Array.isArray(hooks[ev])) continue;
+    const keep = hooks[ev].filter(g => !isOursWith(g, CODEX_MARK));
+    removed += hooks[ev].length - keep.length;
+    if (keep.length) hooks[ev] = keep; else delete hooks[ev];
+  }
+  if (!removed) return { ok: true, settingsFile, backup: null, removed: 0 };
+  const backup = settingsFile + '.bak-llm-energy';
+  if (!fs.existsSync(backup)) fs.copyFileSync(settingsFile, backup);
+  if (data.hooks && !Object.keys(data.hooks).length) delete data.hooks;
+  writeSettings(settingsFile, data);
+  return { ok: true, settingsFile, backup, removed };
+}
+
+function agyHasEvent(spec, ev) {
+  if (!spec || typeof spec !== 'object' || !Array.isArray(spec[ev])) return false;
+  if (AGY_GROUPED_EVENTS.includes(ev)) return spec[ev].some(g => isOursWith(g, AGY_MARK));
+  return spec[ev].some(h => String(h && h.command || '').includes(AGY_MARK));
+}
+
+function agyStatus({ settingsFile = agySettingsPathOf() } = {}) {
+  try {
+    const data = readSettings(settingsFile);
+    const spec = data && typeof data[AGY_HOOK_KEY] === 'object' ? data[AGY_HOOK_KEY] : null;
+    const installed = spec && spec.enabled !== false ? AGY_EVENTS.filter(ev => agyHasEvent(spec, ev)) : [];
+    const interactive = !!(spec && Array.isArray(spec.PreToolUse) && spec.PreToolUse.some(g => isOursWith(g, AGY_MARK) && Array.isArray(g.hooks) && g.hooks.some(h => h.command?.endsWith(' --answer'))));
+    return {
+      ok: true, settingsFile, interactive,
+      installed: installed.length === AGY_EVENTS.length,
+      partial: installed.length > 0 && installed.length < AGY_EVENTS.length,
+      found: fs.existsSync(path.dirname(settingsFile))
+    };
+  } catch (e) { return { ok: false, settingsFile, error: e.message }; }
+}
+
+function installAgy({ interactive = false, settingsFile = agySettingsPathOf(), hookDir, node = findNode(), source = path.join(__dirname, 'hooks', 'agy-hook.js') } = {}) {
+  if (!hookDir) throw new Error('缺少轉接器資料夾');
+  if (!node) throw new Error('找不到 node。AGY hooks 需要 Node.js，請先到 nodejs.org 安裝 LTS 版再試一次。');
+  const data = readSettings(settingsFile);
+  fs.mkdirSync(hookDir, { recursive: true });
+  const hookFile = path.join(hookDir, AGY_MARK);
+  fs.writeFileSync(hookFile, fs.readFileSync(source));
+  let backup = null;
+  const already = !!(data && data[AGY_HOOK_KEY]);
+  if (fs.existsSync(settingsFile)) {
+    backup = settingsFile + '.bak-llm-energy';
+    if (!already || !fs.existsSync(backup)) fs.copyFileSync(settingsFile, backup);
+  }
+  const cmd = commandFor(node, hookFile);
+  const handler = { type: 'command', command: cmd, timeout: 5 };
+  const spec = { enabled: true };
+  for (const ev of AGY_FLAT_EVENTS) spec[ev] = [handler];
+  for (const ev of AGY_GROUPED_EVENTS) spec[ev] = [{ matcher: '*', hooks: [handler] }];
+  if (interactive) {
+    spec.PreToolUse.push({ matcher: 'ask_question|run_command|write_file|edit_file', hooks: [{ type: 'command', command: cmd + ' --answer', timeout: 100 }] });
+  }
+  data[AGY_HOOK_KEY] = spec;
+  writeSettings(settingsFile, data);
+  return { ok: true, settingsFile, backup, hookFile, command: cmd };
+}
+
+function removeAgy({ settingsFile = agySettingsPathOf() } = {}) {
+  if (!fs.existsSync(settingsFile)) return { ok: true, settingsFile, backup: null, removed: 0 };
+  const data = readSettings(settingsFile);
+  if (!data[AGY_HOOK_KEY]) return { ok: true, settingsFile, backup: null, removed: 0 };
+  const backup = settingsFile + '.bak-llm-energy';
+  if (!fs.existsSync(backup)) fs.copyFileSync(settingsFile, backup);
+  delete data[AGY_HOOK_KEY];
+  writeSettings(settingsFile, data);
+  return { ok: true, settingsFile, backup, removed: 1 };
+}
+
+function statusTarget(target, opts) {
+  if (target === 'codex') return codexStatus(opts);
+  if (target === 'agy') return agyStatus(opts);
+  return status(opts);
+}
+function installTarget(target, opts) {
+  if (target === 'codex') return installCodex(opts);
+  if (target === 'agy') return installAgy(opts);
+  return install(opts);
+}
+function removeTarget(target, opts) {
+  if (target === 'codex') return removeCodex(opts);
+  if (target === 'agy') return removeAgy(opts);
+  return remove(opts);
+}
+function statusAll(opts = {}) {
+  const claude = status(opts.claude);
+  const codex = codexStatus(opts.codex);
+  const agy = agyStatus(opts.agy);
+  return {
+    ...claude,
+    claude, codex, agy
+  };
+}
+
+module.exports = {
+  install, remove, status, findNode, settingsPathOf, commandFor, EVENTS, MARK,
+  installCodex, removeCodex, codexStatus, codexSettingsPathOf, CODEX_EVENTS, CODEX_MARK,
+  installAgy, removeAgy, agyStatus, agySettingsPathOf, AGY_EVENTS, AGY_HOOK_KEY, AGY_MARK,
+  installTarget, removeTarget, statusTarget, statusAll
+};

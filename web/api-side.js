@@ -30,16 +30,22 @@
 
   const CAP = 6;   // 每座島最多畫 6 支 API（和 3D 島一致）；超過的仍在監控
 
+  const checkingIds = new Set();
   // 島卡片裡的一列 API（class 也帶 api-card，儀表板的篩選才找得到）
   function row(m) {
     const lv = LEVEL[m.level] || LEVEL.unknown;
     const showErr = m.last && !m.last.ok;
+    const busy = checkingIds.has(m.id);
+    const checkBtn = mode === 'server'
+      ? `<button type="button" class="api-recheck-mini" data-check-id="${C.esc(m.id)}" ${busy ? 'disabled' : ''} title="立即重測此 API">${busy ? '…' : '↻'}</button>`
+      : '';
     return `
       <div class="api-card api-row ${lv.cls}" data-id="${C.esc(m.id)}" title="${C.esc(m.method)} · ${C.esc(m.host)} · 注意 ≥ ${m.yellowFrom} 次 · 異常 > ${m.redAbove} 次">
         <span class="api-light"><i></i></span>
         <span class="api-name"><b>${C.esc(m.name)}</b>${showErr ? `<small class="err">${C.esc(m.last.err)}</small>` : `<small>${C.esc(m.method)} · ${C.esc(m.host)}</small>`}</span>
         <span class="api-row-stat">${m.fails ?? 0} 異常<br><em>成功率 ${m.uptime != null ? m.uptime + '%' : '—'}</em></span>
         <span class="api-badge">${lv.text}</span>
+        ${checkBtn}
       </div>`;
   }
 
@@ -98,8 +104,23 @@
     }).join('') + '</div>';
   }
 
-  // 定位到對應的 3D 場景
-  box.addEventListener('click', e => {
+  // 定位到對應的 3D 場景，或單支 API 立即重測
+  box.addEventListener('click', async e => {
+    const chk = e.target.closest('button[data-check-id]');
+    if (chk && !chk.disabled) {
+      e.stopPropagation();
+      const id = chk.dataset.checkId;
+      checkingIds.add(id); render();
+      try {
+        const r = await fetch('/api/monitor-check?id=' + encodeURIComponent(id), { method: 'POST', headers: { 'x-widget-action': 'monitor-check' } });
+        if (r.ok) {
+          const j = await r.json();
+          if (Array.isArray(j.list)) window.dispatchEvent(new CustomEvent('sse-monitors', { detail: j.list }));
+        }
+      } catch { /* 桌面版未連線 */ }
+      finally { checkingIds.delete(id); render(); }
+      return;
+    }
     const b = e.target.closest('.api-goto');
     if (!b) return;
     document.getElementById('islandWrap').scrollIntoView({ behavior: 'smooth', block: 'center' });

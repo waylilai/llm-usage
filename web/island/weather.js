@@ -19,6 +19,21 @@
     return cloudy ? 'cloudy' : 'clear';
   }
 
+  // 天氣等級參數表：細雨 / 小雨 / 大雨 / 暴雨 / 颱風 各自獨立的密度、雨絲長度、風斜角、速度、透明度與暗度
+  // （保留 'rain' 作為 'light' 小雨的相容別名）
+  const WEATHER_PROFILES = {
+    clear:   { storm: 0,    cloudy: 0,    len: 0.48, slantX: 0.02, slantZ: 0.00, speed: 0.50, opacity: 0.00, box: 34, wind: 1.00, gustAmp: 0.00, ribbon: 0.00, lightning: false, boltRate: 1.0, color: 0xd8ecff },
+    cloudy:  { storm: 0,    cloudy: 1,    len: 0.48, slantX: 0.02, slantZ: 0.00, speed: 0.50, opacity: 0.00, box: 34, wind: 1.25, gustAmp: 0.00, ribbon: 0.00, lightning: false, boltRate: 1.0, color: 0xd8ecff },
+    drizzle: { storm: 0.18, cloudy: 0.24, len: 0.48, slantX: 0.03, slantZ: 0.01, speed: 0.46, opacity: 0.34, box: 30, wind: 1.15, gustAmp: 0.02, ribbon: 0.00, lightning: false, boltRate: 1.0, color: 0xd6e8f8 },
+    light:   { storm: 0.38, cloudy: 0.42, len: 0.94, slantX: 0.16, slantZ: 0.04, speed: 0.78, opacity: 0.46, box: 29, wind: 1.55, gustAmp: 0.06, ribbon: 0.00, lightning: false, boltRate: 1.0, color: 0xd8ecff },
+    heavy:   { storm: 0.68, cloudy: 0.55, len: 1.78, slantX: 0.48, slantZ: 0.12, speed: 1.24, opacity: 0.62, box: 27, wind: 2.40, gustAmp: 0.18, ribbon: 0.00, lightning: false, boltRate: 1.0, color: 0xd2e8ff },
+    storm:   { storm: 1.00, cloudy: 0.00, len: 2.55, slantX: 1.05, slantZ: 0.26, speed: 1.65, opacity: 0.75, box: 24, wind: 3.80, gustAmp: 0.38, ribbon: 0.00, lightning: true,  boltRate: 1.0, color: 0xe2f0ff },
+    typhoon: { storm: 1.00, cloudy: 0.60, len: 3.25, slantX: 2.65, slantZ: 0.75, speed: 2.15, opacity: 0.84, box: 23, wind: 6.50, gustAmp: 1.15, ribbon: 1.00, lightning: true,  boltRate: 1.6, color: 0xeaf5ff }
+  };
+  const RAIN_LEVELS = new Set(['drizzle', 'light', 'rain', 'heavy', 'storm', 'typhoon']);
+  const profileOf = level => WEATHER_PROFILES[level === 'rain' ? 'light' : level] || WEATHER_PROFILES.clear;
+  const isRainLevel = level => RAIN_LEVELS.has(level);
+
   // 新等級連續維持 stableMs 才生效，避免燈號閃動讓天氣來回跳
   function createWeatherState({ stableMs = 5000 } = {}) {
     let current = 'clear', cand = null;
@@ -33,8 +48,9 @@
       current: () => current,
       mix(dt) {
         const step = RATE * Math.max(0, dt);
+        const prof = profileOf(current);
         for (const k of ['cloudy', 'storm']) {
-          const target = current === 'rain' ? (k === 'storm' ? .48 : .65) : current === k ? 1 : 0;
+          const target = prof[k];
           const d = target - mixV[k];
           mixV[k] = clamp01(Math.abs(d) <= step ? target : mixV[k] + Math.sign(d) * step);
         }
@@ -64,18 +80,20 @@
   // 乘上調暗係數後寫回；天氣結束時係數回到 1，基準值原樣還原。
   // 閃電只加在半球光上，而且加完不超過 dayMax（白天亮度），夜晚也不會閃到比白天亮。
   function createWeather({ THREE, scene, hemi, sun, audio, indoor = () => false, dayMax = Infinity, rng = Math.random, stableMs = 5000 }) {
-    const RAIN_MAX = 2000, BOX = 40, HEIGHT = 30, LEN = 1.1, SLANT = 0.25;
+    const RAIN_MAX = 2000, HEIGHT = 26;
     const state = createWeatherState({ stableMs });
     const lightning = createLightning(rng);
 
     const group = new THREE.Group();
-    const drops = Array.from({ length: RAIN_MAX }, () => ({
-      x: (rng() - 0.5) * BOX * 2, z: (rng() - 0.5) * BOX * 2, y: rng() * HEIGHT, v: 22 + rng() * 10
+    // 使用正規化平面座標 u/v ∈ [-1, 1]，就能依雨勢等級平滑收放雨場涵蓋範圍（細雨稀疏、暴雨／颱風密集）
+    const drops = Array.from({ length: RAIN_MAX }, (_, idx) => ({
+      u: (rng() - 0.5) * 2, v: (rng() - 0.5) * 2, y: rng() * HEIGHT, v0: 21 + rng() * 10,
+      ribbon: idx % 7 === 0, rScale: 0.75 + rng() * 0.65
     }));
     const rainPos = new Float32Array(RAIN_MAX * 6);
     const rainGeo = new THREE.BufferGeometry();
     rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
-    const rainMat = new THREE.LineBasicMaterial({ color: 0xb8c8e0, transparent: true, opacity: 0.45 });
+    const rainMat = new THREE.LineBasicMaterial({ color: 0xd8ecff, transparent: true, opacity: 0.38, depthWrite: false });
     const rain = new THREE.LineSegments(rainGeo, rainMat);
     rain.visible = false; rain.frustumCulled = false;
 
@@ -107,19 +125,23 @@
       boltGeo.attributes.position.needsUpdate = true;
     }
 
-    let mixNow = { cloudy: 0, storm: 0 }, count = 0, disposed = false;
+    let mixNow = { cloudy: 0, storm: 0 }, count = 0, disposed = false, simTime = 0, lastColor = 0xd8ecff;
+    const cur = { len: 0.34, slantX: 0.03, slantZ: 0.01, speed: 0.45, opacity: 0, box: 36, wind: 1, gustAmp: 0, ribbon: 0 };
     const pending = [];   // 還沒響的雷聲（剩餘秒數）
     const dimOf = m => 1 - 0.45 * m.storm - 0.15 * m.cloudy;
+    const wrapUnit = v => ((((v + 1) % 2) + 2) % 2) - 1;
 
     return {
       rain,
       setLevel: (level, nowMs) => state.push(level, nowMs),
       tick(dt, night = 0, follow) {
+        const prevCount = count;
+        simTime += Math.max(0, dt);
         mixNow = state.mix(dt);
-        const stormy = state.current() === 'storm';
+        const prof = profileOf(state.current());
         let flash = 0;
-        if (stormy) {
-          const ev = lightning.tick(dt);
+        if (prof.lightning) {
+          const ev = lightning.tick(dt * prof.boltRate);
           if (ev) { pending.push(ev.thunderDelay); strike(follow); }
           flash = lightning.flash();
         }
@@ -133,29 +155,76 @@
         writeLight(hemiT, dim, flash * (1.2 + night * 0.3));
         writeLight(sunT, dim, 0);
 
+        // 平滑插值雨勢物理外型；從無雨剛起雨時直接對齊目標形狀，避免細雨第一幀閃出大雨雨絲
+        const k = prevCount === 0 && prof.storm > 0 ? 1 : Math.min(1, Math.max(0, dt) * 1.8);
+        const shape = prof.storm > 0 ? prof : null;
+        if (shape) {
+          cur.len += (shape.len - cur.len) * k;
+          cur.slantX += (shape.slantX - cur.slantX) * k;
+          cur.slantZ += (shape.slantZ - cur.slantZ) * k;
+          cur.speed += (shape.speed - cur.speed) * k;
+          cur.box += (shape.box - cur.box) * k;
+          cur.gustAmp += (shape.gustAmp - cur.gustAmp) * k;
+          cur.ribbon += (shape.ribbon - cur.ribbon) * k;
+          if (shape.color !== lastColor) {
+            lastColor = shape.color;
+            if (rainMat.color && typeof rainMat.color.setHex === 'function') rainMat.color.setHex(shape.color);
+          }
+        }
+        cur.opacity += (prof.opacity - cur.opacity) * k;
+        cur.wind += (prof.wind - cur.wind) * Math.min(1, Math.max(0, dt) * 1.4);
+
         // 雨：室內場景不畫粒子（只靠變暗、閃電光與音效）
         count = Math.floor(RAIN_MAX * mixNow.storm);
         rain.visible = !indoor() && count > 0;
         bolt.visible = rain.visible && flash > 0.05;
         if (follow) group.position.set(follow.x, follow.y, follow.z);
         if (rain.visible) {
+          // 陣風擺盪：細雨幾乎靜止，大雨／暴雨輕微陣風，颱風劇烈橫掃狂陣風
+          const gust = cur.gustAmp * (0.65 * Math.sin(simTime * 1.9) + 0.35 * Math.sin(simTime * 4.3 + 1.1));
+          const sx = cur.slantX + gust;
+          const sz = cur.slantZ + gust * 0.25;
+          const len = cur.len;
+          const invLen = 1 / Math.max(0.25, len);
+          const invBox = 1 / cur.box;
+          const driftX = sx * invLen * invBox;
+          const driftZ = sz * invLen * invBox;
+          const rib = cur.ribbon;
           for (let i = 0; i < count; i++) {
             const d = drops[i];
-            d.y -= d.v * dt; if (d.y < 0) d.y += HEIGHT;
+            const vy = d.v0 * cur.speed;
+            d.y -= vy * dt;
+            if (d.y < 0) d.y += HEIGHT;
+            if (sx !== 0) d.u = wrapUnit(d.u + vy * driftX * dt);
+            if (sz !== 0) d.v = wrapUnit(d.v + vy * driftZ * dt);
+            const x = d.u * cur.box, z = d.v * cur.box;
             const o = i * 6;
-            rainPos[o] = d.x; rainPos[o + 1] = d.y; rainPos[o + 2] = d.z;
-            rainPos[o + 3] = d.x + SLANT; rainPos[o + 4] = d.y - LEN; rainPos[o + 5] = d.z;
+            rainPos[o] = x; rainPos[o + 1] = d.y; rainPos[o + 2] = z;
+            if (rib > 0.15 && d.ribbon) {
+              // 颱風特有：橫向高速吹拂的白色風切氣流雨帶，一眼就能與暴雨區分
+              const wLen = (3.4 + 2.2 * d.rScale) * rib;
+              rainPos[o + 3] = x + sx * 1.15 + wLen;
+              rainPos[o + 4] = d.y - len * 0.28;
+              rainPos[o + 5] = z + sz * 1.15 + wLen * 0.22;
+            } else {
+              rainPos[o + 3] = x + sx;
+              rainPos[o + 4] = d.y - len;
+              rainPos[o + 5] = z + sz;
+            }
           }
           rainGeo.attributes.position.needsUpdate = true;
           rainGeo.setDrawRange(0, count * 2);
-          rainMat.opacity = 0.2 + 0.3 * mixNow.storm;
+          const fadeIn = prof.storm > 0 ? Math.min(1, mixNow.storm / Math.max(0.05, prof.storm)) : mixNow.storm;
+          rainMat.opacity = Math.max(0.06, cur.opacity * fadeIn);
         }
       },
       level: () => state.current(),
       active: () => state.current() !== 'clear' || mixNow.storm > 0 || mixNow.cloudy > 0,   // 還在變化中，畫面要持續更新
       dimFactor: () => dimOf(mixNow),
       stormMix: () => mixNow.storm,
+      windFactor: () => cur.wind,
       rainCount: () => count,
+      profile: () => profileOf(state.current()),
       dispose() {
         if (disposed) return; disposed = true;
         scene.remove(group);
@@ -180,6 +249,6 @@
     }
   }
 
-  window.IslandWeatherLogic = { levelFromIslands, createWeatherState, createLightning, wantUmbrella, rainWalkMode, applyUmbrellas };
+  window.IslandWeatherLogic = { WEATHER_PROFILES, isRainLevel, levelFromIslands, createWeatherState, createLightning, wantUmbrella, rainWalkMode, applyUmbrellas };
   window.createWeather = createWeather;
 })();

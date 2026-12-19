@@ -84,11 +84,20 @@
       const panels = sec.querySelector('.panels');
 
       const wins = Array.isArray(p.windows) ? p.windows : [];
+      sec.style.setProperty('--wins', Math.max(1, wins.length));
       if (!p.ok) {
         sec.style.setProperty('--pc', '#94a3b8');
         const hint = p.code === 'LOADING' ? '' : p.needsSetup ? '請開啟帳號設定。' : ['NETWORK','TIMEOUT'].includes(p.code) ? '請確認連線後重新整理。' : '請從桌面程式登入。';
+        const isServer = C.getMode() === 'server' && p.code !== 'LOADING';
+        const actions = !isServer ? '' : `<div class="prov-err-acts">${
+          p.needsSetup
+            ? `<button type="button" data-acct-act="open" data-id="${C.esc(p.id)}">⚙️ 開啟帳號設定</button>`
+            : ['NETWORK', 'TIMEOUT'].includes(p.code)
+              ? `<button type="button" data-acct-act="retry" data-id="${C.esc(p.id)}">🔄 立即重試</button>`
+              : `<button type="button" class="pri" data-acct-act="login" data-id="${C.esc(p.id)}">🔑 一鍵重新授權</button><button type="button" data-acct-act="retry" data-id="${C.esc(p.id)}">🔄 重試</button>`
+        }</div>`;
         panels.querySelectorAll('[data-key]').forEach(child=>visibility?.unobserve(child));
-        panels.innerHTML = `<div class="prov-error">${C.esc(p.error)}。${hint}${p.lastSuccess ? '<br>最後成功：' + C.esc(new Date(p.lastSuccess).toLocaleString()) : ''}</div>`;
+        panels.innerHTML = `<div class="prov-error"><div>${C.esc(p.error)}。${hint}${p.lastSuccess ? '<br>最後成功：' + C.esc(new Date(p.lastSuccess).toLocaleString()) : ''}</div>${actions}</div>`;
         return;
       }
       panels.querySelector('.prov-error')?.remove();
@@ -112,20 +121,69 @@
     });
   }
 
-  // 共用的數值設定：--p = 已用（0~1）、--left = 剩餘（0~1）、--c = 等級顏色
+  const bandOf = left => left <= 0 ? 'empty' : left <= 15 ? 'crit' : left <= 35 ? 'low' : left <= 60 ? 'mid' : left <= 80 ? 'high' : 'full';
+  const kindOf = label => {
+    const s = String(label || '');
+    if (/每週|weekly|7\s*天|week/i.test(s)) return 'week';
+    if (/小時|hour|\b\d+h\b/i.test(s)) return 'short';
+    return 'other';
+  };
+  const BAND_COLORS = { full: '#22d3ee', high: '#34d399', mid: '#fbbf24', low: '#ff944d', crit: '#ff5c6c', empty: '#7c8c9c' };
+  // 共用的數值設定：--p = 已用（0~1）、--left = 剩餘（0~1）、--c = 等級顏色、--band-c = 五階彩色餘量
   function update(el, p, w) {
     const left = C.leftOf(w);
     const level = C.levelOf(left);
+    const band = bandOf(left);
+    const kind = kindOf(w.label);
     el.dataset.level = level;
+    el.dataset.band = band;
+    el.dataset.kind = kind;
     el.style.setProperty('--p', (100 - left) / 100);
     el.style.setProperty('--left', left / 100);
     el.style.setProperty('--c', C.colorOf(left));
+    el.style.setProperty('--band-c', BAND_COLORS[band]);
     el.querySelectorAll('[data-reset]').forEach(x => {
       x.dataset.reset = w.resetAt || '';
       x.textContent = C.countdown(w.resetAt);
     });
-    T[theme].update(el, p, w, { left, used: 100 - left, level, C });
+    T[theme].update(el, p, w, { left, used: 100 - left, level, band, kind, bandColor: BAND_COLORS[band], C });
   }
+
+  let dispatchBar = null;
+  function renderDispatch() {
+    if (!C.dispatchAdvice) return;
+    const adv = C.dispatchAdvice(data);
+    if (!adv) { if (dispatchBar) dispatchBar.hidden = true; return; }
+    if (!dispatchBar) {
+      dispatchBar = document.createElement('div');
+      dispatchBar.className = 'dispatch-tip';
+      dispatchBar.id = 'dispatchTip';
+      dispatchBar.setAttribute('role', 'status');
+      scene.before(dispatchBar);
+    }
+    dispatchBar.hidden = false;
+    dispatchBar.dataset.tone = adv.tone || 'ok';
+    dispatchBar.innerHTML = `<span class="dp-ico">${adv.icon || '💡'}</span><span class="dp-txt"><b>派工建議：</b>${C.esc(adv.text)}</span>`;
+  }
+
+  scene.addEventListener('click', async e => {
+    const b = e.target.closest('button[data-acct-act]');
+    if (!b || b.disabled) return;
+    const act = b.dataset.acctAct, id = b.dataset.id;
+    const orig = b.textContent;
+    b.disabled = true;
+    b.textContent = act === 'retry' ? '重試中…' : '開啟中…';
+    try {
+      const r = await fetch(`/api/account-action?id=${encodeURIComponent(id)}&act=${encodeURIComponent(act)}`, {
+        method: 'POST', headers: { 'x-widget-action': 'account-action' }
+      });
+      if (r.ok) {
+        const j = await r.json();
+        if (Array.isArray(j.results)) onData(j.results);
+      }
+    } catch { /* 桌面版未連線 */ }
+    finally { b.disabled = false; b.textContent = orig; }
+  });
 
   window.addEventListener('settings-data', () => render());
   function onData(d) {
@@ -133,6 +191,7 @@
     window.__usageData = data;
     window.dispatchEvent(new CustomEvent('usage-data', { detail: data })); // 給 3D 能量站的能量槽
     render();
+    renderDispatch();
     const latest = Math.max(0, ...data.map(p => p.lastSuccess || p.updated || 0));
     $('#status').textContent = C.getMode() === 'demo' ? '示範資料' : latest ? '更新於 ' + new Date(latest).toLocaleTimeString('zh-TW',{hour12:false}) : '等待資料更新';
   }

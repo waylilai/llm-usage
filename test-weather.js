@@ -183,6 +183,50 @@ if (typeof window.createWeather === 'function') {
   c = mkWeather(false); toStorm(c.w); c.w.dispose();
   const res = made.filter(o => o instanceof FakeGeom || o instanceof FakeMat);
   ok(res.length >= 4 && res.every(o => o.disposed === 1), 'dispose：所有幾何與材質各釋放一次', `${res.length} 個，` + res.map(o => o.disposed).join(','));
+
+  // 五級雨勢區分：細雨 < 小雨 < 大雨 < 暴雨 < 颱風（雨滴數、雨絲長、斜度、透明度、風速、暗度皆明確分層）
+  const tiers = ['drizzle', 'light', 'heavy', 'storm', 'typhoon'];
+  const snap = {};
+  for (const lv of tiers) {
+    const t = mkWeather(false);
+    t.w.setLevel(lv, 0); t.w.setLevel(lv, 5000);
+    for (let i = 0; i < 60; i++) t.w.tick(0.1, 0, { x: 0, y: 0, z: 0 });
+    const pos = t.w.rain.geometry.attributes.position.array;
+    const dx = Math.abs(pos[9] - pos[6]), dy = Math.abs(pos[7] - pos[10]);
+    const ribbonDx = Math.abs(pos[3] - pos[0]);
+    snap[lv] = { count: t.w.rainCount(), opacity: t.w.rain.material.opacity, dim: t.w.dimFactor(), wind: t.w.windFactor(), dx, dy, ribbonDx };
+    t.w.dispose();
+  }
+  ok(snap.drizzle.count < snap.light.count && snap.light.count < snap.heavy.count && snap.heavy.count < snap.storm.count && snap.storm.count <= snap.typhoon.count,
+    '雨滴數量遞增：細雨 < 小雨 < 大雨 < 暴雨 <= 颱風', tiers.map(k => `${k}:${snap[k].count}`).join(' '));
+  ok(snap.drizzle.count <= 400 && snap.drizzle.count < snap.heavy.count * 0.35, '細雨雨滴稀疏且不到大雨的三分之一', String(snap.drizzle.count));
+  ok(snap.drizzle.opacity < snap.light.opacity && snap.light.opacity < snap.heavy.opacity && snap.heavy.opacity < snap.storm.opacity && snap.storm.opacity < snap.typhoon.opacity,
+    '雨絲透明度遞增：細雨 < 小雨 < 大雨 < 暴雨 < 颱風', tiers.map(k => `${k}:${snap[k].opacity.toFixed(2)}`).join(' '));
+  ok(snap.drizzle.dy < snap.light.dy && snap.light.dy < snap.heavy.dy && snap.heavy.dy < snap.storm.dy && snap.storm.dy < snap.typhoon.dy,
+    '雨絲長度遞增：細雨 < 小雨 < 大雨 < 暴雨 < 颱風', tiers.map(k => `${k}:${snap[k].dy.toFixed(2)}`).join(' '));
+  ok(snap.drizzle.dx < snap.light.dx && snap.light.dx < snap.heavy.dx && snap.heavy.dx < snap.storm.dx && snap.storm.dx < snap.typhoon.dx,
+    '風斜角遞增且颱風最斜：細雨 < 小雨 < 大雨 < 暴雨 < 颱風', tiers.map(k => `${k}:${snap[k].dx.toFixed(2)}`).join(' '));
+  ok(snap.typhoon.ribbonDx > snap.typhoon.dx * 1.4, '颱風具橫掃風切氣流線', `${snap.typhoon.ribbonDx.toFixed(2)} vs ${snap.typhoon.dx.toFixed(2)}`);
+  ok(snap.drizzle.dim > snap.light.dim && snap.light.dim > snap.heavy.dim && snap.heavy.dim > snap.storm.dim && snap.storm.dim > snap.typhoon.dim,
+    '畫面調暗遞增：細雨 > 小雨 > 大雨 > 暴雨 > 颱風', tiers.map(k => `${k}:${snap[k].dim.toFixed(2)}`).join(' '));
+  ok(snap.typhoon.wind > snap.storm.wind && snap.storm.wind > snap.heavy.wind, '風速倍率：颱風 > 暴雨 > 大雨', `${snap.typhoon.wind.toFixed(1)}/${snap.storm.wind.toFixed(1)}/${snap.heavy.wind.toFixed(1)}`);
+}
+
+// ======================= Task 3.5：關渡即時天氣分級（local.js） =======================
+{
+  global.document = { hidden: true, getElementById: () => null, addEventListener() {}, body: { classList: { add() {}, remove() {} }, dataset: {} }, documentElement: { style: { setProperty() {} } } };
+  global.setInterval = () => 0;
+  load('local.js');
+  const cls = window.classifyGuanduWeather;
+  ok(typeof cls === 'function', 'classifyGuanduWeather 已提供');
+  if (typeof cls === 'function') {
+    ok(cls({ weather_code: 51, precipitation: 0.2 })[0] === 'drizzle' && cls({ weather_code: 51, precipitation: 0.2 })[1] === '細雨', 'WMO 51 微量降水 → 細雨');
+    ok(cls({ weather_code: 61, precipitation: 1.2 })[0] === 'light' && cls({ weather_code: 61, precipitation: 1.2 })[1] === '小雨', 'WMO 61 → 小雨');
+    ok(cls({ weather_code: 63, precipitation: 5.0 })[0] === 'heavy' && cls({ weather_code: 63, precipitation: 5.0 })[1] === '大雨', 'WMO 63 → 大雨');
+    ok(cls({ weather_code: 95, precipitation: 14 })[0] === 'storm' && cls({ weather_code: 95, precipitation: 14 })[1] === '暴雨', 'WMO 95 / 強降水 → 暴雨');
+    ok(cls({ weather_code: 65, precipitation: 18, wind_speed_10m: 68 })[0] === 'typhoon' && cls({ weather_code: 65, precipitation: 18, wind_speed_10m: 68 })[1] === '颱風', '強風 >= 62 km/h → 颱風');
+    ok(cls({ weather_code: 63, precipitation: 6, wind_gusts_10m: 90 })[0] === 'typhoon', '強陣風 >= 85 km/h → 颱風');
+  }
 }
 
 // ======================= Task 4：NPC 撐傘與走路 =======================

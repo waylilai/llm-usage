@@ -247,7 +247,33 @@
     } finally { F('edSave').disabled = false; }
   };
   F('edCancel').onclick = closeEditor;
-  $('#btnAdd').onclick = () => openEditor(null);
+  $('#btnAdd').onclick = () => { if ($('#importBox')) $('#importBox').hidden = true; openEditor(null); };
+  if ($('#btnImportBox')) {
+    $('#btnImportBox').onclick = () => {
+      closeEditor();
+      const box = $('#importBox');
+      box.hidden = !box.hidden;
+      if (!box.hidden) { $('#impMsg').textContent = ''; $('#impText').focus(); }
+    };
+    $('#impCancel').onclick = () => { $('#importBox').hidden = true; };
+    $('#impRun').onclick = async () => {
+      const text = $('#impText').value.trim();
+      if (!text) { $('#impText').focus(); return; }
+      if (!M.importBatch) return;
+      $('#impRun').disabled = true;
+      $('#impMsg').textContent = '解析與匯入中…';
+      try {
+        const r = await M.importBatch({ text, system: $('#impSystem').value.trim(), enabled: $('#impEnable').checked });
+        $('#impText').value = '';
+        $('#importBox').hidden = true;
+        await load();
+        window.dispatchEvent(new Event('monitors-config-changed'));
+        alert(`成功匯入 ${r.added} 支 API 監控項目！`);
+      } catch (e) {
+        $('#impMsg').textContent = String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+      } finally { $('#impRun').disabled = false; }
+    };
+  }
 
   // ---------- 即時更新 ----------
   U.onMonitors(list => {

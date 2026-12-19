@@ -1,116 +1,169 @@
 /* =============================================================
-   風格 1：礦工挖礦
+   風格 1：礦工挖礦 — 地層剖面多礦井全景圖
    ============================================================= */
-body.theme-miner { background: #3a2414; color: #fff8ee; --muted: rgba(255, 248, 238, .72); --text: #fff8ee;
-                   --glass: rgba(60, 36, 20, .58); --glass-border: rgba(255, 220, 170, .18); }
-body.theme-miner .backdrop {
+body.theme-miner #scene {
   background:
-    radial-gradient(ellipse at 50% -10%, rgba(255, 210, 120, .35), transparent 60%),
-    linear-gradient(#9fd7f5 0, #cfeaf7 110px, #6fb24f 110px, #4f8f38 122px,
-                    #7a4e2c 122px, #5a3720 45%, #3a2414 100%);
+    /* 地層彩色漸變（上淺層翡翠 → 中層琥珀金 → 深層暖橘 → 底層紅寶石岩脈） */
+    linear-gradient(180deg,
+      #1a364c 0, #254e6b 34px,
+      #4a8b3b 34px, #3b712e 44px,
+      #1d3b38 44px,
+      #274239 24%,
+      #483e24 49%,
+      #52311d 73%,
+      #3a1919 90%,
+      #230f14 100%);
 }
-body.theme-miner .switcher { background: rgba(0, 0, 0, .25); }
-body.theme-miner .switcher button.on { background: #ffd36b; color: #3a2414; }
-body.theme-miner .icon-btn { background: #e8a33d; }
-body.theme-miner .panels { grid-template-columns: 1fr; }
-
-.mn-lane {
-  padding: 12px 12px 14px; border-radius: 22px;
-  background: linear-gradient(rgba(70, 42, 22, .55), rgba(40, 24, 12, .55));
-  border: 1px solid rgba(255, 220, 170, .14);
-  box-shadow: inset 0 1px 0 rgba(255, 235, 200, .12), 0 10px 24px rgba(0, 0, 0, .25);
-  animation: rise .6s cubic-bezier(.2, .8, .2, 1) both;
-}
-.mn-info { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 2px 10px; font-size: 14px; }
-.mn-tag { padding: 2px 9px; border-radius: 8px; font-size: 12px; font-weight: 700;
-          background: rgba(255, 211, 107, .18); color: #ffd36b; border: 1px solid rgba(255, 211, 107, .3); }
-.mn-dist { color: var(--muted); }
-.mn-info .pill { margin-left: auto; background: rgba(0, 0, 0, .35); }
-
-.mn-ground {
-  --dig: calc((100% - 92px) * var(--p, 0));
-  position: relative; height: 118px; border-radius: 16px; overflow: hidden;
+/* 橫跨整個礦山的深度刻度線（25% / 50% / 75% / 85% 警戒） */
+body.theme-miner #scene::before {
+  content: "";
+  position: absolute; left: 0; right: 0; top: 44px; bottom: 56px; pointer-events: none; z-index: 1;
   background:
-    radial-gradient(circle at 22% 30%, rgba(0, 0, 0, .22) 0 3px, transparent 4px) 0 0 / 46px 38px,
-    radial-gradient(circle at 70% 72%, rgba(255, 230, 190, .08) 0 2px, transparent 3px) 0 0 / 31px 27px,
-    radial-gradient(ellipse 9px 6px at 40% 60%, rgba(0, 0, 0, .16) 98%, transparent) 0 0 / 90px 70px,
-    radial-gradient(ellipse 5px 3px at 60% 20%, rgba(150, 160, 175, .35) 98%, transparent) 0 0 / 130px 80px,
-    linear-gradient(#93603a, #6a4224);
-  box-shadow: inset 0 -14px 28px rgba(0, 0, 0, .35);
+    radial-gradient(circle at 18% 28%, rgba(255,255,255,.06) 0 2px, transparent 3px) 0 0 / 54px 44px,
+    radial-gradient(circle at 72% 65%, rgba(0,0,0,.22) 0 2.5px, transparent 3.5px) 0 0 / 48px 36px,
+    linear-gradient(180deg,
+      transparent calc(25% - .5px), rgba(255,255,255,.1) 25%, transparent calc(25% + .5px),
+      transparent calc(50% - .5px), rgba(251,191,36,.16) 50%, transparent calc(50% + .5px),
+      transparent calc(75% - .5px), rgba(255,148,77,.2) 75%, transparent calc(75% + .5px),
+      transparent calc(86% - 1px), rgba(255,92,108,.45) 86%, transparent calc(86% + 1px));
 }
-.mn-ground::before { /* 草地 */
-  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 13px; z-index: 2;
-  background: radial-gradient(circle at 8px 13px, #6cc04a 9px, transparent 10px) 0 0 / 16px 13px repeat-x,
-              linear-gradient(#5aa63c, #5aa63c) 0 0 / 100% 6px no-repeat;
+body.theme-miner #scene .prov-title {
+  background: linear-gradient(180deg, rgba(17,34,48,.78), rgba(24,49,68,.55));
+  color: #e6f6ff;
 }
 
-.mn-tunnel {
-  position: absolute; left: 0; top: 30px; bottom: 16px; width: var(--dig);
-  border-radius: 0 38px 38px 0; overflow: hidden;
-  background: radial-gradient(ellipse at 100% 50%, rgba(255, 220, 140, .18), transparent 60%),
-              linear-gradient(#2e1c10, #1a0e07);
-  box-shadow: inset 0 6px 12px rgba(0, 0, 0, .6);
-  transition: width 1.8s cubic-bezier(.2, .8, .2, 1);
+.mn-well {
+  /* 礦井開挖深度範圍：從草皮下方 12px 往下挖到鑽石上方 */
+  --dig: calc(var(--p, 0) * (100% - 66px));
 }
-.mn-timber { position: absolute; inset: 0; /* 木頭支架 */
+/* 草皮與地底分界 */
+.mn-surface {
+  position: absolute; left: 0; right: 0; top: 0; height: 10px; z-index: 2;
   background:
-    linear-gradient(#7a4a22, #5c3617) 0 0 / 100% 5px no-repeat,
-    repeating-linear-gradient(90deg, transparent 0 84px, #6e4220 84px 90px, #4e2d12 90px 92px);
-  opacity: .9; }
-.mn-lamps { position: absolute; inset: 0;
-  background: radial-gradient(circle at 44px 11px, #ffe08a 0 3px, rgba(255, 196, 80, .3) 4px 18px, transparent 19px) 0 0 / 92px 100% repeat-x;
-  animation: flicker 3s ease-in-out infinite; }
-@keyframes flicker { 50% { opacity: .75; } }
-.mn-rails { position: absolute; left: 0; right: 20px; bottom: 4px; height: 7px;
-  background: linear-gradient(#c0bab4, #8d8781) 0 0 / 100% 2px no-repeat,
-              repeating-linear-gradient(90deg, #6b4423 0 6px, transparent 6px 16px); }
+    radial-gradient(circle at 8px 10px, #68c150 7px, transparent 8px) 0 0 / 16px 10px repeat-x,
+    linear-gradient(#53a63e, #3a7a2b);
+  box-shadow: 0 2px 6px rgba(0,0,0,.35);
+}
+/* 井口上方的 5h / 週 分類小路牌 */
+.mn-sign {
+  position: absolute; right: 3px; top: 13px; z-index: 5;
+  padding: 1px 4px; border-radius: 5px; font-size: 9.5px; font-weight: 800; line-height: 1.25;
+  letter-spacing: -.01em; pointer-events: none;
+  box-shadow: 0 2px 6px rgba(0,0,0,.45);
+}
+.mn-sign:empty { display: none; }
+.mn-lane[data-kind="short"] .mn-sign {
+  background: rgba(14, 165, 233, .92); color: #f0f9ff; border: 1px solid rgba(186, 230, 253, .65);
+}
+.mn-lane[data-kind="week"] .mn-sign {
+  background: rgba(139, 92, 246, .92); color: #f5f3ff; border: 1px solid rgba(221, 214, 254, .65);
+}
 
+/* 井口木頭支架 */
+.mn-headframe {
+  position: absolute; left: 50%; top: 1px; width: 32px; height: 10px; margin-left: -16px; z-index: 3;
+  border-top: 3px solid #9a6534;
+  border-left: 3px solid #7c4d24;
+  border-right: 3px solid #7c4d24;
+  border-radius: 2px 2px 0 0;
+}
+.mn-wheel { display: none; }
+/* 每週重型主礦井：寬井道＋捲揚吊輪＋靛藍工頭安全帽 */
+.mn-lane[data-kind="week"] .mn-headframe {
+  width: 40px; margin-left: -20px; border-color: #c084fc;
+}
+.mn-lane[data-kind="week"] .mn-wheel {
+  display: block; position: absolute; left: 50%; top: -5px; width: 10px; height: 10px; margin-left: -5px;
+  border-radius: 50%; border: 2px solid #ddd6fe; background: #3b0764;
+}
+.mn-lane[data-kind="week"] .mn-shaft {
+  width: 39px; margin-left: -19.5px;
+  border-left: 2.5px solid rgba(192, 132, 252, .75);
+  border-right: 2.5px solid rgba(192, 132, 252, .75);
+}
+.mn-lane[data-kind="week"] .mn-helmet { fill: #818cf8; }
+.mn-lane[data-kind="week"] .mn-brim { fill: #4f46e5; }
+
+/* 垂直礦井通道（隨已用比例 --p 往下延伸） */
+.mn-shaft {
+  position: absolute; left: 50%; top: 10px; width: 30px; margin-left: -15px;
+  height: calc(20px + var(--dig));
+  border-radius: 0 0 16px 16px;
+  background:
+    repeating-linear-gradient(180deg, rgba(138,87,44,.55) 0 3px, transparent 3px 22px),
+    linear-gradient(90deg, #1b110a, #2c1c11 50%, #160d07);
+  border-left: 2px solid rgba(138,87,44,.65);
+  border-right: 2px solid rgba(138,87,44,.65);
+  box-shadow: inset 0 6px 12px rgba(0,0,0,.65);
+  overflow: hidden;
+  transition: height 1.2s cubic-bezier(.22, 1, .36, 1);
+  z-index: 2;
+}
+/* 垂吊鋼索 */
+.mn-cable {
+  position: absolute; left: 50%; top: 0; bottom: 8px; width: 1.5px; margin-left: -.75px;
+  background: rgba(203, 213, 225, .35);
+}
+/* 井內依餘量變色的彩色礦脈能量光邊 */
+.mn-glow {
+  position: absolute; inset: 0;
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--band-c, #34d399) 14%, transparent),
+    color-mix(in srgb, var(--band-c, #34d399) 55%, transparent));
+  box-shadow: inset 0 -10px 16px color-mix(in srgb, var(--band-c, #34d399) 65%, transparent);
+}
+
+/* 垂直移動的礦工 */
 .mn-miner {
-  position: absolute; bottom: 12px; width: 74px; height: 74px; z-index: 3;
-  left: max(2px, calc(var(--dig) - 66px));
-  transition: left 1.8s cubic-bezier(.2, .8, .2, 1);
+  position: absolute; left: 50%; width: 40px; height: 40px; margin-left: -20px; z-index: 4;
+  top: calc(10px + var(--dig));
+  transition: top 1.2s cubic-bezier(.22, 1, .36, 1);
 }
-.mn-man { position: absolute; inset: 0; width: 74px; height: 74px; overflow: visible;
-          animation: bob .55s ease-in-out infinite alternate; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .35)); }
-@keyframes bob { to { transform: translateY(1.5px); } }
-.mn-cart { position: absolute; left: -50px; bottom: 0; width: 52px; height: 35px; }
-.mn-pick { transform-origin: 44px 36px; animation: swing .55s ease-in-out infinite alternate; }
-@keyframes swing { from { transform: rotate(-34deg); } to { transform: rotate(16deg); } }
-.mn-lampglow { animation: lamp 2s ease-in-out infinite; }
-@keyframes lamp { 50% { opacity: .55; } }
-.mn-eye { transform-origin: 44.6px 20.4px; animation: blinkEye 4.5s infinite; }
-@keyframes blinkEye { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.1); } }
+.mn-man {
+  width: 40px; height: 40px; overflow: visible;
+  animation: mnBob .65s ease-in-out infinite alternate;
+  filter: drop-shadow(0 2px 4px rgba(0,0,0,.5));
+}
+@keyframes mnBob { to { transform: translateY(2px); } }
+.mn-pick { transform-origin: 40px 36px; animation: mnSwing .55s ease-in-out infinite alternate; }
+@keyframes mnSwing { from { transform: rotate(-28deg); } to { transform: rotate(22deg); } }
+.mn-lampglow { animation: mnLamp 2s ease-in-out infinite; }
+@keyframes mnLamp { 50% { opacity: .5; } }
+.mn-eye { transform-origin: center; animation: mnBlink 4.6s infinite; }
+@keyframes mnBlink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.1); } }
 
-.mn-dust { position: absolute; right: -2px; top: 22px; width: 6px; height: 6px; border-radius: 50%;
-           background: #c69563; opacity: 0; animation: dust 1.1s ease-out infinite; }
-.mn-dust.d2 { animation-delay: .35s; top: 32px; width: 4px; height: 4px; }
-.mn-dust.d3 { animation-delay: .7s; top: 14px; background: #a87a4d; }
-@keyframes dust { 0% { opacity: .9; transform: translate(0, 0); } 100% { opacity: 0; transform: translate(16px, -12px) scale(.4); } }
+.mn-dust {
+  position: absolute; left: 50%; bottom: -4px; width: 4px; height: 4px; border-radius: 50%;
+  background: var(--band-c, #f5be71); opacity: 0; animation: mnDust 1.1s ease-out infinite;
+}
+.mn-dust.d1 { margin-left: -8px; }
+.mn-dust.d2 { margin-left: 5px; animation-delay: .5s; }
+@keyframes mnDust { 0% { opacity: .9; transform: translateY(0); } 100% { opacity: 0; transform: translateY(12px) scale(.3); } }
 
+/* 底部鑽石礦脈 */
 .mn-diamond {
-  position: absolute; right: 16px; top: 40px; width: 60px; height: 56px; z-index: 2;
-  display: grid; place-items: center; border-radius: 46% 54% 50% 50%;
-  background: radial-gradient(circle, rgba(120, 220, 255, .35), transparent 62%),
-              radial-gradient(ellipse at 50% 55%, #4b3020 55%, transparent 70%);
+  position: absolute; left: 50%; bottom: 4px; width: 28px; height: 26px; margin-left: -14px; z-index: 3;
+  display: grid; place-items: center; border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--band-c, #22d3ee) 34%, transparent), transparent 70%);
 }
-.mn-gem { width: 46px; height: 42px; animation: gem 2.6s ease-in-out infinite; }
-@keyframes gem { 50% { transform: translateY(-3px) rotate(4deg); filter: drop-shadow(0 0 10px #67e8f9); } }
-.mn-spark { position: absolute; right: 6px; top: 4px; width: 11px; height: 11px; background: #fff;
+.mn-gem { width: 22px; height: 20px; animation: mnGem 2.8s ease-in-out infinite; }
+@keyframes mnGem { 50% { transform: translateY(-2px) scale(1.06); filter: drop-shadow(0 0 8px #67e8f9); } }
+.mn-spark {
+  position: absolute; right: 1px; top: 1px; width: 7px; height: 7px; background: #fff;
   clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
-  animation: twinkle 1.6s ease-in-out infinite; }
-@keyframes twinkle { 0%, 100% { transform: scale(.3); opacity: 0; } 50% { transform: scale(1.2); opacity: 1; } }
+  animation: mnTwinkle 1.7s ease-in-out infinite;
+}
+@keyframes mnTwinkle { 0%, 100% { transform: scale(.3); opacity: 0; } 50% { transform: scale(1.15); opacity: 1; } }
 
-.mn-ruler { position: absolute; left: 10px; right: 92px; bottom: 0; display: flex; justify-content: space-between;
-            font-size: 10px; color: rgba(255, 240, 220, .45); z-index: 1; }
+/* 餘量告急（深層紅區）：揮鎬加快、鑽石脈動 */
+.mn-lane[data-band="crit"] .mn-pick { animation-duration: .28s; }
+.mn-lane[data-band="crit"] .mn-diamond { animation: mnNear 1s ease-in-out infinite; }
+@keyframes mnNear { 50% { box-shadow: 0 0 18px 4px rgba(255, 92, 108, .55); } }
 
-/* 快挖到了：礦工揮得更快 */
-.mn-lane[data-level=danger] .mn-pick { animation-duration: .3s; }
-.mn-lane[data-level=danger] .mn-diamond { animation: near 1s ease-in-out infinite; }
-@keyframes near { 50% { box-shadow: 0 0 26px 6px rgba(103, 232, 249, .55); } }
+/* 挖到鑽石（用完）：礦工歡呼 */
+.mn-lane[data-level="empty"] .mn-pick { animation: none; transform: rotate(-60deg); }
+.mn-lane[data-level="empty"] .mn-man { animation: mnCheer .5s ease-in-out infinite alternate; }
+.mn-lane[data-level="empty"] .mn-dust { display: none; }
+@keyframes mnCheer { to { transform: translateY(-5px); } }
 
-/* 挖到鑽石：礦工歡呼 */
-.mn-lane[data-level=empty] .mn-pick { animation: none; transform: rotate(-70deg); }
-.mn-lane[data-level=empty] .mn-man { animation: cheer .5s ease-in-out infinite alternate; }
-.mn-lane[data-level=empty] .mn-dust { display: none; }
-.mn-lane[data-level=empty] .mn-gem { animation: gem .8s ease-in-out infinite; }
-@keyframes cheer { to { transform: translateY(-8px); } }
+.resting .mn-man, .resting .mn-pick, .resting .mn-dust, .resting .mn-gem, .resting .mn-spark { animation-play-state: paused !important; }

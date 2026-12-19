@@ -9,6 +9,8 @@ window.UsageThemes.overview = {
     return el;
   },
   update(el, p, w, { left }) {
+    const band = left <= 0 ? 'empty' : left <= 15 ? 'crit' : left <= 35 ? 'low' : left <= 60 ? 'mid' : left <= 80 ? 'high' : 'full';
+    el.dataset.band = band;
     el.querySelector('.quota-label').textContent = w.label;
     el.querySelector('.remaining').textContent = Math.round(left) + '%';
     el.querySelector('[data-reset]').title = w.resetAt ? new Date(w.resetAt).toLocaleString() : '';

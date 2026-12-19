@@ -16,6 +16,7 @@
 // =============================================================
 
 const fs = require('fs'), path = require('path'), os = require('os');
+const { execFile } = require('child_process');
 
 // ---------- 在網頁裡執行的函式（會被轉成文字注入頁面，所以必須自給自足） ----------
 
@@ -897,6 +898,119 @@ function parseGemini(raw, _acct, now = Date.now()) {
   return [];
 }
 
+// ---------- Google Antigravity (AGY) CLI（agy usage --json） ----------
+const AGY_WINDOW_ORDER = { '5h': 0, daily: 1, weekly: 2, monthly: 3 };
+const AGY_WINDOW_LABEL = { '5h': '5 小時額度', daily: '每日額度', weekly: '每週額度', monthly: '每月額度' };
+
+function agyBucketLabel(b) {
+  const win = String(b && b.window || '').toLowerCase();
+  if (AGY_WINDOW_LABEL[win]) return AGY_WINDOW_LABEL[win];
+  const n = String(b && b.name || '');
+  if (/five\s*hour|5\s*h/i.test(n)) return '5 小時額度';
+  if (/week/i.test(n)) return '每週額度';
+  if (/day|daily/i.test(n)) return '每日額度';
+  return n.replace(/\s*Remaining$/i, '').trim() || '額度';
+}
+
+function parseAgyUsage(raw) {
+  if (!raw || typeof raw !== 'object') return [];
+  const data = (raw.command && raw.command.data) || raw.data || raw;
+  const groups = Array.isArray(data && data.groups) ? data.groups : [];
+  if (groups.length) {
+    const geminiGroup = groups.find(g => g && (/gemini/i.test(String(g.name || ''))
+      || (Array.isArray(g.buckets) && g.buckets.some(b => /^gemini/i.test(String(b && b.id || ''))))))
+      || groups[0];
+    const buckets = Array.isArray(geminiGroup && geminiGroup.buckets) ? geminiGroup.buckets : [];
+    const sorted = [...buckets].sort((a, b) => {
+      const oa = AGY_WINDOW_ORDER[String(a && a.window || '').toLowerCase()] ?? 9;
+      const ob = AGY_WINDOW_ORDER[String(b && b.window || '').toLowerCase()] ?? 9;
+      return oa - ob;
+    });
+    const out = [];
+    for (const b of sorted) {
+      if (!b || typeof b !== 'object') continue;
+      const fracRaw = typeof b.remaining_fraction === 'number' ? b.remaining_fraction
+        : typeof b.remainingFraction === 'number' ? b.remainingFraction : null;
+      if (fracRaw == null || !Number.isFinite(fracRaw)) continue;
+      const frac = fracRaw > 1 ? fracRaw / 100 : fracRaw;
+      out.push({
+        label: agyBucketLabel(b),
+        used: clampPct((1 - Math.max(0, Math.min(1, frac))) * 100),
+        resetAt: parseTimestampAny(b.reset_time ?? b.resetTime ?? b.resetAt)
+      });
+    }
+    if (out.length) return out;
+  }
+  // 備援：若無 groups 結構，解析 response 裡的 TSV 行（Gemini Models\tFive Hour Limit Remaining\t95%\tISO）
+  if (typeof raw.response === 'string' && raw.response.trim()) {
+    const rows = [];
+    for (const line of raw.response.split(/\r?\n/)) {
+      const cols = line.split('\t').map(s => s.trim());
+      if (cols.length < 3 || !/gemini/i.test(cols[0])) continue;
+      const m = cols[2].match(/(\d+(?:\.\d+)?)\s*%/);
+      if (!m) continue;
+      const pct = Number(m[1]);
+      if (!Number.isFinite(pct) || pct > 100) continue;
+      const win = /five\s*hour|5\s*h/i.test(cols[1]) ? '5h' : /week/i.test(cols[1]) ? 'weekly' : 'other';
+      rows.push({
+        order: AGY_WINDOW_ORDER[win] ?? 9,
+        label: agyBucketLabel({ window: win, name: cols[1] }),
+        used: clampPct(100 - pct),
+        resetAt: parseTimestampAny(cols[3] || null)
+      });
+    }
+    if (rows.length) {
+      return rows.sort((a, b) => a.order - b.order).map(({ order, ...w }) => w);
+    }
+  }
+  return [];
+}
+
+function resolveAgyCandidates(customPath) {
+  const list = [];
+  if (customPath && String(customPath).trim()) list.push(String(customPath).trim());
+  if (process.platform === 'win32') {
+    const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    list.push(path.join(localApp, 'agy', 'bin', 'agy.exe'));
+    list.push(path.join(os.homedir(), '.local', 'bin', 'agy.exe'));
+    list.push('agy.exe', 'agy');
+  } else {
+    list.push(path.join(os.homedir(), '.local', 'bin', 'agy'), '/usr/local/bin/agy', 'agy');
+  }
+  return [...new Set(list)];
+}
+
+function execAgyJson(bin) {
+  return new Promise((resolve, reject) => {
+    execFile(bin, ['usage', '--json'], { timeout: 12000, maxBuffer: 1024 * 1024, windowsHide: true }, (err, stdout) => {
+      if (err) return reject(err);
+      resolve(String(stdout || ''));
+    });
+  });
+}
+
+async function geminiAgyNode(a, _sec, _net, runner = execAgyJson) {
+  if (String(a && a.options && a.options.source || '').toLowerCase() === 'web') return null;
+  const bins = resolveAgyCandidates(a && a.options && a.options.agyPath);
+  for (const bin of bins) {
+    // 絕對路徑不存在直接跳下一個，省掉不必要的 spawn 失敗
+    if (path.isAbsolute(bin) && runner === execAgyJson && !fs.existsSync(bin)) continue;
+    try {
+      const stdout = await runner(bin);
+      const text = String(stdout || '').trim();
+      if (!text) continue;
+      let parsed = null;
+      try { parsed = JSON.parse(text); } catch {
+        const idx = text.lastIndexOf('{"');
+        if (idx >= 0) { try { parsed = JSON.parse(text.slice(idx)); } catch { /* 略過 */ } }
+      }
+      const windows = parseAgyUsage(parsed);
+      if (windows.length) return windows;
+    } catch { /* 換下一個候選路徑或退回網頁版 */ }
+  }
+  return null;
+}
+
 // ---------- Gemini CLI / Code Assist（本機 ~/.gemini/oauth_creds.json → retrieveUserQuota） ----------
 const GEMINI_CLI_HOSTS = ['https://cloudcode-pa.googleapis.com', 'https://daily-cloudcode-pa.googleapis.com'];
 
@@ -994,6 +1108,8 @@ function parseClaude(raw) {
   const out = [];
   // 巢狀結構：{ five_hour: {...}, credits: {...} }
   for (const [k, v] of Object.entries(usage)) {
+    // 過濾 Anthropic 內部實驗性代號欄位，避免個人版出現多餘額度
+    if (String(k).toLowerCase() === 'maple_sundial') continue;
     const w = claudeWindow(k, v);
     if (w) out.push(w);
   }
@@ -1085,19 +1201,20 @@ const TYPES = {
     parse: parseGrok
   },
   gemini: {
-    label: 'Gemini（Google AI Pro / Ultra）',
+    label: 'Gemini（AGY / Google AI Pro / Ultra）',
     home: 'https://gemini.google.com/u/0/usage',
     // 同一個瀏覽器可以登入多個 Google 帳號，/u/0/ 是第一個、/u/1/ 是第二個，以此類推
     usageUrl: a => `https://gemini.google.com/u/${Number(a.options.gu) || 0}/usage`,
     experimental: true,
-    fields: [{ key: 'gu', label: 'Google 帳號順位', placeholder: '0＝第一個登入的帳號，第二個填 1' }],
-    note: '優先以帳號 Cookie 直接讀取 Gemini 用量頁與 GraphQL 資料，失敗再退回隱藏網頁與進度條解析。'
-      + '若帳號尚未開放 /usage 頁面會被導回首頁；登入多個 Google 帳號時請填對「帳號順位」。',
+    fields: [{ key: 'gu', label: 'Google 帳號順位', placeholder: '0＝第一個登入的帳號，第二個填 1（有裝 AGY 時優先讀 AGY）' }],
+    note: '優先讀取本機 Google Antigravity（agy usage --json）的 Gemini Models 剩餘額度與重置時間；'
+      + '若未安裝或未登入 AGY，會自動改讀 gemini.google.com 用量頁與 GraphQL。',
+    node: geminiAgyNode,
     api: (a, ses) => geminiApi(ses, a),
     page: () => inject(geminiUsage),
     parse: parseGemini,
     reload: true,
-    emptyHint: '頁面裡找不到用量資料。這頁 Google 是分批開放的，帳號還沒拿到就讀不到；可改用「Gemini CLI」讀取本機額度。'
+    emptyHint: '讀不到 AGY 與 Gemini 網頁額度。請確認已登入 agy（終端機執行 agy usage 測試）或調整 Google 帳號順位。'
   },
   'gemini-cli': {
     label: 'Gemini CLI（本機 Code Assist 額度）',
@@ -1187,5 +1304,6 @@ function publicTypes() {
 module.exports = {
   TYPES, publicTypes, scrapeUsage,
   parseClaude, parseCodex, parseGrok, parseOllamaApi,
-  parseGemini, parseGeminiCli, parseScrapedLines, parseResetText, extractGeminiPoolsFromText
+  parseGemini, parseGeminiCli, parseAgyUsage, geminiAgyNode,
+  parseScrapedLines, parseResetText, extractGeminiPoolsFromText
 };

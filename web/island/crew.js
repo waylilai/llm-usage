@@ -102,6 +102,21 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     const key = color + JSON.stringify(extra);
     return matCache[key] || (matCache[key] = shared(new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0, ...extra })));
   };
+  // 柔和漸層接觸陰影貼圖：取代原本硬邊黑圓片，讓人物與機器人真實貼合地面
+  const softShadowTex = (() => {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    const g = cv.getContext('2d');
+    const gr = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+    gr.addColorStop(0, 'rgba(8, 12, 22, 0.56)');
+    gr.addColorStop(0.5, 'rgba(8, 12, 22, 0.24)');
+    gr.addColorStop(1, 'rgba(8, 12, 22, 0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return shared(t);
+  })();
+  const softShadowMat = shared(new THREE.MeshBasicMaterial({ map: softShadowTex, transparent: true, depthWrite: false }));
+
   const SPH = geo('sph', () => new THREE.SphereGeometry(1, 24, 16));
   const SPH_LO = geo('sphlo', () => new THREE.SphereGeometry(1, 12, 8));
   const BOX = geo('box', () => new THREE.BoxGeometry(1, 1, 1));
@@ -339,14 +354,20 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
               diffuseColor.rgb = mix(diffuseColor.rgb, ht, hair);
             }
           }`)
-        // 夜景裡人物容易糊成一團黑：補一點自體亮度，再沿輪廓加一圈冷色邊光，讓人物從背景裡跳出來
+        // 次世代電影雙色輪廓光（Vice City 冷青陰影邊緣＋暖金頂光補光）＋柔化肌膚暖感
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           {
-            float crewRim = pow(1. - clamp(dot(normalize(vViewPosition), normal), 0., 1.), 3.);
-            totalEmissiveRadiance += diffuseColor.rgb * .10 + vec3(.42, .72, 1.) * crewRim * .20;
+            vec3 viewDir = normalize(vViewPosition);
+            float ndv = clamp(dot(viewDir, normal), 0., 1.);
+            float crewRim = pow(1. - ndv, 2.35);
+            float specLift = pow(clamp(dot(reflect(-viewDir, normal), normalize(vec3(.45, .85, .35))), 0., 1.), 14.) * .14;
+            vec3 coolRim = vec3(.32, .88, 1.);
+            vec3 warmRim = vec3(1., .84, .66);
+            vec3 rimCol = mix(coolRim, warmRim, clamp(normal.x * .35 + normal.y * .45 + .5, 0., 1.));
+            totalEmissiveRadiance += diffuseColor.rgb * .16 + rimCol * crewRim * .34 + vec3(1., .95, .9) * specLift;
           }`);
     };
-    m.customProgramCacheKey = () => 'crew-tint-v5' + (rule.atlas ? '-atlas' : '');
+    m.customProgramCacheKey = () => 'crew-tint-v7' + (rule.atlas ? '-atlas' : '');
     return m;
   }
 
@@ -426,17 +447,19 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
 
   function makeModelChar(role, gender, sys) {
     const root = new THREE.Group();
-    const shadowDisc = new THREE.Mesh(geo('shadow', () => new THREE.CircleGeometry(0.075, 24).rotateX(-Math.PI / 2)),
-      shared(new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.25, depthWrite: false })));
+    const shadowDisc = new THREE.Mesh(geo('shadow-quad', () => new THREE.PlaneGeometry(0.24, 0.24).rotateX(-Math.PI / 2)), softShadowMat);
     shadowDisc.position.y = 0.004;
-    shadowDisc.scale.setScalar(1.15);
     root.add(shadowDisc);
+    const roleRingMat = new THREE.MeshBasicMaterial({ color: ROLE_COLOR[role] || '#db6a41', transparent: true, opacity: 0.38, depthWrite: false });
+    const roleRing = new THREE.Mesh(geo('crew-ring', () => new THREE.RingGeometry(0.085, 0.105, 24).rotateX(-Math.PI / 2)), roleRingMat);
+    roleRing.position.y = 0.006;
+    root.add(roleRing);
     const body = new THREE.Group();
     root.add(body);
     const hit = new THREE.Mesh(BOX, shared(new THREE.MeshBasicMaterial({ visible: false })));
     hit.scale.set(0.24, 0.55, 0.24); hit.position.y = 0.26;
     root.add(hit);
-    const c = { root, body, model: true, gender, role, sys, hit, cur: 'idle' };
+    const c = { root, body, model: true, gender, role, sys, hit, roleRingMat, cur: 'idle' };
     buildVisual(c);
     return c;
   }
@@ -457,8 +480,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     const mBlush = mat('#ff9aa8', { transparent: true, opacity: 0.7, roughness: 0.8 });
 
     const root = new THREE.Group();
-    const shadowDisc = new THREE.Mesh(geo('shadow', () => new THREE.CircleGeometry(0.075, 24).rotateX(-Math.PI / 2)),
-      shared(new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.22, depthWrite: false })));
+    const shadowDisc = new THREE.Mesh(geo('shadow-quad', () => new THREE.PlaneGeometry(0.22, 0.22).rotateX(-Math.PI / 2)), softShadowMat);
     shadowDisc.position.y = 0.004;
     root.add(shadowDisc);
     const body = new THREE.Group();
@@ -784,9 +806,20 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     for (let i = 0; i < 96; i++) { const [px, pz] = ringPoint(i / 96), d = (px - x) ** 2 + (pz - z) ** 2; if (d < bd) { bd = d; best = i / 96; } }
     return best;
   }
-  // 平常大多待在工作站（45～95 秒），偶爾出去走一小段（5～12 秒）就回來；黃燈、紅燈時另有規則（圍主機、到處跑）
-  const workSpell = () => 45 + Math.random() * 50;
-  const walkSpell = () => 5 + Math.random() * 7;
+  // 固定工位：每約 10 秒（8～12 秒，避免整齊劃一）離開工位走動一小段（3～6 秒）就回來；黃燈、紅燈時另有規則（圍主機、到處跑）
+  const workSpell = () => 30;
+  const walkSpell = () => 3 + Math.random() * 3;
+  // 每 15 秒換一個工作站：從所有角色的工作站（各個區域／房間）裡隨機挑一個沒人在用的
+  function pickOtherStation(c, isl) {
+    const all = [];
+    for (const r of Object.keys(ROLE_COLOR)) { const l = stationList(r); if (l) for (const s of l) all.push(s); }
+    const cur = c.station;
+    const free = all.filter(s => (!cur || Math.hypot(s.x - cur.x, s.z - cur.z) > 0.3) &&
+      !isl.chars.some(o => o !== c && [o.station, o.home].some(q => q && Math.hypot(q.x - s.x, q.z - s.z) < 0.3)));
+    if (!free.length) return;
+    const s = free[Math.floor(Math.random() * free.length)];
+    c.station = { x: s.x, z: s.z, yaw: s.yaw, act: s.act, label: s.label, sway: s.sway, say: s.say };
+  }
   function assignStation(c, isl) {
     c.workRole = c.role;
     const list = stationList(c.role);
@@ -796,6 +829,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     const lim = SHAPE.type === 'rect' ? [SHAPE.hx - 0.12, SHAPE.hz - 0.12] : [2.4 * ISLE, 2.4 * ISLE];
     const clamp = (v, m) => Math.max(-m, Math.min(m, v));
     c.station = { ...base, x: clamp(base.x + (lap ? (lap % 2 ? 0.32 : -0.32) * Math.ceil(lap / 2) : 0), lim[0]), z: clamp(base.z, lim[1]) };
+    c.home = c.station; c.moveCount = 0;                                  // 個人固定工位
     c.mode = 'work'; c.workLeft = workSpell(); c.roamLeft = 0;
     if (!c.placedAtStation) { c.placedAtStation = true; c.root.position.x = c.station.x; c.root.position.z = c.station.z; }   // 剛建好的人直接站在自己的工作站
   }
@@ -1056,14 +1090,17 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
         if (moving) {
           let walking = false, x, z, atStation = false;
           if (c.workRole !== c.role) assignStation(c, isl);
-          const st = c.station;
-          // 模式：work＝待在（或走向）自己的工作站；leaving＝直線走回步道；roam＝沿步道走動（原本的行為）。
-          // 亮紅燈或被派去陪 AI 機器人時離開工作站；平常工作一陣子會出去走走再回來
+          let st = c.station;
+          // 模式：work＝待在（或走向）目前的工作站；leaving＝直線走回步道；roam＝沿步道走動。
+          // 有工位的人一律待在自己的固定工位，不走動（紅燈、雷雨、AI 代表上場都不會離開）。沒有工位的場景才沿步道走動。
           if (st) {
             if (c.mode === 'roam' && !panic && !raining && c.roamLeft > 20) c.roamLeft = 3 + Math.random() * 5;    // 紅燈解除：很快回工作站
-            if (c.mode === 'work' && (panic || c.duty)) c.mode = 'leaving';
-            else if (c.mode === 'roam' && !panic && !raining && !c.duty && c.roamLeft <= 0 && c.wait <= 0) c.mode = 'work';
-            c.mode = WL.rainWalkMode(weather, c.mode, true);     // 雷雨（室外）：撐傘出來走路，雨停才回工作站
+            if (c.mode === 'roam' && !panic && !raining && c.roamLeft <= 0 && c.wait <= 0) {
+              c.mode = 'work';
+              if (c.home) c.station = c.home;                    // 緊急狀況結束：回個人固定工位，重新計 30 秒與走動次數
+              c.moveCount = 0; c.workLeft = workSpell();
+            }
+            st = c.station;
           } else c.mode = 'roam';
           if (c.mode === 'work' || c.mode === 'leaving') {
             const px = c.root.position.x, pz = c.root.position.z;
@@ -1076,7 +1113,6 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
               if (c.mode === 'leaving') { c.t = c.target = c.leaveT; c.wait = 0.4; c.mode = 'roam'; c.roamLeft = panic ? 9999 : walkSpell(); }
               else {
                 atStation = true; c.workLeft -= dt;
-                if (c.workLeft <= 0) { c.workLeft = workSpell(); c.mode = 'leaving'; }   // 工作一陣子，偶爾出去走走
               }
             } else { x = px + dx / dd * stepD; z = pz + dz / dd * stepD; walking = true; }
           } else {
@@ -1291,6 +1327,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     const c = charOf(sys, id);
     if (!c || !ROLES.includes(role) || c.role === role) return false;
     c.role = role;
+    if (c.roleRingMat) c.roleRingMat.color.set(ROLE_COLOR[role] || '#db6a41');
     c.sayEl.style.setProperty('--rc', ROLE_COLOR[role]);
     c.tagEl.style.setProperty('--rc', ROLE_COLOR[role]);
     c.nextSay = 0;                 // 換了職務，讓他馬上講新身分的台詞
@@ -1361,6 +1398,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
   const PLAT = {
     claude: { name: 'Claude', color: '#d97757', eye: '#ffecc8' },
     codex: { name: 'Codex', color: '#464a5c', eye: '#8ce6ff' },
+    agy: { name: 'AGY', color: '#4f86f7', eye: '#e6f3ff' },
     gemini: { name: 'Gemini', color: '#6090f0', eye: '#ffffff' },
     other: { name: 'AI', color: '#aab0c4', eye: '#c8ffc8' }
   };
@@ -1447,19 +1485,31 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     }
     root.add(body);
     if (!custom) {
-      const shell = mat(pl.color, { roughness: 0.4, metalness: 0.2 });
-      const white = mat('#f4f6fb', { roughness: 0.35 });
-      const eye = mat(pl.eye, { emissive: pl.eye, emissiveIntensity: 1.5, roughness: 0.2 });
-      body.add(mesh(capsule(0.085, 0.07), shell, [0, 0.13, 0]));                         // 身體
-      body.add(mesh(BOX, white, [0, 0.12, 0.07], [0.09, 0.07, 0.02], [0, 0, 0], false));  // 胸前面板
-      body.add(mesh(SPH, white, [0, 0.31, 0], [0.11, 0.095, 0.1]));                     // 頭
-      body.add(mesh(BOX, mat('#1d2230', { roughness: 0.25 }), [0, 0.31, 0.072], [0.15, 0.065, 0.03], [0, 0, 0], false));  // 面罩
-      body.add(mesh(BOX, eye, [-0.035, 0.312, 0.088], [0.028, 0.03, 0.006], [0, 0, 0], false));
-      body.add(mesh(BOX, eye, [0.035, 0.312, 0.088], [0.028, 0.03, 0.006], [0, 0, 0], false));
-      body.add(mesh(CYL, mat('#8c96a3', { metalness: 0.5, roughness: 0.3 }), [0, 0.42, 0], [0.008, 0.06, 0.008], [0, 0, 0], false));   // 天線
-      tip = mesh(SPH_LO, eye, [0, 0.46, 0], [0.022, 0.022, 0.022], [0, 0, 0], false);
+      const shell = mat(pl.color, { roughness: 0.24, metalness: 0.42 });
+      const white = mat('#f5f8fd', { roughness: 0.22, metalness: 0.18 });
+      const metalTrim = mat('#2a364a', { roughness: 0.22, metalness: 0.72 });
+      const eye = mat(pl.eye, { emissive: pl.eye, emissiveIntensity: 1.9, roughness: 0.12 });
+      body.add(mesh(CYL, metalTrim, [0, 0.055, 0], [0.064, 0.036, 0.064], [0, 0, 0], false)); // 推進器噴口底座
+      body.add(mesh(CYL, eye, [0, 0.036, 0], [0.044, 0.012, 0.044], [0, 0, 0], false));        // 底部推進器微光
+      body.add(mesh(capsule(0.084, 0.092), shell, [0, 0.155, 0]));                            // 流線金屬烤漆機身
+      body.add(mesh(BOX, metalTrim, [0, 0.145, 0.072], [0.076, 0.062, 0.022], [0, 0, 0], false)); // 胸口裝甲框
+      body.add(mesh(SPH_LO, eye, [0, 0.145, 0.088], [0.022, 0.022, 0.01], [0, 0, 0], false)); // 胸口發光反應爐核心
+      body.add(mesh(CYL, metalTrim, [0, 0.238, 0], [0.068, 0.026, 0.068], [0, 0, 0], false)); // 頸環裝甲
+      body.add(mesh(SPH, white, [0, 0.325, 0], [0.115, 0.098, 0.106]));                       // 珍珠白圓潤頭盔
+      for (const s of [-1, 1]) {
+        body.add(mesh(CYL, metalTrim, [s * 0.114, 0.325, 0], [0.03, 0.024, 0.03], [0, 0, Math.PI / 2], false)); // 側耳罩
+        body.add(mesh(CYL, eye, [s * 0.126, 0.325, 0], [0.016, 0.008, 0.016], [0, 0, Math.PI / 2], false));     // 耳罩狀態光圈
+      }
+      body.add(mesh(BOX, mat('#0f1624', { roughness: 0.08, metalness: 0.65 }), [0, 0.325, 0.078], [0.156, 0.07, 0.034], [0, 0, 0], false)); // 曲面鏡面 OLED 面罩
+      body.add(mesh(BOX, eye, [-0.036, 0.328, 0.096], [0.03, 0.032, 0.006], [0, 0, 0], false));
+      body.add(mesh(BOX, eye, [0.036, 0.328, 0.096], [0.03, 0.032, 0.006], [0, 0, 0], false));
+      body.add(mesh(CYL, metalTrim, [0, 0.435, 0], [0.009, 0.065, 0.009], [0, 0, 0], false)); // 天線
+      tip = mesh(SPH_LO, eye, [0, 0.48, 0], [0.025, 0.025, 0.025], [0, 0, 0], false);
       body.add(tip);
-      for (const s of [-1, 1]) body.add(mesh(capsule(0.025, 0.06), shell, [s * 0.11, 0.14, 0], [1, 1, 1], [0, 0, s * 0.35]));   // 手
+      for (const s of [-1, 1]) {
+        body.add(mesh(capsule(0.026, 0.065), shell, [s * 0.115, 0.15, 0], [1, 1, 1], [0, 0, s * 0.34]));
+        body.add(mesh(SPH_LO, metalTrim, [s * 0.102, 0.195, 0], [0.028, 0.028, 0.028], [0, 0, 0], false)); // 肩關節裝甲
+      }
     }
     if (!tip) tip = new THREE.Object3D();             // 沒有天線尖端的外型：給一個空物件，動畫不用特別判斷
     const ringMat = new THREE.MeshBasicMaterial({ color: pl.eye, transparent: true, opacity: 0.75, depthWrite: false });
@@ -1474,7 +1524,29 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     label.className = 'isl-bot';
     label.style.setProperty('--pc', pl.color);
     label.style.setProperty('--proj', projColor(a.project));
-    label.addEventListener('click', ev => { ev.stopPropagation(); api.onPick && api.onPick({ type: 'agent', id: a.id }); });
+    label.addEventListener('click', ev => {
+      ev.stopPropagation();
+      const quick = ev.target && ev.target.closest && ev.target.closest('[data-open-quick]');
+      const isDemo = !!(window.__agentsData && window.__agentsData.demo);
+      if (quick) {
+        const cur = bots.get(a.id);
+        if (!cur || isDemo) { api.onPick && api.onPick({ type: 'agent', id: a.id }); return; }
+        const target = quick.dataset.openQuick || 'vscode';
+        const key = target === 'terminal' ? 'termMsg' : 'vsMsg';
+        cur[key] = '開啟中…';
+        fetch('/api/agent-open?id=' + encodeURIComponent(a.id) + '&target=' + encodeURIComponent(target), { method: 'POST', headers: { 'x-widget-action': 'open-agent' } })
+          .then(r => r.json())
+          .then(r => {
+            cur[key] = r && r.ok
+              ? (r.mode === 'focused' ? '✓ 已切回視窗' : r.mode === 'resumed' ? '✓ 已續接對話' : r.editor && r.editor !== 'VS Code' ? `✓ 已開 ${r.editor}` : '✓ 已開啟')
+              : '⚠ ' + (r?.error || '開不了');
+          })
+          .catch(() => { cur[key] = '⚠ 未連線'; })
+          .finally(() => { setTimeout(() => { cur[key] = ''; }, 1800); });
+        return;
+      }
+      api.onPick && api.onPick({ type: 'agent', id: a.id });
+    });
     const labelObj = new CSS2DObject(label);
     labelObj.position.set(0, 0.6, 0);
     root.add(labelObj);
@@ -1718,7 +1790,11 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
       const stKey = b.leaving ? 'gone' : a.state === 'waiting' ? (answer ? 'answer' : 'waiting') : a.state === 'idle' ? 'idle' : a.state === 'thinking' ? 'thinking' : 'busy';
       const stMap = { waiting: '🖐️ 等你批准', answer: '🙋 等你回答', thinking: '💭 思考中', busy: '⚙️ 工作中', idle: '💤 休息中', gone: '👋 下班' };
       const stTxt = stKey === 'answer' && a.decision ? '🙋 點我回答' : stMap[stKey];
-      const html = `<span class="st ${stKey}">${stTxt}</span><span class="ic">${icon}</span><span class="pj">${escapeHTML(a.project)}</span>${dist < 26 || isWait ? `<small>${escapeHTML(text)}${duty ? ` · ${duty[0]} ${escapeHTML(b.worker.name)} 代表上場` : ''}</small>` : ''}`;
+      const isDemo = !!(window.__agentsData && window.__agentsData.demo);
+      const vsChip = !b.leaving
+        ? `<span class="bot-acts${!isDemo ? '' : ' off'}"><button type="button" class="bot-vs" data-open-quick="terminal" title="${!isDemo ? '直接切回此對話視窗（已關閉則自動續接）' : '示範模式無法開啟'}">${escapeHTML(b.termMsg || '⌨️ 對話視窗')}</button><button type="button" class="bot-vs" data-open-quick="vscode" title="${!isDemo ? `一鍵以編輯器開啟「${escapeHTML(a.project)}」` : '示範模式無法開啟'}">${escapeHTML(b.vsMsg || '💻 VS Code')}</button></span>`
+        : '';
+      const html = `<span class="st ${stKey}">${stTxt}</span><span class="ic">${icon}</span><span class="pj">${escapeHTML(a.project)}</span>${dist < 26 || isWait ? `<small>${escapeHTML(text)}${duty ? ` · ${duty[0]} ${escapeHTML(b.worker.name)} 代表上場` : ''}</small>` : ''}${vsChip}`;
       if (b.labelHtml !== html) { b.label.innerHTML = html; b.labelHtml = html; }
       const nextCls = 'isl-bot ' + (b.leaving ? 'gone' : (a.state || '') + (answer ? ' answer' : ''));
       if (b.label.className !== nextCls) b.label.className = nextCls;
@@ -1761,6 +1837,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     const fmtN = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : String(n);
     const duty = b.worker && b.worker.duty && JOB_INFO[b.worker.duty.job];
     const where = b.sys ? `${escapeHTML(b.sys)} ${islandWord()}` : `${hubWord()}（沒有對應的${islandWord()}）`;
+    const isDemo = !!(window.__agentsData && window.__agentsData.demo);
     return `
       <button class="close" data-act="close" title="關閉（Esc）">✕</button>
       <div class="eyebrow">AI · ${escapeHTML(b.pl.name)}</div>
@@ -1772,24 +1849,57 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
         <div class="tile"><b>${t ? fmtN(t[1]) : '—'}</b><span>輸出</span></div>
         <div class="tile" title="依公開單價換算的估算，不等於實際帳單"><b>${Number.isFinite(a.costUsd) ? (a.costUsd >= 1 ? '$' + a.costUsd.toFixed(2) : '$' + a.costUsd.toFixed(3)) : '—'}</b><span>估算花費</span></div>
       </div>
-      <div class="agent-actions" style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12px;color:#7a6a61">
-        ${a.canOpen ? `<button data-open-agent="${escapeHTML(a.id)}" title="在檔案總管開啟這個專案的資料夾">📂 開啟專案資料夾</button>` : ''}
+      <div class="agent-actions" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px;font-size:12px;color:#7a6a61">
+        <button data-open-agent="${escapeHTML(a.id)}" data-open-target="vscode" ${!isDemo ? '' : 'disabled'} title="${!isDemo ? '以 VS Code（或 Cursor／Antigravity）開啟此專案' : '示範模式無法開啟本機專案'}">💻 一鍵開 VS Code</button>
+        <button data-open-agent="${escapeHTML(a.id)}" data-open-target="terminal" ${!isDemo ? '' : 'disabled'} title="${!isDemo ? '直接切回此 Session 正在執行的終端機視窗；若視窗已關閉則自動開啟並續接（--resume）此對話' : '示範模式無法開啟本機終端機'}">⌨️ 開啟對話視窗</button>
+        <button data-open-agent="${escapeHTML(a.id)}" ${!isDemo ? '' : 'disabled'} title="${!isDemo ? '在檔案總管開啟這個專案的新視窗' : '示範模式無法開啟本機資料夾'}">📂 資料夾</button>
         <label style="display:inline-flex;gap:4px;align-items:center" title="這個專案在島上標籤的代表色">專案色 <input type="color" data-proj-color="${escapeHTML(a.project)}" value="${/^#[0-9a-f]{6}$/i.test(projStore()[a.project] || '') ? projStore()[a.project] : '#6aa0ff'}"></label>
       </div>
+      ${isDemo ? '<div style="font-size:11.5px;color:#b45309;margin-top:4px">💡 目前為示範模式（網址含 ?demo=1 或離線開啟），連線至桌面版即可直接開啟本機專案。</div>' : ''}
       ${duty ? `<div class="said">${duty[0]} ${escapeHTML(b.worker.role)} ${escapeHTML(b.worker.name)} 正在代表上場：${duty[1]}</div>` : ''}
       <div style="font-size:12px;color:#7a6a61;margin-top:10px;line-height:1.6">
         ${a.via === 'log' ? '這位是從本機紀錄檔看出來的（沒有裝 Claude Code 即時事件，或是 Codex），只知道忙不忙。' : (a.state==='waiting'&&!a.decision?'此請求沒有可回傳的選項，請回原視窗處理。':'選擇題只在本機暫存，未回答時會交回原視窗。')}
         「代表上場」是依檔案類型猜的演出，偶爾會派錯人；真正做事的只有這位 AI。
       </div>`;
   }
+  let filterProject = '';
+  function syncBotProjectFilter() {
+    for (const b of bots.values()) {
+      if (!b.el) continue;
+      const match = !filterProject || b.agent.project === filterProject;
+      b.el.classList.toggle('proj-dim', !!filterProject && !match);
+      b.el.classList.toggle('proj-focus', !!filterProject && match);
+    }
+  }
+  function setProjectFilter(proj) {
+    filterProject = String(proj || '');
+    syncBotProjectFilter();
+  }
+  function agentsByProject(proj) {
+    return [...bots.values()].filter(b => !b.leaving && (!proj || b.agent.project === proj)).map(b => b.id);
+  }
   function agentsListHtml(sys) {
     const rank = b => b.agent.state === 'waiting' ? 0 : b.agent.state === 'idle' ? 2 : 1;      // 等你回應的排最上面
-    const list = [...bots.values()].filter(b => !b.leaving && (sys === undefined || b.sys === sys)).sort((x, y) => rank(x) - rank(y));
-    if (!list.length) return '';
-    return list.map(b => {
+    const allBots = [...bots.values()].filter(b => !b.leaving && (sys === undefined || b.sys === sys)).sort((x, y) => rank(x) - rank(y));
+    if (!allBots.length) return '';
+    const projCounts = new Map();
+    for (const b of allBots) projCounts.set(b.agent.project, (projCounts.get(b.agent.project) || 0) + 1);
+    const chips = sys === undefined && projCounts.size > 1
+      ? `<div class="agent-proj-filter" style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px">
+          <button type="button" class="pf-chip${!filterProject ? ' on' : ''}" data-filter-agent-proj="">全部 (${allBots.length})</button>
+          ${[...projCounts.entries()].map(([p, n]) => `<button type="button" class="pf-chip${filterProject === p ? ' on' : ''}" data-filter-agent-proj="${escapeHTML(p)}">${escapeHTML(p)} (${n})</button>`).join('')}
+        </div>`
+      : '';
+    const list = filterProject && sys === undefined ? allBots.filter(b => b.agent.project === filterProject) : allBots;
+    syncBotProjectFilter();
+    return chips + list.map(b => {
       const [icon, text] = stateInfo(b.agent);
       const w = b.agent.state === 'waiting';
-      return `<button class="row${w ? ' wait' : ''}" data-agent="${escapeHTML(b.id)}" style="--lc:${b.pl.color}${w ? ';background:#fff4d6;outline:2px solid #f59e0b' : ''}"><span class="lt"></span><span><b>${escapeHTML(b.pl.name)}・${escapeHTML(b.agent.project)}</b><small>${icon} ${escapeHTML(text)}${b.sys && sys === undefined ? ` · ${escapeHTML(b.sys)} ${islandWord()}` : ''}</small></span><span class="f">${b.agent.tools || ''}</span></button>`;
+      const isDemo = !!(window.__agentsData && window.__agentsData.demo);
+      const vsBtn = !isDemo
+        ? `<span class="row-vs" data-open-agent="${escapeHTML(b.id)}" data-open-target="terminal" title="直接切回「${escapeHTML(b.agent.project)}」的對話終端機視窗（已關閉則自動續接）">⌨️ 對話</span><span class="row-vs" data-open-agent="${escapeHTML(b.id)}" data-open-target="vscode" title="一鍵以編輯器開啟「${escapeHTML(b.agent.project)}」">💻 VS Code</span>`
+        : `<span class="row-vs off" title="示範模式無法開啟本機專案">⌨️ 對話</span>`;
+      return `<div class="row${w ? ' wait' : ''}" data-agent="${escapeHTML(b.id)}" style="--lc:${b.pl.color};cursor:pointer${w ? ';background:#fff4d6;outline:2px solid #f59e0b' : ''}"><span class="lt"></span><span><b>${escapeHTML(b.pl.name)}・${escapeHTML(b.agent.project)}</b><small>${icon} ${escapeHTML(text)}${b.sys && sys === undefined ? ` · ${escapeHTML(b.sys)} ${islandWord()}` : ''}</small></span><span class="row-tail">${vsBtn}<span class="f">${b.agent.tools || ''}</span></span></div>`;
     }).join('');
   }
   function clearAgents() {
@@ -1799,6 +1909,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
 
   const api = {
     setHub, setAgents, tickBots, agentCard, agentsListHtml, botPickables, setProjectColor,
+    setProjectFilter, getProjectFilter: () => filterProject, agentsByProject,
     setScene: (s, H) => { SCN = s || null; SCN_H = H || null; },
     setShape: shape => { SHAPE = shape || { type: 'hex' }; },     // 區域形狀（island.js 的 SHAPE）；要在建島之前設好
     ringPoint,                                                    // 步道上的位置（給資料封包繞行用）

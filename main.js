@@ -8,10 +8,12 @@ const {
   shell, screen, Notification, safeStorage, session, net, globalShortcut, dialog, powerMonitor, clipboard
 } = require('electron');
 const path = require('path');
+const os = require('os');
 const http = require('http');
 const fs = require('fs');
 const crypto = require('crypto');
 const zlib = require('zlib');
+const { spawn } = require('child_process');
 // 把編譯好的 JS 存起來，下次啟動少編譯一次（Node 22+ 才有；沒有就略過）
 try { require('module').enableCompileCache?.(path.join(app.getPath('userData'), 'code-cache')); } catch { /* 略過 */ }
 const storage = require('./storage');
@@ -36,10 +38,10 @@ function dockTrace(src, data) {
 const createAgents = require('./agents');
 const createTokenUsage = require('./token-usage');
 const claudeHooks = require('./hooks-installer');
-// hooks 狀態要讀並解析 ~/.claude/settings.json；網頁每 5 秒輪詢 /api/agents，快取 30 秒就夠
+// hooks 狀態要讀並解析設定檔（Claude Code / Codex / AGY）；網頁每 5 秒輪詢 /api/agents，快取 30 秒就夠
 let hooksStatusCache = null;
 const hooksStatus = () => {
-  if (!hooksStatusCache || Date.now() - hooksStatusCache.at > 30000) hooksStatusCache = { at: Date.now(), v: claudeHooks.status() };
+  if (!hooksStatusCache || Date.now() - hooksStatusCache.at > 30000) hooksStatusCache = { at: Date.now(), v: claudeHooks.statusAll() };
   return hooksStatusCache.v;
 };
 // ---- AI 員工（Claude Code／Codex 即時狀態）與本機 token 用量 ----
@@ -56,7 +58,7 @@ const TOKEN_SCAN_MS = 30 * 1000;
 // ---------- 可調整的設定 ----------
 const REFRESH_MS = 60 * 1000;             // 多久抓一次用量
 const WEB_PORT = 3939;
-const questions = require('./agent-questions')({port:WEB_PORT});                    // 網頁版網址：http://127.0.0.1:3939
+const questions = require('./agent-questions')({ port: WEB_PORT, isViewed: () => fullStreams.size > 0 });                    // 網頁版網址：http://127.0.0.1:3939
 const FETCH_TIMEOUT_MS = 30 * 1000;       // 單次抓取逾時
 const WORKER_MAX_AGE_MS = 30 * 60 * 1000; // 背景頁面多久重新載入一次
 
@@ -215,6 +217,7 @@ let webServer = null;
 let refreshTimer = null;
 let scheduleRefresh = () => {};
 const configStreams = new Set();
+const fullStreams = new Set();
 let lastWebConfig = '';
 function publishWebConfig(cfg) {
   if (!insights) return;
@@ -224,6 +227,15 @@ function publishWebConfig(cfg) {
   for (const res of configStreams) {
     try { if (res.destroyed) configStreams.delete(res); else res.write('data: ' + data + '\n\n'); }
     catch { configStreams.delete(res); }
+  }
+}
+function publishStream(event, payload) {
+  if (!fullStreams.size) return;
+  let frame = '';
+  try { frame = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`; } catch { return; }
+  for (const res of fullStreams) {
+    try { if (res.destroyed || res.writableEnded) fullStreams.delete(res); else res.write(frame); }
+    catch { fullStreams.delete(res); }
   }
 }
 
@@ -374,7 +386,10 @@ async function fetchAccount(a) {
   };
   try {
     let windows = null;
-    if (t.node) windows = await withTimeout(t.node(a, await secretsOf(a), net), FETCH_TIMEOUT_MS);
+    if (t.node) {
+      windows = await withTimeout(t.node(a, await secretsOf(a), net), FETCH_TIMEOUT_MS);
+      if (windows && windows.length) { pageFetchAt.delete(a.id); destroyWorker(a.id); }
+    }
 
     // 先試 api 模式：用該帳號分區的 cookie 在主程序直接打，不開隱藏網頁。
     // 只有被 Cloudflare 擋下（CF_BLOCK）才退回開網頁的做法。
@@ -448,6 +463,7 @@ function broadcast() {
     if (cfg && sentConfig.get(w.webContents) !== sig) { w.webContents.send('config-update', cfg); sentConfig.set(w.webContents, sig); }
   }
   publishWebConfig(cfg);
+  publishStream('usage', lastResults);
 }
 
 function broadcastMonitors(list) {
@@ -456,6 +472,7 @@ function broadcastMonitors(list) {
   for (const w of [widget, monitorWin]) {
     if (alive(w)) w.webContents.send('monitors-update', list);
   }
+  publishStream('monitors', list);
 }
 
 const retryState = new Map();
@@ -517,9 +534,431 @@ function refreshAll(force = true) {
 }
 
 // ---------- 通知 ----------
-// 門檻、安靜時段、Teams、事件紀錄都在 insights.js，這裡只負責把桌面通知彈出來
-function desktopNotify(title, body) {
-  if (Notification.isSupported()) new Notification({ title, body }).show();
+// 門檻、安靜時段、Webhook、事件紀錄都在 insights.js，這裡只負責把桌面通知彈出來（點通知可跳出小工具或登入頁）
+function desktopNotify(title, body, onClick) {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title, body });
+  n.on('click', () => {
+    if (typeof onClick === 'function') return onClick();
+    if (!alive(widget)) createWidget();
+    else { if (widgetDock) widgetDock.action('expand'); widget.show(); widget.focus(); }
+  });
+  n.show();
+}
+
+// ---------- 本機 AI 工具自動偵測與專案外部開啟 ----------
+function detectLocalAccounts(env = process.env) {
+  const home = os.homedir();
+  const localApp = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+  const gemHome = env.GEMINI_CLI_HOME || path.join(home, '.gemini');
+  const hasType = t => accounts.some(a => a.type === t);
+  const out = [];
+  const hasAgy = fs.existsSync(path.join(localApp, 'agy', 'bin', 'agy.exe'))
+    || fs.existsSync(path.join(gemHome, 'antigravity-cli'))
+    || fs.existsSync(path.join(gemHome, 'antigravity'));
+  if (hasAgy && !hasType('gemini')) out.push({ type: 'gemini', name: 'Gemini（AGY）', reason: '已偵測到本機 AGY' });
+  if (fs.existsSync(path.join(gemHome, 'oauth_creds.json')) && !hasType('gemini-cli')) out.push({ type: 'gemini-cli', name: 'Gemini CLI', reason: '已偵測到 oauth_creds.json' });
+  if (fs.existsSync(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude')) && !hasType('claude')) out.push({ type: 'claude', name: 'Claude 個人版', reason: '已偵測到 Claude Code 設定' });
+  if (fs.existsSync(env.CODEX_HOME || path.join(home, '.codex')) && !hasType('codex')) out.push({ type: 'codex', name: 'Codex', reason: '已偵測到 Codex 設定' });
+  if (fs.existsSync(path.join(home, '.ollama')) && !hasType('ollama')) out.push({ type: 'ollama', name: 'Ollama', reason: '已偵測到本機 Ollama' });
+  return out;
+}
+
+const addDetectedAccounts = storage.configChange(async typesFilter => {
+  const want = Array.isArray(typesFilter) && typesFilter.length ? new Set(typesFilter) : null;
+  const cands = detectLocalAccounts().filter(c => TYPES[c.type] && (!want || want.has(c.type)));
+  if (!cands.length) return { added: 0, accounts: await Promise.all(accounts.map(publicAccount)) };
+  const additions = cands.map(c => ({
+    id: crypto.randomUUID().slice(0, 8), type: c.type, name: c.name,
+    options: {}, secrets: {}, favorite: false, temporarySecrets: false, monthlyCost: 0, currency: 'TWD'
+  }));
+  await saveAccounts([...accounts, ...additions]);
+  buildTray(); refreshAll(true);
+  return { added: additions.length, accounts: await Promise.all(accounts.map(publicAccount)) };
+});
+
+const sessionPids = new Map(); // 'source:session' → CLI PID（僅存記憶體，供直接切回該對話終端機視窗）
+
+const SESSION_WIN_CS = `
+using System;
+using System.Text;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+public static class LlmSessionWin {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public struct PROCESSENTRY32 {
+    public uint dwSize; public uint cntUsage; public uint th32ProcessID; public IntPtr th32DefaultHeapID;
+    public uint th32ModuleID; public uint cntThreads; public uint th32ParentProcessID; public int pcPriClassBase;
+    public uint dwFlags;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
+  }
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("kernel32.dll", SetLastError = true)] public static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern bool Process32First(IntPtr h, ref PROCESSENTRY32 lppe);
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern bool Process32Next(IntPtr h, ref PROCESSENTRY32 lppe);
+  [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+  class WinInfo { public IntPtr Hwnd; public uint Pid; public string Title; public string Cls; public int Z; }
+
+  static bool IsMultiTabHost(string exe) {
+    return exe == "windowsterminal.exe" || exe == "code.exe" || exe == "code - insiders.exe"
+      || exe == "cursor.exe" || exe == "windsurf.exe" || exe == "antigravity.exe";
+  }
+  static bool IsShellOrHost(string exe) {
+    return IsMultiTabHost(exe) || exe == "powershell.exe" || exe == "pwsh.exe" || exe == "cmd.exe"
+      || exe == "bash.exe" || exe == "zsh.exe" || exe == "openconsole.exe" || exe == "conhost.exe" || exe == "node.exe";
+  }
+
+  public static string FocusSession(string source, string project, uint hintPid, uint selfPid) {
+    var parentOf = new Dictionary<uint, uint>();
+    var exeOf = new Dictionary<uint, string>();
+    IntPtr snap = CreateToolhelp32Snapshot(2, 0);
+    if (snap == IntPtr.Zero || snap == new IntPtr(-1)) return "ERR_SNAP";
+    try {
+      PROCESSENTRY32 pe = new PROCESSENTRY32();
+      pe.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32));
+      if (Process32First(snap, ref pe)) {
+        do {
+          parentOf[pe.th32ProcessID] = pe.th32ParentProcessID;
+          exeOf[pe.th32ProcessID] = (pe.szExeFile ?? "").ToLowerInvariant();
+        } while (Process32Next(snap, ref pe));
+      }
+    } finally { CloseHandle(snap); }
+
+    // Exclude LLM Energy Station own launcher chain (start.bat -> npm -> electron), keep multi-tab hosts
+    var selfChain = new HashSet<uint>();
+    uint sc = selfPid;
+    for (int i = 0; i < 10 && sc != 0 && !selfChain.Contains(sc); i++) {
+      string sexe = exeOf.ContainsKey(sc) ? exeOf[sc] : "";
+      if (sexe == "explorer.exe" || IsMultiTabHost(sexe)) break;
+      selfChain.Add(sc);
+      sc = parentOf.ContainsKey(sc) ? parentOf[sc] : 0;
+    }
+
+    var winsByPid = new Dictionary<uint, List<WinInfo>>();
+    var allWins = new List<WinInfo>();
+    int z = 0;
+    EnumWindows((hWnd, lParam) => {
+      if (!IsWindowVisible(hWnd)) return true;
+      var sb = new StringBuilder(512);
+      GetWindowText(hWnd, sb, 512);
+      string title = sb.ToString().Trim();
+      if (title.Length == 0) return true;
+      var cb = new StringBuilder(128);
+      GetClassName(hWnd, cb, 128);
+      string cls = cb.ToString();
+      if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd") return true;
+      uint wpid; GetWindowThreadProcessId(hWnd, out wpid);
+      if (selfChain.Contains(wpid)) return true;
+      if (cls == "ConsoleWindowClass" && title.Contains("LLM \u80fd\u91cf\u7ad9")) return true;
+      var wi = new WinInfo { Hwnd = hWnd, Pid = wpid, Title = title, Cls = cls, Z = z++ };
+      allWins.Add(wi);
+      if (!winsByPid.ContainsKey(wpid)) winsByPid[wpid] = new List<WinInfo>();
+      winsByPid[wpid].Add(wi);
+      return true;
+    }, IntPtr.Zero);
+
+    string projLow = (project ?? "").ToLowerInvariant();
+    string srcLow = (source ?? "").ToLowerInvariant();
+    string[] srcKw = srcLow == "agy" ? new[] { "agy", "antigravity" }
+      : srcLow == "codex" ? new[] { "codex", "openai" }
+      : new[] { "claude" };
+
+    Func<WinInfo, int, int> scoreWin = (w, baseScore) => {
+      int score = baseScore - Math.Min(w.Z, 25);
+      string tl = w.Title.ToLowerInvariant();
+      if (projLow.Length > 0 && tl.Contains(projLow)) score += 85;
+      foreach (var kw in srcKw) if (tl.Contains(kw)) { score += 45; break; }
+      if (w.Cls == "CASCADIA_HOSTING_WINDOW_CLASS" || w.Cls == "ConsoleWindowClass") score += 25;
+      return score;
+    };
+
+    var candidates = new List<uint>();
+    if (hintPid != 0 && exeOf.ContainsKey(hintPid) && !selfChain.Contains(hintPid)) candidates.Add(hintPid);
+    foreach (var kv in exeOf) {
+      uint pid = kv.Key; string exe = kv.Value;
+      if (selfChain.Contains(pid)) continue;
+      uint p = parentOf.ContainsKey(pid) ? parentOf[pid] : 0;
+      if (p != 0 && selfChain.Contains(p)) continue;
+      bool liveParent = p != 0 && exeOf.ContainsKey(p);
+      string pexe = liveParent ? exeOf[p] : "";
+      if (srcLow == "agy") {
+        // Interactive agy CLI always has a live parent shell/terminal; orphaned agy server daemons do not
+        if (exe == "agy.exe" && liveParent && IsShellOrHost(pexe)) candidates.Add(pid);
+        else if (exe == "language_server.exe" && liveParent && pexe == "antigravity.exe") candidates.Add(pid);
+      } else if (srcLow == "codex") {
+        if (exe == "codex.exe" && liveParent && (IsShellOrHost(pexe) || pexe == "explorer.exe")) candidates.Add(pid);
+        else if (exe == "node.exe" && liveParent && (pexe == "powershell.exe" || pexe == "pwsh.exe" || pexe == "cmd.exe" || pexe == "windowsterminal.exe")) candidates.Add(pid);
+      } else if (srcLow == "claude") {
+        if (exe == "claude.exe" && liveParent && (IsShellOrHost(pexe) || pexe == "explorer.exe")) candidates.Add(pid);
+        else if (exe == "node.exe" && liveParent && (pexe == "powershell.exe" || pexe == "pwsh.exe" || pexe == "cmd.exe" || pexe == "windowsterminal.exe")) candidates.Add(pid);
+      }
+    }
+
+    WinInfo best = null; int bestScore = int.MinValue;
+    bool hasLiveCli = candidates.Count > 0;
+
+    foreach (uint startPid in candidates) {
+      int bonus = (startPid == hintPid) ? 220 : 110;
+      uint cur = startPid;
+      var visited = new HashSet<uint>();
+      for (int hop = 0; hop < 12 && cur != 0 && !visited.Contains(cur); hop++) {
+        visited.Add(cur);
+        string cexe = exeOf.ContainsKey(cur) ? exeOf[cur] : "";
+        if (cexe == "explorer.exe") break;
+        if (winsByPid.ContainsKey(cur)) {
+          foreach (var w in winsByPid[cur]) {
+            int sc2 = scoreWin(w, bonus - hop * 3);
+            if (sc2 > bestScore) { bestScore = sc2; best = w; }
+          }
+          break;
+        }
+        cur = parentOf.ContainsKey(cur) ? parentOf[cur] : 0;
+      }
+    }
+
+    // Windows 11 DefTerm / ConPTY: interactive CLI is alive under explorer-parented shell hosted in WindowsTerminal
+    if (best == null && hasLiveCli) {
+      foreach (var w in allWins) {
+        string wexe = exeOf.ContainsKey(w.Pid) ? exeOf[w.Pid] : "";
+        if (wexe == "windowsterminal.exe" || w.Cls == "CASCADIA_HOSTING_WINDOW_CLASS" || w.Cls == "ConsoleWindowClass"
+          || wexe == "powershell.exe" || wexe == "pwsh.exe" || wexe == "cmd.exe") {
+          int sc2 = scoreWin(w, 70);
+          if (sc2 > bestScore) { bestScore = sc2; best = w; }
+        }
+      }
+    }
+
+    if (best == null) return "NOT_FOUND";
+    if (IsIconic(best.Hwnd)) ShowWindowAsync(best.Hwnd, 9);
+    else ShowWindowAsync(best.Hwnd, 5);
+    IntPtr fg = GetForegroundWindow();
+    uint fgPid;
+    uint fgTid = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out fgPid) : 0;
+    uint myTid = GetCurrentThreadId();
+    bool attached = false;
+    if (fgTid != 0 && fgTid != myTid) attached = AttachThreadInput(fgTid, myTid, true);
+    keybd_event(0x12, 0, 2, UIntPtr.Zero);
+    BringWindowToTop(best.Hwnd);
+    SetForegroundWindow(best.Hwnd);
+    if (attached) AttachThreadInput(fgTid, myTid, false);
+    return "FOCUSED:" + best.Title;
+  }
+}
+`;
+
+function focusLiveSessionWindow({ source, project, hintPid = 0 }) {
+  if (process.platform !== 'win32' || !source) return Promise.resolve(false);
+  const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+  const winPs = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  if (!fs.existsSync(winPs)) return Promise.resolve(false);
+  let dllPath = '';
+  try { dllPath = path.join(app.getPath('userData'), 'llm-session-win-v1.dll'); } catch { dllPath = ''; }
+  const psScript = `
+$ErrorActionPreference = 'Stop'
+$dll = $env:LLM_SW_DLL
+$loaded = $false
+if ($dll -and (Test-Path -LiteralPath $dll)) {
+  try { Add-Type -Path $dll; $loaded = $true } catch {}
+}
+if (-not $loaded) {
+  $cs = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:LLM_SW_CS))
+  if ($dll) {
+    try { Add-Type -TypeDefinition $cs -OutputAssembly $dll; Add-Type -Path $dll; $loaded = $true } catch {}
+  }
+  if (-not $loaded) { Add-Type -TypeDefinition $cs }
+}
+$res = [LlmSessionWin]::FocusSession($env:LLM_SW_SOURCE, $env:LLM_SW_PROJECT, [uint32]$env:LLM_SW_HINT_PID, [uint32]$env:LLM_SW_SELF_PID)
+Write-Output $res
+`;
+  const b64 = Buffer.from(psScript, 'utf16le').toString('base64');
+  return new Promise(resolve => {
+    let out = '', done = false;
+    const finish = ok => { if (!done) { done = true; clearTimeout(timer); resolve(ok); } };
+    let child;
+    try {
+      child = spawn(winPs, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', b64], {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: {
+          ...process.env,
+          LLM_SW_SOURCE: String(source || ''),
+          LLM_SW_PROJECT: String(project || ''),
+          LLM_SW_HINT_PID: String(Number(hintPid) > 0 ? Number(hintPid) : 0),
+          LLM_SW_SELF_PID: String(process.pid),
+          LLM_SW_DLL: dllPath,
+          LLM_SW_CS: Buffer.from(SESSION_WIN_CS, 'utf8').toString('base64')
+        }
+      });
+    } catch { return resolve(false); }
+    const timer = setTimeout(() => { try { child.kill(); } catch {} finish(false); }, 3500);
+    child.stdout.on('data', d => { out += d.toString('utf8'); });
+    child.on('error', () => finish(false));
+    child.on('close', () => finish(out.includes('FOCUSED:')));
+  });
+}
+
+function buildSessionResumeEncoded(aid, localApp) {
+  const s = String(aid || '');
+  const idx = s.indexOf(':');
+  if (idx <= 0) return '';
+  const source = s.slice(0, idx).toLowerCase();
+  const sid = s.slice(idx + 1).trim();
+  // 僅針對真實 UUID 格式工作階段自動帶入 --resume，杜絕任何指令注入風險
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sid)) return '';
+  let psCmd = '';
+  if (source === 'agy') {
+    const agyExe = path.join(localApp, 'agy', 'bin', 'agy.exe');
+    psCmd = fs.existsSync(agyExe)
+      ? `& '${agyExe.replace(/'/g, "''")}' --resume ${sid}`
+      : `if (Get-Command agy -ErrorAction SilentlyContinue) { agy --resume ${sid} }`;
+  } else if (source === 'claude') {
+    psCmd = `if (Get-Command claude -ErrorAction SilentlyContinue) { claude --resume ${sid} }`;
+  } else if (source === 'codex') {
+    psCmd = `if (Get-Command codex -ErrorAction SilentlyContinue) { codex resume ${sid} }`;
+  }
+  return psCmd ? Buffer.from(psCmd, 'utf16le').toString('base64') : '';
+}
+
+function spawnAsync(bin, args, opts = {}) {
+  return new Promise(resolve => {
+    try {
+      const child = spawn(bin, args, {
+        detached: opts.detached !== false,
+        stdio: 'ignore',
+        windowsHide: !!opts.windowsHide,
+        windowsVerbatimArguments: !!opts.windowsVerbatimArguments,
+        cwd: opts.cwd
+      });
+      let settled = false;
+      const done = ok => { if (!settled) { settled = true; if (ok) child.unref(); resolve(ok); } };
+      child.once('spawn', () => done(true));
+      child.once('error', () => done(false));
+    } catch { resolve(false); }
+  });
+}
+
+function findInPath(fileName) {
+  const dirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const d of dirs) {
+    const full = path.join(d, fileName);
+    try { if (fs.existsSync(full)) return full; } catch { /* WindowsApps 別名可能無 stat 權限 */ }
+  }
+  return '';
+}
+
+async function openProjectTarget(rawDir, target = 'explorer', aid = '') {
+  const dir = path.resolve(rawDir);
+  if (target === 'vscode') {
+    if (process.platform === 'win32') {
+      const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+      const prog = process.env.ProgramFiles || 'C:\\Program Files';
+      const prog86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+      const agyExe = path.join(localApp, 'Programs', 'Antigravity', 'Antigravity.exe');
+      const codeBins = [
+        [path.join(localApp, 'Programs', 'Microsoft VS Code', 'Code.exe'), 'VS Code', ['-r', dir]],
+        [path.join(prog, 'Microsoft VS Code', 'Code.exe'), 'VS Code', ['-r', dir]],
+        [path.join(prog86, 'Microsoft VS Code', 'Code.exe'), 'VS Code', ['-r', dir]],
+        [path.join(localApp, 'Programs', 'Microsoft VS Code Insiders', 'Code - Insiders.exe'), 'VS Code Insiders', ['-r', dir]],
+        [path.join(localApp, 'Programs', 'cursor', 'Cursor.exe'), 'Cursor', [dir]],
+        [path.join(localApp, 'Programs', 'Windsurf', 'Windsurf.exe'), 'Windsurf', [dir]],
+        [agyExe, 'Antigravity', [dir]]
+      ];
+      if (String(aid).startsWith('agy:') && fs.existsSync(agyExe) && !fs.existsSync(codeBins[0][0]) && !fs.existsSync(codeBins[1][0])) {
+        if (await spawnAsync(agyExe, [dir], { cwd: dir })) return { ok: true, editor: 'Antigravity' };
+      }
+      for (const [bin, label, args] of codeBins) {
+        if (fs.existsSync(bin) && await spawnAsync(bin, args, { cwd: dir })) return { ok: true, editor: label };
+      }
+      if (findInPath('code.cmd')) {
+        const cmdExe = process.env.ComSpec || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe');
+        if (await spawnAsync(cmdExe, ['/d', '/c', 'code.cmd -r .'], { cwd: dir, windowsHide: true, windowsVerbatimArguments: true })) return { ok: true, editor: 'VS Code' };
+      }
+      return { ok: false, error: '找不到本機安裝的 VS Code（或 Cursor／Antigravity）' };
+    }
+    const bins = process.platform === 'darwin'
+      ? ['/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code', '/Applications/Cursor.app/Contents/Resources/app/bin/cursor', 'code']
+      : ['code', 'cursor'];
+    for (const bin of bins) {
+      if ((!path.isAbsolute(bin) || fs.existsSync(bin)) && await spawnAsync(bin, ['-r', dir], { cwd: dir })) return { ok: true };
+    }
+    return { ok: false, error: '找不到本機安裝的 VS Code' };
+  }
+  if (target === 'terminal') {
+    if (process.platform === 'win32') {
+      const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+      const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+      const cmdExe = process.env.ComSpec || path.join(sysRoot, 'System32', 'cmd.exe');
+      const colon = String(aid || '').indexOf(':');
+      const source = colon > 0 ? String(aid).slice(0, colon) : '';
+      // 0. 優先直接尋找並切回該 AI Session 目前正在執行的終端機／IDE 視窗！
+      if (source && await focusLiveSessionWindow({ source, project: path.basename(dir), hintPid: sessionPids.get(aid) || 0 })) {
+        return { ok: true, mode: 'focused' };
+      }
+      // 若該對話視窗已關閉，開新終端機並自動以 --resume 續接同一個 Session（非 UUID 則單純開啟該專案目錄終端機）
+      const resumeB64 = buildSessionResumeEncoded(aid, localApp);
+      const pwsh7 = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'PowerShell', '7', 'pwsh.exe');
+      const winPs = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      const psBin = fs.existsSync(pwsh7) ? pwsh7 : winPs;
+      const mode = resumeB64 ? 'resumed' : 'opened';
+      // 1. 優先嘗試開啟全新 Windows Terminal 視窗（-w new 確保跳到前景）
+      const wtArgs = resumeB64 && fs.existsSync(psBin)
+        ? ['-w', 'new', '-d', dir, psBin, '-NoExit', '-EncodedCommand', resumeB64]
+        : ['-w', 'new', '-d', dir];
+      if (await spawnAsync('wt.exe', wtArgs, { cwd: dir })) return { ok: true, mode };
+      // 2. WindowsApps 執行別名若被 libuv 擋下 EACCES，透過 cmd start（ShellExecute）啟動 wt.exe
+      if (fs.existsSync(path.join(localApp, 'Packages', 'Microsoft.WindowsTerminal_8wekyb3d8bbwe'))) {
+        const wtCmd = resumeB64 && fs.existsSync(psBin)
+          ? `start "" wt.exe -w new -d . "${psBin}" -NoExit -EncodedCommand ${resumeB64}`
+          : 'start "" wt.exe -w new -d .';
+        if (await spawnAsync(cmdExe, ['/d', '/c', wtCmd], { cwd: dir, windowsHide: true, windowsVerbatimArguments: true })) return { ok: true, mode };
+      }
+      // 3. 後備：透過 cmd start 配置獨立可見主控台視窗開啟 PowerShell 7／Windows PowerShell／CMD
+      const psTail = resumeB64 ? ` -NoExit -EncodedCommand ${resumeB64}` : ' -NoExit';
+      const shells = [
+        [pwsh7, psTail],
+        [winPs, psTail],
+        [cmdExe, ' /k']
+      ];
+      for (const [sh, flag] of shells) {
+        if (fs.existsSync(sh) && await spawnAsync(cmdExe, ['/d', '/c', `start "" "${sh}"${flag}`], { cwd: dir, windowsHide: true, windowsVerbatimArguments: true })) {
+          return { ok: true, mode: sh === cmdExe ? 'opened' : mode };
+        }
+      }
+      return { ok: false, error: '無法啟動 Windows 終端機或 PowerShell' };
+    }
+    if (process.platform === 'darwin') {
+      if (await spawnAsync('open', ['-a', 'Terminal', dir], { cwd: dir })) return { ok: true };
+    } else {
+      for (const bin of ['x-terminal-emulator', 'gnome-terminal', 'konsole', 'xfce4-terminal']) {
+        if (await spawnAsync(bin, [], { cwd: dir })) return { ok: true };
+      }
+    }
+    return { ok: false, error: '找不到可用的終端機程式' };
+  }
+  // target === 'explorer'：Windows 以 explorer.exe /n, 開啟獨立新視窗，避免同路徑已開在背景時被瀏覽器擋住看不見
+  if (process.platform === 'win32') {
+    const explorerExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe');
+    if (fs.existsSync(explorerExe) && await spawnAsync(explorerExe, ['/n,', `"${dir}"`], { cwd: dir, windowsVerbatimArguments: true })) {
+      return { ok: true };
+    }
+  }
+  const err = await shell.openPath(dir);
+  return err ? { ok: false, error: err } : { ok: true };
 }
 
 // ---------- 登入 ----------
@@ -683,6 +1122,10 @@ ipcMain.handle('accounts:get', async () => ({
   types: publicTypes(),
   results: lastResults
 }));
+ipcMain.handle('accounts:detect', () => ({ candidates: detectLocalAccounts() }));
+ipcMain.handle('accounts:addDetected', (_, types) => addDetectedAccounts(types));
+ipcMain.handle('settings:hooks', () => hooksStatus());
+ipcMain.handle('settings:toggleHook', (_, target) => setAgentHooks(target, 'toggle'));
 
 ipcMain.handle('accounts:save', storage.configChange(async (_, input) => {
   if (!input || !TYPES[input.type]) throw new Error('類型不正確');
@@ -957,8 +1400,13 @@ ipcMain.handle('accounts:diagnose', async (_, id) => {
         解析出幾項額度: (parsed || []).flat().filter(Boolean).length
       };
     } else {
-      // 讀網頁文字：把正式的擷取器（以及若支援 api 模式也測一次）跑一次，比對它到底抓到什麼
-      let parsed = null, parseErr = null, apiParsed = null, apiErr = null;
+      // 讀網頁文字：把正式的擷取器（以及若支援 node / api 模式也測一次）跑一次，比對它到底抓到什麼
+      let parsed = null, parseErr = null, apiParsed = null, apiErr = null, nodeParsed = null, nodeErr = null;
+      if (t.node) {
+        try {
+          nodeParsed = await withTimeout(t.node(a, await secretsOf(a), net), FETCH_TIMEOUT_MS);
+        } catch (e) { nodeErr = String(e.message || e); }
+      }
       if (t.api) {
         try {
           const gotApi = await withTimeout(t.api(a, session.fromPartition(partitionOf(a))), FETCH_TIMEOUT_MS);
@@ -971,8 +1419,9 @@ ipcMain.handle('accounts:diagnose', async (_, id) => {
         if (got && got.__error) parseErr = got.__error;
       } catch (e) { parseErr = String(e.message || e); }
       report = {
-        版本: app.getVersion(), 帳號類型: a.type, 讀取方式: t.api ? 'API 優先＋網頁備援' : '讀取網頁文字',
+        版本: app.getVersion(), 帳號類型: a.type, 讀取方式: t.node ? '本機 CLI (AGY) 優先＋網頁備援' : t.api ? 'API 優先＋網頁備援' : '讀取網頁文字',
         設定的網址: usageUrlOf(a) || null,
+        本機CLI結果: nodeParsed, 本機CLI錯誤: nodeErr,
         API結果: apiParsed, API錯誤: apiErr,
         擷取器結果: parsed, 擷取器錯誤: parseErr,
         頁面內容: raw
@@ -986,8 +1435,8 @@ ipcMain.handle('accounts:diagnose', async (_, id) => {
         畫面有在更新: `${raw.診斷_動畫影格有在跑}（可見狀態 ${raw.診斷_可見狀態}，視窗 ${raw.診斷_視窗大小}）`,
         頁面文字行數: raw.文字行數,
         含百分比的行數: (raw.含百分比的行 || []).length,
-        擷取出幾項額度: ((apiParsed && apiParsed.length) ? apiParsed : (parsed || [])).length,
-        錯誤: parseErr || apiErr || '無'
+        擷取出幾項額度: ((nodeParsed && nodeParsed.length) ? nodeParsed : (apiParsed && apiParsed.length) ? apiParsed : (parsed || [])).length,
+        錯誤: parseErr || apiErr || nodeErr || '無'
       };
     }
 
@@ -1067,36 +1516,55 @@ function startServer() {
     res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(data));
   };
+  const isLocalHost = (h, port = WEB_PORT) => h === `127.0.0.1:${port}` || h === `localhost:${port}`;
+  const isLocalOrigin = (o, port = WEB_PORT) => o === `http://127.0.0.1:${port}` || o === `http://localhost:${port}`;
   webServer = http.createServer((req, res) => { (async () => {
-    if (req.headers.host !== `127.0.0.1:${WEB_PORT}`) { res.writeHead(403); return res.end(); }
-    const url = new URL(req.url, 'http://127.0.0.1');
+    if (!isLocalHost(req.headers.host)) { res.writeHead(403); return res.end(); }
+    const url = new URL(req.url, 'http://localhost');
+    // YouTube 會限制純 IP（127.0.0.1）網域嵌入音樂，頁面請求自動轉往 localhost 以確保串流正常播放
+    if (req.method === 'GET' && req.headers.host === `127.0.0.1:${WEB_PORT}` && (url.pathname === '/' || url.pathname === '/index.html')) {
+      res.writeHead(302, { Location: `http://localhost:${WEB_PORT}${req.url}` });
+      return res.end();
+    }
     if (url.pathname === '/api/config-events' && req.method === 'GET') {
       if (configStreams.size >= 16) { res.writeHead(503); return res.end(); }
+      const wantAll = url.searchParams.get('stream') === 'all';
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       res.write('data: ' + JSON.stringify(insights.publicSettings()) + '\n\n');
       configStreams.add(res);
+      if (wantAll) fullStreams.add(res);
       const heartbeat = setInterval(() => {
         try { if (!res.destroyed && !res.writableEnded) res.write(': keepalive\n\n'); } catch { close(); }
       }, 20000);
       if (heartbeat.unref) heartbeat.unref();
-      const close = () => { clearInterval(heartbeat); configStreams.delete(res); };
+      const close = () => { clearInterval(heartbeat); configStreams.delete(res); fullStreams.delete(res); };
       req.on('close', close); res.on('close', close); res.on('error', close); return;
     }
+    const readJsonBody = (limit = 16 * 1024) => new Promise((resolve, reject) => {
+      let size = 0; const parts = [];
+      req.on('data', c => { size += c.length; if (size > limit) { reject(new Error('too big')); req.destroy(); } else parts.push(c); });
+      req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(parts).toString('utf8') || '{}')); } catch (e) { reject(e); } });
+      req.on('error', reject);
+    });
     if (url.pathname === '/api/workspace' && req.method === 'POST') {
-      if (req.headers.origin !== `http://127.0.0.1:${WEB_PORT}` || req.headers['x-widget-action'] !== 'workspace') { res.writeHead(403); return res.end(); }
+      if (!isLocalOrigin(req.headers.origin) || req.headers['x-widget-action'] !== 'workspace') { res.writeHead(403); return res.end(); }
       try { return sendJSON(res, await changeWorkspace('select', url.searchParams.get('id'))); } catch (e) { res.writeHead(400); return res.end(JSON.stringify({ error: e.message })); }
     }
     if (url.pathname === '/api/status') return sendJSON(res, { serverTime: Date.now(), settings: insights.publicSettings(), storageIssues: storage.issues, encryptionAvailable: await encryptionAvailable() });
     if (url.pathname === '/api/open' && req.method === 'POST') {
       const origin = req.headers.origin;
-      if (origin !== `http://127.0.0.1:${WEB_PORT}` || req.headers['x-widget-action'] !== 'open') { res.writeHead(403); return res.end(); }
+      if (!isLocalOrigin(origin) || req.headers['x-widget-action'] !== 'open') { res.writeHead(403); return res.end(); }
       const target = url.searchParams.get('target');
       if (target === 'accounts') openManager(); else if (target === 'monitors') openMonitorsWindow(); else if (target === 'settings') openSettingsWindow();
       return sendJSON(res, { ok: true });
     }
     // 通用事件：只收這台電腦上的程式（hooks）。網頁一律不行：
     // 瀏覽器送出的請求都會帶 Origin；自訂標頭 X-Agent-Event 也會觸發預檢，而這裡不回應 CORS，跨站網頁送不進來。
-    if (url.pathname === '/api/agent-answer') return questions.handle(req,res);
+    if (url.pathname === '/api/agent-answer') {
+      await questions.handle(req, res);
+      publishStream('agents', { now: Date.now(), agents: agentList(), hasDecision: questions.hasPending(), hooks: hooksStatus() });
+      return;
+    }
     if (url.pathname === '/api/agent-event') {
       const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
       if (req.method !== 'POST' || !local || req.headers.origin || req.headers['x-agent-event'] !== '1'
@@ -1111,21 +1579,87 @@ function startServer() {
       } catch { if (!res.headersSent) res.writeHead(413); return res.end(); }
       let ev; try { ev = JSON.parse(body || '{}'); } catch { res.writeHead(400); return res.end(); }
       if (ev && ev.event === 'usage') { if (tokenUsage) tokenUsage.push(ev); return sendJSON(res, { ok: true }); }
+      const hookPid = Number(req.headers['x-agent-pid']);
+      if (ev?.source && ev?.session) {
+        const pidKey = String(ev.source).toLowerCase() + ':' + String(ev.session).trim();
+        if (ev.event === 'end') sessionPids.delete(pidKey);
+        else if (Number.isInteger(hookPid) && hookPid > 0) {
+          if (sessionPids.size >= 128 && !sessionPids.has(pidKey)) sessionPids.delete(sessionPids.keys().next().value);
+          sessionPids.set(pidKey, hookPid);
+        }
+      }
+      if (tokenUsage && ev?.session && ev?.cwd) tokenUsage.noteProject(ev.source, ev.session, ev.cwd);
       if (ev?.questions) {
-        if (questions.open(ev,res)) { agents.apply(ev); return; }
-        return sendJSON(res,{picks:null});
+        if (questions.open(ev, res)) {
+          agents.apply(ev);
+          const key = String(ev.source || '').toLowerCase() + ':' + String(ev.session || '').trim();
+          const list = agentList().map(a => a.id === key ? { ...a, state: 'waiting', wait: 'answer' } : a);
+          publishStream('agents', { now: Date.now(), agents: list, hasDecision: true, hooks: hooksStatus() });
+          return;
+        }
+        return sendJSON(res, { picks: null });
       }
       if (['end','idle','prompt','tool_done'].includes(ev?.event)) questions.cancel(ev.source+':'+ev.session);
       const ok = agents.apply(ev);
+      if (ok) publishStream('agents', { now: Date.now(), agents: agentList(), hasDecision: questions.hasPending(), hooks: hooksStatus() });
       res.writeHead(ok ? 200 : 400, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify({ ok }));
     }
+    if (url.pathname === '/api/hooks') {
+      if (req.method === 'GET') return sendJSON(res, { ok: true, hooks: hooksStatus() });
+      if (req.method !== 'POST' || !isLocalOrigin(req.headers.origin) || req.headers['x-widget-action'] !== 'hooks') { res.writeHead(403); return res.end(); }
+      const r = setAgentHooks(url.searchParams.get('target') || 'claude', url.searchParams.get('mode') || 'toggle');
+      return sendJSON(res, r);
+    }
+    if (url.pathname === '/api/accounts-detect') {
+      if (req.method === 'GET') return sendJSON(res, { candidates: detectLocalAccounts() });
+      if (req.method !== 'POST' || !isLocalOrigin(req.headers.origin) || req.headers['x-widget-action'] !== 'accounts-detect') { res.writeHead(403); return res.end(); }
+      const body = await readJsonBody().catch(() => ({}));
+      return sendJSON(res, await addDetectedAccounts(body.types));
+    }
+    if (url.pathname === '/api/account-action' && req.method === 'POST') {
+      if (!isLocalOrigin(req.headers.origin) || req.headers['x-widget-action'] !== 'account-action') { res.writeHead(403); return res.end(); }
+      const id = url.searchParams.get('id'), act = url.searchParams.get('act') || 'retry';
+      const a = accounts.find(x => x.id === id);
+      if (!a) { res.writeHead(404); return res.end(JSON.stringify({ ok: false, error: '找不到此帳號' })); }
+      if (act === 'login') openLogin(id);
+      else if (act === 'open') openManager(id);
+      else await refreshOne(a, true);
+      return sendJSON(res, { ok: true, results: lastResults });
+    }
+    if (url.pathname === '/api/tokens/scan' && req.method === 'POST') {
+      if (!isLocalOrigin(req.headers.origin) || req.headers['x-widget-action'] !== 'token-scan') { res.writeHead(403); return res.end(); }
+      if (tokenUsage) { await tokenUsage.scan(); afterTokenScan(); }
+      return sendJSON(res, tokenUsage ? tokenUsage.summary() : { updated: 0 });
+    }
+    if (url.pathname === '/api/model-price' && req.method === 'POST') {
+      if (!isLocalOrigin(req.headers.origin) || req.headers['x-widget-action'] !== 'model-price') { res.writeHead(403); return res.end(); }
+      let body; try { body = await readJsonBody(); } catch { res.writeHead(400); return res.end(); }
+      const key = String(body.model || '').trim().slice(0, 60);
+      if (!key) { res.writeHead(400); return sendJSON(res, { ok: false, error: '請指定模型名稱' }); }
+      const cur = { ...(insights.publicSettings().prices || {}) };
+      if (body.prices === null) delete cur[key];
+      else cur[key] = body.prices;
+      const saved = await insights.saveSettings({ prices: cur });
+      broadcast();
+      const summary = tokenUsage ? tokenUsage.summary() : { updated: 0 };
+      publishStream('tokens', summary);
+      return sendJSON(res, { ok: true, settings: saved, summary });
+    }
+    if (url.pathname === '/api/monitor-check' && req.method === 'POST') {
+      if (!isLocalOrigin(req.headers.origin) || req.headers['x-widget-action'] !== 'monitor-check') { res.writeHead(403); return res.end(); }
+      const id = url.searchParams.get('id');
+      const rec = monitors && monitors.checkOne ? await monitors.checkOne(id) : null;
+      if (!rec) { res.writeHead(404); return sendJSON(res, { ok: false, error: '找不到此監控項目' }); }
+      return sendJSON(res, { ok: true, result: rec, list: lastMonitors });
+    }
     if (url.pathname === '/api/agents') {
       const view = req.method==='GET' && req.headers['x-widget-action']==='robot-questions' &&
-        (!req.headers.origin || req.headers.origin==='http://127.0.0.1:'+WEB_PORT);
+        (!req.headers.origin || isLocalOrigin(req.headers.origin));
       if(view)questions.view();
-      const {installed,partial,interactive}=hooksStatus();
-      return sendJSON(res,{now:Date.now(),agents:view?questions.attach(agentList()):agentList(),hooks:{installed,partial,interactive}});
+      const hs = hooksStatus();
+      const { installed, partial, interactive, claude, codex, agy } = hs;
+      return sendJSON(res, { now: Date.now(), agents: view ? questions.attach(agentList()) : agentList(), hooks: { installed, partial, interactive, claude, codex, agy } });
     }
     if (url.pathname === '/api/tokens') return sendJSON(res, tokenUsage ? tokenUsage.summary() : { updated: 0 });
     // 回放：最近的 AI 員工事件（只有類型、工具名稱、專案資料夾名稱，沒有內容與路徑）
@@ -1133,15 +1667,17 @@ function startServer() {
       const hours = Math.min(168, Math.max(1, Number(url.searchParams.get('hours')) || 24));
       return sendJSON(res, { now: Date.now(), events: agentLog ? agentLog.read({ sinceMs: Date.now() - hours * 3600e3, limit: 8000 }) : [] });
     }
-    // 在檔案總管開啟某位 AI 員工正在做的專案資料夾（路徑只在主程式記憶體；只接受本機網頁的 POST）
+    // 在檔案總管／VS Code／終端機開啟某位 AI 員工正在做的專案資料夾（路徑只在主程式記憶體；只接受本機網頁的 POST）
     if (url.pathname === '/api/agent-open' && req.method === 'POST') {
-      if (req.headers.origin !== `http://127.0.0.1:${WEB_PORT}` || req.headers['x-widget-action'] !== 'open-agent') { res.writeHead(403); return res.end(); }
-      const dir = agents.cwdOf(url.searchParams.get('id'));
+      if (!isLocalOrigin(req.headers.origin, WEB_PORT) || req.headers['x-widget-action'] !== 'open-agent') { res.writeHead(403); return res.end(); }
+      const aid = url.searchParams.get('id');
+      let dir = agents.cwdOf(aid) || (tokenUsage && tokenUsage.cwdOf ? tokenUsage.cwdOf(aid) : '');
+      if (!dir && tokenUsage && tokenUsage.ensureCwd) dir = await tokenUsage.ensureCwd(aid);
       let ok = false;
       try { ok = !!dir && path.isAbsolute(dir) && fs.statSync(dir).isDirectory(); } catch { ok = false; }
-      if (!ok) return sendJSON(res, { ok: false, error: '找不到這個專案的資料夾（沒有裝 Claude Code 即時事件，或資料夾已不存在）' });
-      shell.openPath(dir);
-      return sendJSON(res, { ok: true });
+      if (!ok) return sendJSON(res, { ok: false, error: '找不到這個專案的本機資料夾（路徑可能已移除或尚未掃描到）' });
+      const target = url.searchParams.get('target') || 'explorer';
+      return sendJSON(res, await openProjectTarget(dir, target, aid));
     }
     if (url.pathname === '/api/report') {
       const days = Math.min(31, Math.max(1, Number(url.searchParams.get('days')) || 7));
@@ -1169,7 +1705,7 @@ function startServer() {
       return res.end(insights.eventsCsv());
     }
     if (url.pathname === '/api/refresh' && req.method === 'POST') {
-      if (req.headers.origin !== `http://127.0.0.1:${WEB_PORT}`) { res.writeHead(403); return res.end(); }
+      if (!isLocalOrigin(req.headers.origin)) { res.writeHead(403); return res.end(); }
       await refreshAll();
       return sendJSON(res, lastResults);
     }
@@ -1244,7 +1780,7 @@ ipcMain.handle('config:import', storage.configChange(async (_, token) => {
   return { ok: true, note: '匯入完成。請重新登入、填入憑證並檢查監控網址後，再啟用。已還原一般設定；Teams 保持關閉，Webhook 需重新確認。' };
 }));
 
-const openWeb = () => shell.openExternal(`http://127.0.0.1:${WEB_PORT}/`);
+const openWeb = () => shell.openExternal(`http://localhost:${WEB_PORT}/`);
 
 // ---------- AI 員工清單：hooks 事件＋紀錄檔 ----------
 function agentList() {
@@ -1252,12 +1788,19 @@ function agentList() {
     logSessions: tokenUsage ? tokenUsage.recentSessions() : {},
     gone: tokenUsage ? tokenUsage.goneSessions() : null,
     tokens: tokenUsage ? tokenUsage.sessionTokens() : {},
-    costs: tokenUsage ? tokenUsage.sessionCosts() : {}
+    costs: tokenUsage ? tokenUsage.sessionCosts() : {},
+    hasCwd: id => tokenUsage && tokenUsage.hasCwd ? tokenUsage.hasCwd(id) : false
   });
 }
-// 每次掃描後：檢查花費預算
+// 每次掃描後：檢查花費預算並推播最新 Token 摘要與 AI 員工清單（含最新 canOpen 狀態）
 function afterTokenScan() {
-  try { if (insights && tokenUsage) { const s = tokenUsage.summary(); insights.checkCost(s.costs || {}); } } catch (e) { logError(e); }
+  try {
+    if (!tokenUsage) return;
+    const s = tokenUsage.summary();
+    if (insights) insights.checkCost(s.costs || {});
+    publishStream('tokens', s);
+    publishStream('agents', { now: Date.now(), agents: agentList(), hasDecision: questions.hasPending(), hooks: hooksStatus() });
+  } catch (e) { logError(e); }
 }
 const aiReport = (days = 7) => reportLib.buildReport({
   summary: tokenUsage ? tokenUsage.summary(days) : {}, events: agentLog ? agentLog.read({ sinceMs: Date.now() - days * 86400e3 }) : [], days });
@@ -1266,7 +1809,7 @@ function startTokenScan() {
   // 螢幕鎖定或睡眠時沒人在用 AI，也沒人看畫面：暫停掃描，回來立刻補掃一次
   let scanPaused = false;
   const run = () => { if (!scanPaused) tokenUsage.scan().then(afterTokenScan).catch(logError); };
-  const t0 = setTimeout(run, 5000);                  // 開機先讓小工具畫好，再開始讀紀錄檔
+  const t0 = setTimeout(run, 800);                   // 開機讓小工具先畫出第一幀，隨即掃描紀錄檔與專案路徑
   if (t0.unref) t0.unref();
   const iv = setInterval(run, TOKEN_SCAN_MS);
   if (iv.unref) iv.unref();
@@ -1279,24 +1822,74 @@ async function exportAiReport() {
   if (r.canceled || !r.filePath) return;
   fs.writeFileSync(r.filePath, aiReport(7), 'utf8');
 }
-// 系統匣：安裝／移除 Claude Code hooks（會動到 ~/.claude/settings.json，一定先問、先備份）
-async function toggleClaudeHooks() {
-  const st = claudeHooks.status();
-  if (!st.ok) { dialog.showErrorBox('Claude Code 即時事件', '讀不到 Claude Code 設定：' + st.error); return; }
+// 系統匣：安裝／移除 AI 員工即時事件 hooks（支援 Claude Code、Codex、AGY；一定先問、先備份）
+const HOOK_META = {
+  claude: {
+    name: 'Claude Code',
+    backupName: 'settings.json.bak-llm-energy',
+    installNote: '事件、權限確認與選擇題傳至本機。3D 頁面開啟時最多等待 90 秒，可直接在 3D 網頁回答與核准，免切回 CLI；問題與答案不寫入事件紀錄。\n需要電腦裝有 Node.js；裝好後開「新的」Claude Code 對話才會生效。',
+    doneMsg: '已安裝（含 3D 頁面直接回答／核准），請開一個新的 Claude Code 對話。',
+    interactive: true
+  },
+  codex: {
+    name: 'Codex',
+    backupName: 'hooks.json.bak-llm-energy',
+    installNote: 'Codex 執行指令、詢問選擇或等待權限核准（PermissionRequest）時，可直接在 3D 頁面點選允許／拒絕或回答，免切回 CLI；問題與答案不寫入事件紀錄。\n需要電腦裝有 Node.js；裝好後請在 Codex 終端機執行 /hooks 信任設定並開新對話即可生效。',
+    doneMsg: '已安裝（含 3D 頁面直接核准／回答）。請在 Codex 終端機執行 /hooks 確認信任後開啟新對話。',
+    interactive: true
+  },
+  agy: {
+    name: 'AGY（Antigravity）',
+    backupName: 'hooks.json.bak-llm-energy',
+    installNote: 'AGY 提出選擇題（ask_question）、沙箱外指令授權或計畫書審核時，會直接在 3D 頁面彈出決策卡片讓你回覆，免切回 CLI；問題與答案不寫入事件紀錄。\n需要電腦裝有 Node.js；裝好後開一個新的 AGY 對話即可生效。',
+    doneMsg: '已安裝（含 3D 頁面直接回答／核准），請開一個新的 AGY 對話即可生效。',
+    interactive: true
+  }
+};
+
+function setAgentHooks(target = 'claude', mode = 'toggle') {
+  if (!Object.hasOwn(HOOK_META, target)) return { ok: false, error: '不支援的 Hooks 目標' };
+  const meta = HOOK_META[target];
+  const st = claudeHooks.statusTarget(target);
+  if (!st.ok) return { ok: false, error: `讀不到 ${meta.name} 設定：${st.error}` };
+  const removing = mode === 'remove' || (mode === 'toggle' && (st.installed || st.partial));
+  try {
+    const out = removing
+      ? claudeHooks.removeTarget(target)
+      : claudeHooks.installTarget(target, { interactive: meta.interactive, hookDir: path.join(app.getPath('userData'), 'hooks') });
+    hooksStatusCache = null;
+    try { buildTray(); } catch { /* 測試環境無系統匣 */ }
+    const hs = hooksStatus();
+    publishStream('agents', { now: Date.now(), agents: agentList(), hooks: hs });
+    return { ok: true, removed: removing, message: removing ? `${meta.name} Hooks 已移除` : meta.doneMsg, backup: out.backup || '', hooks: hs };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+}
+
+async function toggleAgentHooks(target = 'claude') {
+  const meta = HOOK_META[target] || HOOK_META.claude;
+  const st = claudeHooks.statusTarget(target);
+  if (!st.ok) { dialog.showErrorBox(`${meta.name} 即時事件`, `讀不到 ${meta.name} 設定：` + st.error); return; }
   const removing = st.installed || st.partial;
   const r = await dialog.showMessageBox({
-    type: 'question', buttons: [removing ? '移除' : '安裝', '取消'], defaultId: 1, cancelId: 1, title: 'Claude Code 即時事件',
-    message: removing ? '要移除 LLM 能量站的 Claude Code hooks 嗎？' : '要讓 Claude Code 即時把工作狀態送到 3D 島嗎？',
-    detail: (removing ? '只會移除能量站自己加的項目，其他 hooks 不動。' : '會在 ' + st.settingsFile + ' 加入 hooks（先備份成 settings.json.bak-llm-energy）。\n事件與選擇題傳至本機。監控頁開啟時，Claude 選擇題最多等待 90 秒，可點機器人回答。問題與答案不寫入事件紀錄。\n需要電腦裝有 Node.js；裝好後開「新的」Claude Code 對話才會生效。')
+    type: 'question', buttons: [removing ? '移除' : '安裝', '取消'], defaultId: 1, cancelId: 1, title: `${meta.name} 即時事件`,
+    message: removing ? `要移除 LLM 能量站的 ${meta.name} hooks 嗎？` : `要讓 ${meta.name} 即時把工作與待審核狀態送到 3D 島嗎？`,
+    detail: removing
+      ? '只會移除能量站自己加的項目，其他 hooks 不動。'
+      : `會在 ${st.settingsFile} 加入 hooks（先備份成 ${meta.backupName}）。\n${meta.installNote}`
   });
   if (r.response !== 0) return;
   try {
-    const out = removing ? claudeHooks.remove() : claudeHooks.install({ interactive:true, hookDir: path.join(app.getPath('userData'), 'hooks') });
-    dialog.showMessageBox({ type: 'info', title: 'Claude Code 即時事件', message: removing ? '已移除。' : '已安裝，請開一個新的 Claude Code 對話。', detail: out.backup ? '備份：' + out.backup : '' });
-  } catch (e) { dialog.showErrorBox('Claude Code 即時事件', '沒有完成：' + e.message); }
+    const out = removing
+      ? claudeHooks.removeTarget(target)
+      : claudeHooks.installTarget(target, { interactive: meta.interactive, hookDir: path.join(app.getPath('userData'), 'hooks') });
+    dialog.showMessageBox({ type: 'info', title: `${meta.name} 即時事件`, message: removing ? '已移除。' : meta.doneMsg, detail: out.backup ? '備份：' + out.backup : '' });
+  } catch (e) { dialog.showErrorBox(`${meta.name} 即時事件`, '沒有完成：' + e.message); }
   hooksStatusCache = null;
   buildTray();
 }
+const toggleClaudeHooks = () => toggleAgentHooks('claude');
 
 // ---------- 系統匣 ----------
 function trayIcon() {
@@ -1354,11 +1947,23 @@ function buildTray() {
     },
     { label: '管理帳號…', click: () => openManager() },
     { label: 'API 監控設定…', click: () => openMonitorsWindow() },
-    { label: 'AI 工作回放（網頁）', click: () => shell.openExternal(`http://127.0.0.1:${WEB_PORT}/replay.html`) },
+    { label: 'AI 工作回放（網頁）', click: () => shell.openExternal(`http://localhost:${WEB_PORT}/replay.html`) },
     { label: '複製 AI 工作報告（7 天）', click: () => { clipboard.writeText(aiReport(7)); desktopNotify('AI 工作報告', '已複製到剪貼簿，可以直接貼到 Teams 或信件'); } },
     { label: '匯出 AI 工作報告…', click: () => exportAiReport().catch(logError) },
     { label: '告警與通知設定…', click: () => openSettingsWindow() },
-    { label: (() => { const hs = hooksStatus(); return hs.installed ? 'Claude Code 即時事件：已安裝（點此移除）…' : hs.partial ? 'Claude Code 即時事件：部分安裝（點此移除）…' : 'Claude Code 即時事件：安裝…'; })(), click: () => toggleClaudeHooks().catch(logError) },
+    {
+      label: 'AI 員工即時事件（Hooks）',
+      submenu: (() => {
+        const hs = hooksStatus();
+        const labelFor = (name, st) => st && st.installed ? `${name}：已安裝（點此移除）…`
+          : st && st.partial ? `${name}：部分安裝（點此移除）…` : `${name}：安裝…`;
+        return [
+          { label: labelFor('Claude Code', hs.claude || hs), click: () => toggleAgentHooks('claude').catch(logError) },
+          { label: labelFor('Codex', hs.codex), click: () => toggleAgentHooks('codex').catch(logError) },
+          { label: labelFor('AGY（Antigravity）', hs.agy), click: () => toggleAgentHooks('agy').catch(logError) }
+        ];
+      })()
+    },
     { type: 'separator' },
     {
       label: '開機自動啟動', type: 'checkbox',
@@ -1433,9 +2038,12 @@ if (!app.requestSingleInstanceLock()) {
 
     const sc = applyShortcut();
     if (!sc.ok) logError(new Error(sc.error));
-    // 定時工作：每 60 秒更新額度歷史、每日摘要
+    // 定時工作：每 60 秒更新額度歷史、每日摘要與 AI 員工久候二次提醒
     const heartbeat = setInterval(() => {
-      try { insights.tick(); } catch (e) { logError(e); }
+      try {
+        insights.tick();
+        if (insights.checkLongWaiting) insights.checkLongWaiting(agentList());
+      } catch (e) { logError(e); }
     }, 60 * 1000);
     if (heartbeat.unref) heartbeat.unref();
 
@@ -1475,6 +2083,7 @@ if (!app.requestSingleInstanceLock()) {
     loginWins.clear();
     for (const res of [...configStreams]) { try { if (!res.destroyed) res.end(); } catch { /* 忽略 */ } }
     configStreams.clear();
+    fullStreams.clear();
     try { webServer && webServer.close(); } catch { /* 忽略 */ }
     try { insights && insights.flush(); } catch { /* 忽略 */ }
     try { tokenUsage && tokenUsage.flush(); } catch { /* 忽略 */ }

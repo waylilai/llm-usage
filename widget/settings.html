@@ -28,6 +28,8 @@
       </label>
       <label class="check"><input type="checkbox" id="fPredict">
         <span>照目前速度會在重置前用完時，提前一小時提醒</span></label>
+      <label class="check"><input type="checkbox" id="fUseBeforeReset" checked>
+        <span>重置前 30 分鐘仍剩 60% 以上額度時，發出防浪費輕提示</span></label>
       <p class="hint">預測需要累積至少 10 分鐘的資料，剛啟動的前幾分鐘不會有結果。</p>
     </section>
 
@@ -39,7 +41,8 @@
         <label class="field"><span>每月預算（美元，0＝不限）</span><input type="number" id="fCostMonth" min="0" step="1" value="0"></label>
       </div>
       <p class="hint">這是估算：訂閱方案（Claude Pro／Max、ChatGPT Plus）實際不是照 token 計費，這裡只是讓你知道用量大約值多少。不認得的模型不計價；單價可在 settings.json 的 prices 欄位覆寫。</p>
-      <label class="check"><input type="checkbox" id="fAgentWait"><span>AI 員工（Claude Code）進入「等你批准」時通知（需安裝 Claude Code 即時事件）</span></label>
+      <label class="check"><input type="checkbox" id="fAgentWait"><span>AI 員工（Claude Code／Codex／AGY）進入「等你批准」時通知，久候超過 3 分鐘自動補提醒一次</span></label>
+      <div id="settingsHooks" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px"></div>
     </section>
 
     <section class="card" data-page="通知方式">
@@ -53,12 +56,24 @@
     </section>
 
     <section class="card" data-page="通知方式">
-      <h2>Microsoft Teams</h2>
-      <label class="check"><input type="checkbox" id="fTeamsOn"><span>把提醒同步發到 Teams 頻道</span></label>
-      <label class="field"><span>Webhook 網址 <em id="urlState"></em></span>
-        <input id="fTeamsUrl" type="password" autocomplete="off" spellcheck="false"
-               placeholder="https://…（貼上後按儲存；留空＝不變）">
-      </label>
+      <h2>Webhook 頻道通知（Teams／Discord／Slack／Telegram／通用）</h2>
+      <label class="check"><input type="checkbox" id="fTeamsOn"><span>把提醒同步發到 Webhook 頻道</span></label>
+      <div class="grid2">
+        <label class="field"><span>平台格式</span>
+          <select id="fTeamsFormat">
+            <option value="auto">自動依網址辨識</option>
+            <option value="teams">Microsoft Teams</option>
+            <option value="discord">Discord Webhook</option>
+            <option value="slack">Slack Webhook</option>
+            <option value="telegram">Telegram Bot API</option>
+            <option value="generic">通用 JSON（LINE／Make／n8n）</option>
+          </select>
+        </label>
+        <label class="field"><span>Webhook 網址 <em id="urlState"></em></span>
+          <input id="fTeamsUrl" type="password" autocomplete="off" spellcheck="false"
+                 placeholder="https://…（貼上後按儲存；留空＝不變）">
+        </label>
+      </div>
       <label class="check"><input type="checkbox" id="fTeamsTemp"><span>新填入的 Webhook 僅本次使用，重啟需重填</span></label><div class="row">
         <label class="check"><input type="checkbox" id="fTeamsUsage"><span>額度告警</span></label>
         <label class="check"><input type="checkbox" id="fTeamsApi"><span>API 異常／恢復</span></label>

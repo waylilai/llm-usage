@@ -123,8 +123,58 @@ setTimeout(() => {
   assert(clamped.length === 2 && clamped[0].used === 100 && clamped[0].resetAt === null && clamped[1].used === 0,
     'codex              百分比與重置時間邊界正規化正常');
 
-  // Gemini CLI node 整合測試（臨時憑證檔 + mock net.fetch）
+  const claudeFiltered = T.claude.parse({
+    five_hour: { utilization: 10, resets_at: '2026-12-19T05:00:00Z' },
+    seven_day: { utilization: 36, resets_at: '2026-12-22T00:00:00Z' },
+    maple_sundial: { utilization: 6.18, resets_at: '2026-12-22T00:00:00Z' }
+  });
+  assert(claudeFiltered.length === 2 && !claudeFiltered.some(w => /maple_sundial/i.test(w.label)),
+    'claude             已過濾多餘的 maple_sundial 欄位');
+
+  // AGY usage JSON（優先取 Gemini Models、5 小時在前、每週在後、不混入第三方模型）
+  const agySample = {
+    status: 'SUCCESS',
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            name: 'Gemini Models',
+            buckets: [
+              { id: 'gemini-weekly', name: 'Weekly Limit Remaining', window: 'weekly', remaining_fraction: 0.8367332, reset_time: '2026-12-24T07:17:44Z' },
+              { id: 'gemini-5h', name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 0.9511143, reset_time: '2026-12-18T23:51:13Z' }
+            ]
+          },
+          {
+            name: 'Claude and GPT models',
+            buckets: [
+              { id: '3p-weekly', name: 'Weekly Limit Remaining', window: 'weekly', remaining_fraction: 0.5 },
+              { id: '3p-5h', name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 0.5 }
+            ]
+          }
+        ]
+      }
+    }
+  };
+  const agyWin = P.parseAgyUsage(agySample);
+  assert(agyWin.length === 2
+    && agyWin[0].label === '5 小時額度' && Math.round(100 - agyWin[0].used) === 95 && agyWin[0].resetAt === Date.parse('2026-12-18T23:51:13Z')
+    && agyWin[1].label === '每週額度' && Math.round(100 - agyWin[1].used) === 84 && agyWin[1].resetAt === Date.parse('2026-12-24T07:17:44Z'),
+    'gemini (AGY)       parseAgyUsage 正確擷取 Gemini Models（5h 在前、每週在後）');
+
+  const agyTsv = P.parseAgyUsage({
+    response: 'Gemini Models\tWeekly Limit Remaining\t84%\t2026-12-24T07:17:44Z\nGemini Models\tFive Hour Limit Remaining\t95%\t2026-12-18T23:51:13Z\nClaude and GPT models\tWeekly Limit Remaining\t50%\t\n'
+  });
+  assert(agyTsv.length === 2 && agyTsv[0].label === '5 小時額度' && agyTsv[0].used === 5 && agyTsv[1].used === 16,
+    'gemini (AGY)       TSV 備援解析正常');
+
+  // Gemini CLI + AGY node 整合測試（臨時憑證檔 + mock runner / net.fetch）
   (async () => {
+    const agyOk = await P.geminiAgyNode({ options: {} }, {}, null, async () => JSON.stringify(agySample));
+    assert(Array.isArray(agyOk) && agyOk.length === 2 && agyOk[0].label === '5 小時額度',
+      'gemini (AGY)       geminiAgyNode 正常讀取 agy usage --json');
+    const agyMissing = await P.geminiAgyNode({ options: {} }, {}, null, async () => { throw new Error('ENOENT'); });
+    assert(agyMissing === null, 'gemini (AGY)       未安裝 AGY 時回傳 null 自動退回網頁版');
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gemini-cli-test-'));
     const credsFile = path.join(tmpDir, 'oauth_creds.json');
     try {

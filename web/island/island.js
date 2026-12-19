@@ -47,17 +47,18 @@ const ORDER = { red: 0, yellow: 1, green: 2, unknown: 3, paused: 4 };
 const LEVEL_TEXT = { green: '正常', yellow: '注意', red: '異常', unknown: '等待檢查', paused: '已暫停' };
 
 // 日夜 keyframes：分鐘、skyTop、horizon、sunColor、sunI、hemiSky、hemiGround、hemiI、night、water
+// 平衡亮暗比與陰影細節：夜景保留深藍大氣層次，地面補光柔和自然，避免燈光與暗面反差刺眼
 const KEYS = [
-  [0, '0b1633', '1b2c55', 'a9bcff', 0.9, '8fa6dc', '3d4660', 1.75, 1, '1e4466'],
-  [300, '0e1a3a', '22335f', 'b0c0ff', 0.9, '90a6dc', '3f4862', 1.75, 1, '214869'],
-  [360, '7f8fc4', 'f6c3a6', 'ffb48a', 1.3, 'f3c6b5', '6b5a5a', 1.1, .55, '8fb7c4'],
-  [450, 'a9d1ea', 'fbe6d3', 'ffe2c4', 2.4, 'eaf2f6', '8a7a68', 1.25, 0, '9fcfd6'],
-  [720, '9fd0ec', 'f4eee3', 'fff1de', 2.9, 'eef6fa', '8f8270', 1.35, 0, 'a9d8db'],
-  [960, 'a6cfe6', 'f8e7d2', 'ffe3c0', 2.5, 'f1efe8', '8a7a66', 1.25, 0, '9fcbd2'],
-  [1065, '8b8fc4', 'f7b98f', 'ff9f6a', 1.8, 'f6d2bc', '7d6660', 1.2, .3, '93a9bd'],
-  [1140, '3c4a86', 'c58f9e', 'ff9a7a', 1.2, 'b4b0dc', '585468', 1.45, .75, '4a6a96'],
-  [1260, '0d1937', '1e2f5a', 'b4c4ff', 0.95, '93aade', '404a64', 1.8, 1, '1f4567'],
-  [1440, '0b1633', '1b2c55', 'a9bcff', 0.9, '8fa6dc', '3d4660', 1.75, 1, '1e4466']
+  [0, '101e40', '2c4274', 'c4d8ff', 1.38, 'a8c4f4', '586688', 2.24, 1, '204f7a'],
+  [300, '132348', '34497e', 'cadcff', 1.38, 'acc6f6', '5c6a8c', 2.24, 1, '245580'],
+  [360, '564e96', 'f8a48c', 'ffb482', 1.72, 'f6c4b8', '766472', 1.44, .48, '88aec8'],
+  [450, '5ea9e6', 'fbe2ca', 'ffe6c4', 2.55, 'eaf4fc', '8e7e6c', 1.42, 0, '5ec6d8'],
+  [720, '3c98e4', 'dff1fa', 'fff4e4', 2.95, 'eef8ff', '928574', 1.48, 0, '49bdd4'],
+  [960, '4c9ee0', 'fae0c4', 'ffe0b6', 2.6, 'f5eee6', '8e7c68', 1.42, 0, '58bccf'],
+  [1065, '5c4c90', 'f49684', 'ff9e66', 2.15, 'fcc6b4', '7e626c', 1.48, .28, '6e8ab8'],
+  [1140, '2c2b68', 'ce7898', 'ff8e7a', 1.58, 'bea6e4', '62587a', 1.82, .70, '3a5890'],
+  [1260, '112044', '30457a', 'c6daff', 1.4, 'acc6f6', '5a688c', 2.26, 1, '22527e'],
+  [1440, '101e40', '2c4274', 'c4d8ff', 1.38, 'a8c4f4', '586688', 2.24, 1, '204f7a']
 ];
 
 // 固定種子亂數：每次載入場景都一樣
@@ -118,15 +119,27 @@ async function main() {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1;
+  renderer.toneMappingExposure = 1.03;
   // 8 和 16 在這些地面貼圖上肉眼幾乎看不出差別，但取樣次數差一倍
   const MAX_ANISO = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   stage.appendChild(renderer.domElement);
 
-  // ---------- 畫質：環境光反射 ＋ 柔和光暈（手機不開光暈） ----------
+  // ---------- 畫質：Vice City 電影級 HDR-IBL 環境光反射 ＋ 柔和光暈（手機不開光暈） ----------
   const { RoomEnvironment } = await import('three/addons/environments/RoomEnvironment.js');
   const pmrem = new THREE.PMREMGenerator(renderer);
   const roomEnv = new RoomEnvironment();
+  // 注入暖金日落天光＋冷青霓虹＋珊瑚暮紫反射燈箱，讓跑車烤漆、玻璃摩天樓與濕潤柏油呈現電影級 IBL 倒影
+  const envPanels = [
+    [[0, 12, -14], [28, 10, 1], '#ffd49e', 2.4],
+    [[-16, 6, 4],  [1, 12, 24], '#3ef0e8', 2.0],
+    [[16, 6, -4],  [1, 12, 24], '#ff6ea8', 1.8],
+    [[0, 15, 10],  [26, 8, 1],  '#8ab8ff', 1.5]
+  ];
+  for (const [p, s, col, inten] of envPanels) {
+    const pm = new THREE.Mesh(new THREE.BoxGeometry(...s), new THREE.MeshBasicMaterial({ color: new THREE.Color(col).multiplyScalar(inten) }));
+    pm.position.set(...p);
+    roomEnv.add(pm);
+  }
   const envTex = pmrem.fromScene(roomEnv, 0.04).texture;
   roomEnv.dispose();
   pmrem.dispose();
@@ -155,7 +168,7 @@ async function main() {
     composer.addPass(new RenderPass(scene, null));
     // 光暈成本跟面積成正比：512² 是 256² 的四倍，而且和畫面解析度無關，
     // 等於每台機器都要多付這筆。畫質提升有限，改回 256²。
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.42, 0.45, 1.4);
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.22, 0.44, 1.18);
     composer.addPass(bloomPass);
     composer.addPass(new OutputPass());
   }
@@ -225,23 +238,56 @@ async function main() {
   const life = window.createIslandLife(THREE, { CSS2DObject, TOP, ISLE, camera, cfg: window.WIDGET_CONFIG, models: crewModels });
   let SCN = null;      // 目前的場景包（null＝原本的夜色浮島），見下方「場景包」與 applyScene
 
-  // ---------- 天空 ----------
+  // ---------- 大氣天空（體積感雲帶＋遠景都會霓虹霞光＋雙層星夜） ----------
   const skyU = {
     uTop: { value: new THREE.Color() }, uHorizon: { value: new THREE.Color() },
-    uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSun: { value: new THREE.Color() }, uNight: { value: 0 }
+    uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSun: { value: new THREE.Color() },
+    uNight: { value: 0 }, uTime: { value: 0 }
   };
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(170, 32, 16), new THREE.ShaderMaterial({
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(170, 36, 20), new THREE.ShaderMaterial({
     uniforms: skyU, side: THREE.BackSide, depthWrite: false, fog: false,
     vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
     fragmentShader: `
-      uniform vec3 uTop, uHorizon, uSun, uSunDir; uniform float uNight; varying vec3 vDir;
+      uniform vec3 uTop, uHorizon, uSun, uSunDir; uniform float uNight, uTime; varying vec3 vDir;
       float hash(vec3 p){ return fract(sin(dot(p, vec3(12.9898,78.233,45.164))) * 43758.5453); }
+      float hash2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+      float vnoise(vec2 p){
+        vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+        return mix(mix(hash2(i), hash2(i + vec2(1., 0.)), f.x), mix(hash2(i + vec2(0., 1.)), hash2(i + vec2(1., 1.)), f.x), f.y);
+      }
+      float fbm(vec2 p){
+        float v = 0., a = .52;
+        for (int i = 0; i < 4; i++) { v += a * vnoise(p); p = p * 2.04 + vec2(13.1, 7.7); a *= .5; }
+        return v;
+      }
       void main(){
         vec3 d = normalize(vDir);
-        vec3 c = mix(uHorizon, uTop, smoothstep(-.02, .55, d.y));
-        c += uSun * pow(max(dot(d, normalize(uSunDir)), 0.), 18.) * .35;
-        float s = hash(floor(d * 180.));
-        if (s > .9965 && d.y > .05) c += vec3(1.) * uNight * (s - .9965) * 220.;
+        vec3 sDir = normalize(uSunDir);
+        float h = smoothstep(-.05, .56, d.y);
+        vec3 c = mix(uHorizon, uTop, pow(h, .85));
+        // 地平線大氣散射＋夜晚都會天際霓虹暈光（Vice City 暮紫青金）
+        float horizBand = exp(-abs(d.y - .015) * 11.);
+        vec3 cityGlow = mix(vec3(1., .64, .44), mix(vec3(.96, .34, .68), vec3(.22, .82, .94), .5 + .5 * sin(d.x * 2.4 + .6)), .55);
+        c += cityGlow * horizBand * (.12 + uNight * .34);
+        // 太陽 / 月亮 Mie 光暈與核心
+        float sd = max(dot(d, sDir), 0.);
+        c += uSun * (pow(sd, 12.) * .42 + pow(sd, 180.) * .75);
+        // 高空程序化體積層雲（隨時間緩慢飄動，邊緣染上日落橘粉或夜色霓虹）
+        if (d.y > .01) {
+          vec2 cuv = d.xz / (d.y + .22) * 1.15 + vec2(uTime * .009, -uTime * .004);
+          float cl = fbm(cuv);
+          float cl2 = fbm(cuv * 2.1 + vec2(4.2, -uTime * .006));
+          float mask = smoothstep(.46, .78, cl * .72 + cl2 * .36) * smoothstep(.01, .16, d.y) * (1. - smoothstep(.55, .92, d.y));
+          vec3 dayCloud = mix(vec3(.94, .97, 1.), uSun * 1.08, pow(sd, 2.5) * .6 + (1. - d.y) * .25);
+          vec3 nightCloud = mix(vec3(.14, .22, .42), vec3(.58, .32, .56), horizBand * .85);
+          c = mix(c, mix(dayCloud, nightCloud, uNight), mask * mix(.58, .42, uNight));
+        }
+        // 雙層閃爍星空
+        float s1 = hash(floor(d * 190.));
+        float s2 = hash(floor(d * 310. + 17.3));
+        float tw = .72 + .28 * sin(uTime * 2.4 + s1 * 120.);
+        if (s1 > .9955 && d.y > .04) c += mix(vec3(.88, .94, 1.), vec3(1., .9, .72), fract(s1 * 97.)) * uNight * tw * (s1 - .9955) * 260.;
+        if (s2 > .9972 && d.y > .08) c += vec3(.78, .92, 1.) * uNight * (s2 - .9972) * 180.;
         gl_FragColor = vec4(c, 1.);
         #include <colorspace_fragment>
       }`
@@ -249,7 +295,7 @@ async function main() {
   sky.renderOrder = -1;
   scene.add(sky);
 
-  // ---------- 光 ----------
+  // ---------- 光（電影三點光：主太陽/月光＋冷青霓虹邊緣光＋暖金都會補光） ----------
   const hemi = new THREE.HemisphereLight(0xeef6fa, 0x8f8270, 1.3);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff1de, 2.8);
@@ -258,35 +304,36 @@ async function main() {
   // 以目前的鏡頭距離和陰影範圍，2048 的邊緣銳利度已經夠。
   sun.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
   Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 22, bottom: -22, near: 1, far: 90 });
-  sun.shadow.bias = -0.0004;           // 原本 -0.0006，陰影貼得更close、少一點浮起感
-  sun.shadow.normalBias = 0.035;
-  sun.shadow.radius = 2.4;             // 原本 3，稍微收一點讓邊緣不要糊掉
+  sun.shadow.bias = -0.00035;
+  sun.shadow.normalBias = 0.03;
+  sun.shadow.radius = 2.2;
   scene.add(sun, sun.target);
-  const fill = new THREE.DirectionalLight(0xbfd6ff, 0.35);
-  fill.position.set(-20, 12, -10);
+  const fill = new THREE.DirectionalLight(0x64dcff, 0.45); // 左後方霓虹冷青輪廓補光
+  fill.position.set(-24, 13, -16);
   scene.add(fill);
+  const warmFill = new THREE.DirectionalLight(0xff9b66, 0.36); // 右前方暖金/夕陽都會反射補光
+  warmFill.position.set(22, 9, 18);
+  scene.add(warmFill);
 
-  // 天氣取自關渡，與監控燈號分開。
+  // 天氣取自關渡，與監控燈號分開（只呈現視覺與圖示，不播放雨聲／雷聲）。
+  // 六大場景皆包含露天大道／廣場／海灣，除非場景明確標記 world.indoor === true，否則下雨時一律呈現雨絲與撐傘
   // 白天亮度上限：閃電增亮不得超過它
   const DAY_MAX = Math.max(...KEYS.map(k => k[7] * (0.85 - k[8] * 0.3)));
-  const weatherAudio = window.createWeatherAudio
-    ? window.createWeatherAudio({ AudioContextCtor: window.AudioContext || window.webkitAudioContext, storage: window.localStorage })
-    : null;
+  let nightNow = 0, weatherKey = '', weatherTarget = 'clear';
   const weather = window.createWeather
     ? window.createWeather({
-        THREE, scene, hemi, sun, audio: weatherAudio, dayMax: DAY_MAX,
-        indoor: () => !!(SCN && SCN.world && SCN.world.clouds === false)     // 室內場景：不畫雨，只變暗、閃電光、音效
+        THREE, scene, hemi, sun, audio: null, dayMax: DAY_MAX, stableMs: 200,
+        indoor: () => !!(SCN && SCN.world && SCN.world.indoor === true)
       })
     : null;
 
-  let nightNow = 0, weatherKey = '', audioPaused = false, weatherTarget = 'clear';
-
-  // ---------- 水 ----------
+  // ---------- 水與次世代濕潤都會地面 ----------
   const waterU = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
     uShallow: { value: new THREE.Color('#a4d4da') }, uDeep: { value: new THREE.Color('#6fa9b8') },
     uTime: { value: 0 }, uCenter: { value: new THREE.Vector2() }, uNight: { value: 0 },
-    uLand: { value: null }, uLandSize: { value: 300 }, uFlat: { value: 0 },    // uFlat = 1：場景包的平坦地面（不畫波光與淺灘）
-    uGTex: { value: null }, uGScale: { value: 0.12 }, uGTexOn: { value: 0 }   // 地面貼圖（場景包的柏油、木地板、草地…；灰階，乘在地面顏色上）
+    uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.4) }, uSunCol: { value: new THREE.Color('#fff1de') },
+    uLand: { value: null }, uLandSize: { value: 300 }, uFlat: { value: 0 },
+    uGTex: { value: null }, uGScale: { value: 0.12 }, uGTexOn: { value: 0 }
   }]);
   const waterMat = new THREE.ShaderMaterial({
     uniforms: waterU, fog: true,
@@ -300,30 +347,55 @@ async function main() {
         #include <fog_vertex>
       }`,
     fragmentShader: `
-      uniform vec3 uShallow, uDeep; uniform float uTime, uNight, uLandSize, uFlat, uGScale, uGTexOn; uniform vec2 uCenter; uniform sampler2D uLand, uGTex; varying vec3 vW;
+      uniform vec3 uShallow, uDeep, uSunDir, uSunCol; uniform float uTime, uNight, uLandSize, uFlat, uGScale, uGTexOn; uniform vec2 uCenter; uniform sampler2D uLand, uGTex; varying vec3 vW;
       #include <fog_pars_fragment>
       void main(){
         vec3 c;
+        vec3 V = normalize(cameraPosition - vW);
         if (uFlat < .5) {
         float d = clamp(length(vW.xz - uCenter) / 34., 0., 1.);
-        float w1 = sin(vW.x * .42 + uTime * .55) * sin(vW.z * .37 - uTime * .42);
-        float w2 = sin((vW.x - vW.z) * .9 + uTime * 1.1) * sin(vW.z * 1.3 + uTime * .7);
+        // 非軸向旋轉多頻海浪，徹底消除格狀重複點點感
+        vec2 p1 = mat2(.82, -.57, .57, .82) * vW.xz;
+        vec2 p2 = mat2(.38, .92, -.92, .38) * vW.xz;
+        float w1 = sin(p1.x * .46 + uTime * .62) * cos(p1.y * .39 - uTime * .48);
+        float w2 = sin(p2.x * 1.18 + uTime * 1.05 + sin(p1.y * .45)) * cos(p2.y * .94 - uTime * .82);
+        float w3 = sin(p1.x * 2.1 - p2.y * 1.7 + uTime * 1.55);
+        vec3 wn = normalize(vec3((w1 * .5 + w2 * .35 + w3 * .18) * .09, 1., (w2 * .5 - w1 * .32 + w3 * .16) * .09));
         vec2 luv = vec2((vW.x / uLandSize) + .5, .5 - (vW.z / uLandSize));
         vec4 lt = texture2D(uLand, luv);
         float land = lt.r;
-        float tw = clamp(lt.g - lt.r, 0., 1.);  // 台灣輪廓（水下淺灘）
-        float deep = clamp(d * .85 + w1 * .06 - smoothstep(.04, .45, land) * .8, 0., 1.);
-        deep = max(deep, smoothstep(40., 120., length(vW.xz)) * .55); // 遠洋更深
+        float tw = clamp(lt.g - lt.r, 0., 1.);
+        float deep = clamp(d * .85 + w1 * .05 - smoothstep(.04, .45, land) * .8, 0., 1.);
+        deep = max(deep, smoothstep(40., 120., length(vW.xz)) * .58);
         c = mix(uShallow, uDeep, deep);
-        c = mix(c, uShallow * 1.07, smoothstep(.25, .6, land) * .6); // 海岸淺灘
-        vec3 shoal = mix(vec3(.83, .93, .85), vec3(.10, .30, .36), uNight);
-        c = mix(c, shoal, smoothstep(.2, .7, tw) * mix(.78, .55, uNight));   // 台灣淺灘
-        c = mix(c, mix(vec3(1.), vec3(.35, .9, .85), uNight), smoothstep(.15, .35, tw) * (1. - smoothstep(.35, .6, tw)) * mix(.35, .22, uNight)); // 淺灘邊緣
-        c += w2 > .93 ? vec3(.05) * (1. - uNight * .6) * (1. - uFlat) : vec3(0.);
+        c = mix(c, uShallow * 1.10, smoothstep(.25, .6, land) * .62);
+        vec3 shoal = mix(vec3(.76, .95, .89), vec3(.08, .40, .48), uNight);
+        float caust = smoothstep(.52, .96, .5 + .5 * sin(p1.x * 2.2 + uTime * 1.4) * cos(p2.y * 2.4 - uTime * 1.1));
+        shoal += vec3(.32, .98, .92) * caust * (.18 + uNight * .26); // 熱帶淺礁水下焦散與夜間微螢光
+        c = mix(c, shoal, smoothstep(.2, .7, tw) * mix(.78, .58, uNight));
+        float foam = smoothstep(.14, .32, tw) * (1. - smoothstep(.34, .56, tw)) * (.72 + .28 * sin(p1.x * 1.6 - uTime * 1.8));
+        c = mix(c, mix(vec3(1., .98, .95), vec3(.36, .98, .94), uNight), foam * mix(.44, .34, uNight));
+        // 物理感 Fresnel 天空倒影＋自然流暢的夕陽／月光波光路徑
+        float fres = pow(1. - clamp(dot(wn, V), 0., 1.), 3.2);
+        vec3 skyRef = mix(vec3(.72, .80, .96), vec3(.22, .26, .52), uNight);
+        c = mix(c, skyRef, fres * .50);
+        vec3 H = normalize(normalize(uSunDir) + V);
+        float spec = pow(max(dot(wn, H), 0.), 120.) * 1.2 + pow(max(dot(wn, H), 0.), 20.) * .26;
+        float glint = smoothstep(.76, .99, (w2 * .6 + w3 * .4) * .5 + .5) * .08;
+        c += uSunCol * (spec + glint) * (1. - uFlat);
         } else {
-        vec3 flatC = mix(uShallow, uDeep, clamp(length(vW.xz - uCenter) / 110., 0., 1.) * .8);   // 平坦地面：中間亮、遠處略暗
+        float dist = length(vW.xz - uCenter);
+        vec3 flatC = mix(uShallow, uDeep, clamp(dist / 92., 0., 1.) * .72);
         vec3 gt = texture2D(uGTex, vW.xz * uGScale).rgb;
-        flatC *= mix(vec3(1.), gt * 2., uGTexOn * (1. - smoothstep(60., 140., length(vW.xz - uCenter))));   // 地面貼圖：越遠越淡，避免遠處出現重複的格紋
+        flatC *= mix(vec3(1.), gt * 2., uGTexOn * (1. - smoothstep(56., 128., dist)));
+        // 非軸向雨後積水鏡面反光（模擬邁阿密熱帶陣雨後的濕潤街面）
+        vec2 wp = mat2(.78, -.62, .62, .78) * vW.xz;
+        float puddle = smoothstep(.32, .84, .5 + .5 * sin(wp.x * .26 + sin(wp.y * .19)) * cos(wp.y * .28));
+        float fres = pow(1. - clamp(V.y, 0., 1.), 2.4);
+        vec3 metroGlow = mix(vec3(.18, .44, .58), vec3(.52, .24, .52), smoothstep(14., 42., dist));
+        flatC += metroGlow * (.09 + fres * .30 * puddle) * (.32 + uNight * .68) * (1. - smoothstep(52., 120., dist));
+        // 園區核心暖金都會光暈回彈＋積水高光
+        flatC += vec3(.28, .22, .14) * exp(-dist * .062) * (.18 + uNight * .38 + puddle * .16);
         c = flatC;
         }
         gl_FragColor = vec4(c, 1.);
@@ -361,7 +433,7 @@ async function main() {
     prepared[k] = n;
   }
 
-  const solidMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0 });
+  const solidMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.64, metalness: 0.04 });
   solidMat.userData.shared = true;
   const glowMat = new THREE.MeshStandardMaterial({ color: '#fff3d6', emissive: '#ffc777', emissiveIntensity: 0, roughness: 0.6 });
   glowMat.userData.shared = true;
@@ -500,98 +572,113 @@ async function main() {
     return { put, build };
   }
 
-  // ---------- 建物造型：白色膠囊建物＋青綠玻璃燈帶（單位空間：底面 ±0.5，正面朝 +z；回傳高度） ----------
-  // 每支 API 依名稱固定挑一種，讓同一支 API 每次都長一樣
-  const SHELL = '#e3e8ea', SHELL2 = '#d3dade', TRIM = '#2c3440', METAL = '#8c96a3';
+  // ---------- 浮島次世代未來感建築：珍珠白鈦金屬外殼＋深藍反光玻璃幕牆＋雙色霓虹燈帶 ----------
+  const SHELL = '#e6ecf2', SHELL2 = '#cfd8e3', TRIM = '#1e2836', METAL = '#7d8fa3', WIN_GL = '#21445e';
   const ARCH = [
-    // 0 橫向膠囊屋
+    // 0 現代懸挑膠囊館
     (P, B) => {
-      P(B, 'rbox', [0, 0.05, 0], [0.96, 0.1, 0.78], 0, TRIM);
-      P(B, 'rbox', [0, 0.36, 0], [0.9, 0.56, 0.72], 0, SHELL);
-      P(B, 'rbox', [0, 0.67, 0], [0.74, 0.1, 0.58], 0, SHELL2);
-      P(B, 'box', [0, 0.38, 0.362], [0.7, 0.13, 0.02], 0, '', 'teal');           // 前方燈帶
-      for (const s of [-1, 1]) P(B, 'box', [s * 0.452, 0.38, 0], [0.02, 0.13, 0.5], 0, '', 'teal');
-      P(B, 'box', [0.28, 0.2, 0.364], [0.16, 0.26, 0.02], 0, TRIM);             // 門
-      P(B, 'cyl', [-0.22, 0.76, -0.1], [0.14, 0.08, 0.14], 0, METAL);            // 風扇座
-      return 0.78;
+      P(B, 'rbox', [0, 0.055, 0], [0.98, 0.11, 0.8], 0, TRIM);
+      P(B, 'rbox', [0, 0.37, 0], [0.9, 0.56, 0.72], 0, SHELL);
+      P(B, 'rbox', [0, 0.68, 0], [0.78, 0.1, 0.62], 0, SHELL2);
+      P(B, 'box', [0, 0.39, 0.362], [0.74, 0.18, 0.02], 0, WIN_GL);
+      P(B, 'box', [0, 0.47, 0.368], [0.74, 0.04, 0.02], 0, '', 'teal');
+      for (const s of [-1, 1]) P(B, 'box', [s * 0.452, 0.38, 0], [0.02, 0.14, 0.54], 0, '', 'teal');
+      P(B, 'box', [0.28, 0.2, 0.366], [0.16, 0.26, 0.02], 0, TRIM);
+      P(B, 'box', [0, 0.745, 0], [0.58, 0.03, 0.42], 0, '#274464');             // 屋頂太陽能板
+      P(B, 'cyl', [-0.24, 0.79, -0.12], [0.14, 0.08, 0.14], 0, METAL);
+      return 0.82;
     },
-    // 1 圓頂艙
+    // 1 濱海玻璃天文穹頂艙
     (P, B) => {
-      P(B, 'cyl', [0, 0.05, 0], [0.92, 0.1, 0.92], 0, TRIM);
-      P(B, 'cyl', [0, 0.27, 0], [0.84, 0.36, 0.84], 0, SHELL);
-      P(B, 'torus', [0, 0.36, 0], [1.04, 1.04, 0.9], 0, '', 'teal');            // 環形燈帶
-      P(B, 'dome', [0, 0.45, 0], [0.8, 0.62, 0.8], 0, SHELL2);
-      P(B, 'cyl', [0, 0.78, 0], [0.12, 0.06, 0.12], 0, METAL);
-      P(B, 'box', [0, 0.2, 0.42], [0.18, 0.24, 0.02], 0, TRIM);
-      return 0.84;
+      P(B, 'cyl', [0, 0.055, 0], [0.94, 0.11, 0.94], 0, TRIM);
+      P(B, 'cyl', [0, 0.28, 0], [0.85, 0.36, 0.85], 0, SHELL);
+      P(B, 'torus', [0, 0.37, 0], [1.05, 1.05, 0.9], 0, '', 'teal');
+      P(B, 'dome', [0, 0.46, 0], [0.82, 0.64, 0.82], 0, WIN_GL);
+      P(B, 'torus', [0, 0.48, 0], [0.92, 0.92, 0.65], 0, METAL);
+      P(B, 'cyl', [0, 0.82, 0], [0.13, 0.07, 0.13], 0, METAL);
+      P(B, 'box', [0, 0.2, 0.425], [0.18, 0.24, 0.02], 0, TRIM);
+      return 0.88;
     },
-    // 2 雙層模組
+    // 2 雙層露台科技別墅
     (P, B) => {
-      P(B, 'rbox', [0, 0.05, 0], [0.94, 0.1, 0.74], 0, TRIM);
+      P(B, 'rbox', [0, 0.055, 0], [0.96, 0.11, 0.76], 0, TRIM);
       P(B, 'rbox', [0, 0.3, 0], [0.88, 0.42, 0.68], 0, SHELL);
-      P(B, 'rbox', [-0.12, 0.66, -0.04], [0.58, 0.34, 0.52], 0, SHELL2);
-      P(B, 'box', [0, 0.32, 0.342], [0.72, 0.1, 0.02], 0, '', 'teal');
-      P(B, 'box', [-0.12, 0.68, 0.222], [0.42, 0.09, 0.02], 0, '', 'teal');
-      P(B, 'rbox', [0.3, 0.55, 0.1], [0.18, 0.08, 0.18], 0, METAL);
-      return 0.86;
+      P(B, 'rbox', [-0.12, 0.67, -0.04], [0.6, 0.34, 0.54], 0, SHELL2);
+      P(B, 'box', [0, 0.32, 0.343], [0.74, 0.14, 0.02], 0, WIN_GL);
+      P(B, 'box', [0, 0.39, 0.348], [0.74, 0.035, 0.02], 0, '', 'teal');
+      P(B, 'box', [-0.12, 0.68, 0.232], [0.46, 0.12, 0.02], 0, '', 'amber');
+      P(B, 'rbox', [0.3, 0.55, 0.1], [0.2, 0.08, 0.2], 0, METAL);
+      return 0.88;
     },
-    // 3 機房塔
+    // 3 未來摩天監控塔
     (P, B) => {
-      P(B, 'rbox', [0, 0.05, 0], [0.8, 0.1, 0.8], 0, TRIM);
-      P(B, 'rbox', [0, 0.52, 0], [0.62, 0.94, 0.62], 0, SHELL);
-      for (let i = 0; i < 3; i++) P(B, 'box', [0, 0.26 + i * 0.26, 0.312], [0.46, 0.06, 0.02], 0, '', 'teal');
-      P(B, 'rbox', [0, 1.02, 0], [0.5, 0.08, 0.5], 0, SHELL2);
-      P(B, 'cyl', [0.16, 1.14, 0.12], [0.02, 0.2, 0.02], 0, TRIM);              // 天線
-      return 1.08;
+      P(B, 'rbox', [0, 0.055, 0], [0.82, 0.11, 0.82], 0, TRIM);
+      P(B, 'rbox', [0, 0.54, 0], [0.64, 0.96, 0.64], 0, SHELL);
+      for (let i = 0; i < 3; i++) {
+        P(B, 'box', [0, 0.26 + i * 0.26, 0.322], [0.5, 0.1, 0.02], 0, WIN_GL);
+        P(B, 'box', [0, 0.305 + i * 0.26, 0.326], [0.5, 0.03, 0.02], 0, '', i === 2 ? 'amber' : 'teal');
+      }
+      P(B, 'rbox', [0, 1.04, 0], [0.54, 0.08, 0.54], 0, TRIM);
+      P(B, 'cyl', [0.16, 1.18, 0.12], [0.022, 0.24, 0.022], 0, METAL);
+      return 1.12;
     }
   ];
 
-  // 島中央的「系統核心」：圓台＋發光玻璃柱
+  // 島中央的「系統核心」：深色金屬基台＋雙環青光反應爐玻璃柱
   function buildHQ(P, B) {
-    P(B, 'cyl', [0, 0.06, 0], [1.15, 0.12, 1.15], 0, TRIM);
-    P(B, 'cyl', [0, 0.28, 0], [1.0, 0.34, 1.0], 0, SHELL);
-    P(B, 'torus', [0, 0.36, 0], [1.22, 1.22, 0.8], 0, '', 'teal');
-    P(B, 'cyl', [0, 0.55, 0], [0.78, 0.2, 0.78], 0, SHELL2);
-    P(B, 'cyl', [0, 0.92, 0], [0.34, 0.56, 0.34], 0, '#2b4652');               // 深色玻璃柱
-    P(B, 'cyl', [0, 0.92, 0], [0.1, 0.5, 0.1], 0, '', 'teal');               // 發光核心
-    P(B, 'cyl', [0, 1.22, 0], [0.42, 0.06, 0.42], 0, METAL);
-    for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + Math.PI / 4; P(B, 'box', [Math.cos(a) * 0.2, 0.92, Math.sin(a) * 0.2], [0.03, 0.56, 0.03], a, METAL); }
-    P(B, 'box', [0, 0.22, 0.5], [0.24, 0.26, 0.02], 0, TRIM);
+    P(B, 'cyl', [0, 0.06, 0], [1.18, 0.12, 1.18], 0, TRIM);
+    P(B, 'cyl', [0, 0.28, 0], [1.02, 0.34, 1.02], 0, SHELL);
+    P(B, 'torus', [0, 0.36, 0], [1.24, 1.24, 0.8], 0, '', 'teal');
+    P(B, 'cyl', [0, 0.56, 0], [0.8, 0.2, 0.8], 0, SHELL2);
+    P(B, 'cyl', [0, 0.94, 0], [0.36, 0.58, 0.36], 0, '#183448');
+    P(B, 'cyl', [0, 0.94, 0], [0.12, 0.54, 0.12], 0, '', 'teal');
+    P(B, 'torus', [0, 0.94, 0], [0.46, 0.46, 0.55], 0, '', 'amber');
+    P(B, 'cyl', [0, 1.25, 0], [0.44, 0.06, 0.44], 0, TRIM);
+    for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + Math.PI / 4; P(B, 'box', [Math.cos(a) * 0.21, 0.94, Math.sin(a) * 0.21], [0.032, 0.58, 0.032], a, METAL); }
+    P(B, 'box', [0, 0.22, 0.51], [0.24, 0.26, 0.02], 0, TRIM);
   }
 
-  // ---------- 地面貼圖（磚紋／斑點／條紋） ----------
+  // ---------- 高解析地面貼圖（512×512 邏輯 256 座標，兼顧場景包相容性與近景銳利度） ----------
   function groundTexture(kind, base, rnd) {
-    const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+    const cv = document.createElement('canvas'); cv.width = cv.height = 512;
     const g = cv.getContext('2d');
+    g.scale(2, 2);
     g.fillStyle = base; g.fillRect(0, 0, 256, 256);
-    if (typeof kind === 'function') {       // 場景包自己畫（木地板、磁磚、柏油…），在 256×256 的畫布上
+    if (typeof kind === 'function') {       // 場景包自己畫（木地板、磁磚、柏油…），以 256×256 邏輯座標繪製在 512×512 畫布上
       kind(g, rnd, base);
     } else if (kind === 0) {
-      g.strokeStyle = 'rgba(120,90,60,.13)'; g.lineWidth = 3;
+      g.strokeStyle = 'rgba(110,85,60,.16)'; g.lineWidth = 2.2;
       for (let y = 0; y < 256; y += 32) {
         g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke();
-        for (let x = (y / 32) % 2 ? 32 : 0; x < 256; x += 64) { g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + 32); g.stroke(); }
+        for (let x = (y / 32) % 2 ? 32 : 0; x < 256; x += 64) {
+          g.fillStyle = `rgba(255,250,242,${0.03 + rnd() * 0.06})`;
+          g.fillRect(x + 2, y + 2, 60, 28);
+          g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + 32); g.stroke();
+        }
       }
     } else if (kind === 1) {
-      for (let i = 0; i < 260; i++) {
-        g.fillStyle = `rgba(${rnd() < .5 ? '110,140,80' : '150,120,90'},${0.08 + rnd() * 0.12})`;
-        g.beginPath(); g.arc(rnd() * 256, rnd() * 256, 2 + rnd() * 6, 0, Math.PI * 2); g.fill();
+      for (let i = 0; i < 320; i++) {
+        g.fillStyle = `rgba(${rnd() < .5 ? '110,145,84' : '155,124,94'},${0.08 + rnd() * 0.12})`;
+        g.beginPath(); g.arc(rnd() * 256, rnd() * 256, 1.5 + rnd() * 5.5, 0, Math.PI * 2); g.fill();
       }
-    } else if (kind === 3) { // 草地：細碎的草叢與花點
-      for (let i = 0; i < 900; i++) {
-        const l = 30 + rnd() * 25;
-        g.fillStyle = `hsla(${95 + rnd() * 30},${35 + rnd() * 25}%,${l}%,${0.25 + rnd() * 0.35})`;
-        g.fillRect(rnd() * 256, rnd() * 256, 2 + rnd() * 3, 4 + rnd() * 6);
+    } else if (kind === 3) { // 草地：多層次細草葉＋微光野花
+      for (let i = 0; i < 1200; i++) {
+        const l = 32 + rnd() * 26;
+        g.fillStyle = `hsla(${96 + rnd() * 28},${38 + rnd() * 26}%,${l}%,${0.22 + rnd() * 0.34})`;
+        g.fillRect(rnd() * 256, rnd() * 256, 1.5 + rnd() * 2.5, 3.5 + rnd() * 5.5);
       }
-      for (let i = 0; i < 40; i++) {
-        g.fillStyle = ['rgba(255,240,245,.8)', 'rgba(255,220,120,.7)', 'rgba(250,180,200,.75)'][i % 3];
-        g.beginPath(); g.arc(rnd() * 256, rnd() * 256, 1.5 + rnd() * 1.5, 0, Math.PI * 2); g.fill();
+      for (let i = 0; i < 52; i++) {
+        const fx = rnd() * 256, fy = rnd() * 256, fr = 1.2 + rnd() * 1.4;
+        g.fillStyle = ['rgba(255,244,248,.86)', 'rgba(255,226,130,.78)', 'rgba(252,188,208,.82)', 'rgba(196,236,255,.78)'][i % 4];
+        g.beginPath(); g.arc(fx, fy, fr, 0, Math.PI * 2); g.fill();
       }
-    } else if (kind === 4) { // 石板廣場
-      g.strokeStyle = 'rgba(70,70,80,.22)'; g.lineWidth = 2;
+    } else if (kind === 4) { // 石板廣場：帶斜角高光與微色差
+      g.strokeStyle = 'rgba(65,70,82,.24)'; g.lineWidth = 1.6;
       for (let y = 0; y < 256; y += 28) for (let x = (y / 28) % 2 ? -18 : 0; x < 256; x += 36) {
-        g.fillStyle = `rgba(${200 + rnd() * 30},${195 + rnd() * 25},${185 + rnd() * 20},.35)`;
+        g.fillStyle = `rgba(${198 + rnd() * 34},${194 + rnd() * 28},${186 + rnd() * 22},.38)`;
         g.fillRect(x + 1, y + 1, 34, 26); g.strokeRect(x + 1, y + 1, 34, 26);
+        g.fillStyle = 'rgba(255,255,255,.12)';
+        g.fillRect(x + 2, y + 2, 32, 2.5);
       }
     } else {
       g.fillStyle = 'rgba(255,255,255,.18)';
@@ -660,10 +747,9 @@ async function main() {
   const pickables = [];
   let selected = null;           // { type: 'island'|'api'|'crew'|'server'|'hub'|'agent', sys, id }
   let agentsMeta = {};           // 最近一次的 AI 員工資料（web/agents.js）
-  let showPackets = true;
-  const packetSummary=document.createElement('strong');
-  packetSummary.className='packet-summary';
-  wrap.querySelector('.isl-legend').append(packetSummary);
+  const statusSummary = document.createElement('strong');
+  statusSummary.className = 'status-summary';
+  wrap.querySelector('.isl-legend').append(statusSummary);
 
   const axialToWorld = (q, r) => SHAPE.type === 'rect'
     ? new THREE.Vector3(q * 2 * SHAPE.hx * SHAPE.sp, 0, r * 2 * SHAPE.hz * SHAPE.sp)
@@ -1508,27 +1594,13 @@ async function main() {
     }
     pickables.push(...life.pickables);
 
-    // 資料封包（發光小方塊）：沿步道繞行，或沿光軌往返
-    const packetCount = islands.size * 4 + links.length * 3;
-    const packetMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
-    const packets = new THREE.InstancedMesh(G[(SCN && SCN.packet && SCN.packet.geo) || 'box'], packetMat, Math.max(1, packetCount));
-    packets.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    const pk = [];
-    const rndP = mulberry32(4242);
-    islands.forEach(isl => { for (let k = 0; k < 4; k++) pk.push({ kind: 'ring', isl, t: rndP(), speed: 0.035 + rndP() * 0.03, dir: rndP() < 0.5 ? 1 : -1 }); });
-    links.forEach(L => { for (let k = 0; k < 3; k++) pk.push({ kind: 'link', L, t: rndP() * 2, speed: 0.12 + rndP() * 0.08 }); });
-    packets.visible=showPackets; packets.frustumCulled=false;
-
-    packets.count = pk.length;
-    group.add(packets);
-
     scene.add(group);
     const bounds = new THREE.Box3().setFromPoints(centers.map(c=>c.clone().sub(center)));
     bounds.expandByVector(new THREE.Vector3(SHAPE.hx || R,0,SHAPE.hz || R));
     bounds.min.y = TOP - .65; bounds.max.y = TOP + 2.2;
-    window.addSceneGarden(THREE,group,bounds,water.position.y,mulberry32(137),sceneId);
+    const gardenAnim = window.addSceneGarden(THREE,group,bounds,water.position.y,mulberry32(137),sceneId);
     const arcade = window.buildArcadeCenter({T:THREE,CSS2DObject,group,pickables,bounds,top:TOP,sceneId,enter:id=>games.enterRoom(id)});
-    city = { group, islands, center, radius, packets, pk, links, hub, bounds, arcade };
+    city = { group, islands, center, radius, links, hub, bounds, arcade, gardenAnim };
     life.setHub(hub.group, group);          // AI 員工從能量站出發，飛到對應的系統島
     terrain.setHole(radius + 0.8);
     tuneEnv(group);
@@ -1559,7 +1631,7 @@ async function main() {
       for (const m of ms) {
         if (!m.isMeshStandardMaterial || tunedMats.has(m)) continue;
         tunedMats.add(m);
-        m.envMapIntensity = m.map && o.isSkinnedMesh ? 0.55 : 0.3;
+        m.envMapIntensity = m.map && o.isSkinnedMesh ? 0.68 : 0.42;
       }
     });
   }
@@ -1570,7 +1642,7 @@ async function main() {
     if (!city) return;
     const counts={green:0,yellow:0,red:0,unknown:0};
     for(const api of list) counts[Object.hasOwn(counts,api.level)?api.level:'unknown']++;
-    packetSummary.textContent=list.length+' API · 正常 '+counts.green+' · 注意 '+counts.yellow+' · 異常 '+counts.red+' · 待查 '+counts.unknown;
+    statusSummary.textContent = list.length + ' API · 正常 ' + counts.green + ' · 注意 ' + counts.yellow + ' · 異常 ' + counts.red + ' · 待查 ' + counts.unknown;
     const byId = new Map(list.map(m => [m.id, m]));
     for (const [sys, isl] of city.islands) {
       const apis = list.filter(m => sysOf(m) === sys);
@@ -1683,7 +1755,7 @@ async function main() {
     const rows = life.agentsListHtml(sys);
     const hooks = agentsMeta.hooks;
     const tip = sys !== undefined ? '' : !rows
-      ? `<div class="said">目前沒有 AI 在工作。開一個 Claude Code 或 Codex 對話，就會有 AI 員工從能量站出發。${hooks && !hooks.installed ? '<br>想看到 Claude Code 即時在改檔案、等你批准：系統匣右鍵 →「Claude Code 即時事件：安裝…」。' : ''}</div>`
+      ? `<div class="said">目前沒有 AI 在工作。開一個 Claude Code、Codex 或 AGY 對話，就會有 AI 員工從能量站出發。${hooks && !(hooks.installed && hooks.codex?.installed && hooks.agy?.installed) ? '<br>想即時看到改檔案與「等你批准」通知：系統匣右鍵 →「AI 員工即時事件（Hooks）」。' : ''}</div>`
       : '';
     if (!rows && sys !== undefined) return '';
     return `<div style="font-size:12px;color:#7a6a61;margin:12px 0 6px">🤖 AI 員工${rows ? `（${life.agentCount()} 位）` : ''}</div>${rows}${tip}`;
@@ -1712,63 +1784,103 @@ async function main() {
         <span>檢查間隔</span><b>${m.intervalSec || '—'} 秒</b>
         <span>上次檢查</span><b>${m.last ? new Date(m.last.t).toLocaleTimeString() : '—'}</b>
       </div>
-      ${m.last && !m.last.ok ? `<div class="err">最近一次：${esc(m.last.err)}</div>` : ''}`;
+      ${m.last && !m.last.ok ? `<div class="err">最近一次：${esc(m.last.err)}</div>` : ''}
+      <button type="button" class="api-recheck" data-check-api="${esc(m.id)}" style="margin-top:10px;width:100%">🔄 立即重測此 API</button>`;
   }
 
   // 保留表單節點，避免監控輪詢重繪時遺失已選答案。
   const forms = new Map();
+  const dismissedDecisions = new Set();
   function questionForm(agent) {
     const decision = agent.decision;
     if (forms.has(decision.id)) return forms.get(decision.id);
     const form = document.createElement('form');
-    forms.set(decision.id,form);
-    form.className='robot-form';
-    const add=(parent,tag,text)=>{
-      const el=document.createElement(tag);
-      if(text)el.textContent=text;
-      parent.append(el);return el;
+    forms.set(decision.id, form);
+    form.className = 'robot-form' + (decision.kind === 'approve' ? ' is-approve' : '');
+    const add = (parent, tag, text) => {
+      const el = document.createElement(tag);
+      if (text) el.textContent = text;
+      parent.append(el); return el;
     };
-    add(form,'strong',agentsMeta.demo?'示範題 · 不會傳送':'回覆這位機器人');
-    const rows=decision.questions.map((q,i)=>{
-      const group=add(form,'fieldset');
-      add(group,'legend',q.question+(q.multiSelect?'（可複選）':''));
-      return q.options.map((o,j)=>{
-        const label=add(group,'label');
-        const input=add(label,'input');
-        input.type=q.multiSelect?'checkbox':'radio'; input.name='q'+i;input.value=j;
-        const span=add(label,'span',o.label);
-        if(o.description)add(span,'small',o.description);
+    const head = add(form, 'div'); head.className = 'rf-head';
+    const ttl = add(head, 'strong', agentsMeta.demo ? '示範題 · 不會傳送' : (decision.kind === 'approve' ? '🛡️ 權限／審核決策' : '🙋 AI 提問決策'));
+    ttl.className = 'rf-title';
+    const cd = add(head, 'span'); cd.className = 'rf-cd';
+    if (decision.until) {
+      const paintCd = () => {
+        const sec = Math.max(0, Math.ceil((decision.until - Date.now()) / 1000));
+        cd.textContent = sec > 0 ? `剩 ${sec} 秒` : '即將交回 CLI';
+        cd.classList.toggle('urg', sec > 0 && sec <= 20);
+      };
+      paintCd();
+      const iv = setInterval(() => {
+        if (!forms.has(decision.id)) { clearInterval(iv); return; }
+        paintCd();
+      }, 1000);
+    }
+    const rows = decision.questions.map((q, i) => {
+      const group = add(form, 'fieldset');
+      add(group, 'legend', q.question + (q.multiSelect ? '（可複選）' : ''));
+      return q.options.map((o, j) => {
+        const label = add(group, 'label');
+        label.className = 'rf-opt';
+        const input = add(label, 'input');
+        input.type = q.multiSelect ? 'checkbox' : 'radio'; input.name = 'q' + i; input.value = j;
+        const span = add(label, 'span', o.label);
+        if (o.description) add(span, 'small', o.description);
         return input;
       });
     });
-    const msg=add(form,'div');msg.setAttribute('role','status');
-    const send=add(form,'button','送出回答');
-    const defer=add(form,'button','回原視窗回答');defer.type='button';defer.hidden=!!agentsMeta.demo;
-    let busy=false;
-    async function submit(skip) {
-      if(busy)return;
-      const picks=skip?null:rows.map(row=>row.filter(x=>x.checked).map(x=>+x.value));
-      if(picks?.some(row=>!row.length)){msg.textContent='請先回答每一題。';return;}
-      busy=true;msg.textContent='傳送中…';
-      const lock=on=>form.querySelectorAll('input,button').forEach(el=>el.disabled=on);
+    let noteInp = null;
+    if (decision.questions.some(q => q.allowCustom) || decision.kind === 'approve' || decision.questions.length === 1) {
+      noteInp = add(form, 'input');
+      noteInp.type = 'text';
+      noteInp.className = 'rf-note';
+      noteInp.maxLength = 500;
+      noteInp.placeholder = decision.kind === 'approve' ? '選填：輸入補充指示或拒絕原因…' : '選填：自訂回覆或補充說明（留空則依上方選項送出）';
+      noteInp.addEventListener('keydown', e => e.stopPropagation());
+    }
+    const msg = add(form, 'div'); msg.setAttribute('role', 'status'); msg.className = 'rf-msg';
+    const acts = add(form, 'div'); acts.className = 'rf-acts';
+    let busy = false;
+    async function submit(skip, forcedPicks = null) {
+      if (busy) return;
+      const note = noteInp ? noteInp.value.trim() : '';
+      const picks = skip ? null : (forcedPicks || rows.map(row => row.filter(x => x.checked).map(x => +x.value)));
+      const singleCustomOk = !skip && picks && picks.length === 1 && !picks[0].length && !!note && !!decision.questions[0]?.allowCustom;
+      if (picks && !singleCustomOk && picks.some(row => !row.length)) { msg.textContent = '請先選擇一個選項（或輸入自訂回覆）。'; return; }
+      busy = true; msg.textContent = '傳送中…';
+      const lock = on => form.querySelectorAll('input,button').forEach(el => el.disabled = on);
       lock(true);
-      if(agentsMeta.demo){
-        msg.textContent='示範完成，未傳送到 AI（2 秒後可重新測試）。';
-        setTimeout(()=>{busy=false;lock(false);msg.textContent='';},2000);
+      if (agentsMeta.demo) {
+        msg.textContent = '示範完成，未傳送到 AI（2 秒後可重新測試）。';
+        setTimeout(() => { busy = false; lock(false); msg.textContent = ''; }, 2000);
         return;
       }
       try {
-        const r=await fetch('/api/agent-answer',{method:'POST',
-          headers:{'content-type':'application/json','x-widget-action':'answer'},
-          body:JSON.stringify({agent:agent.id,id:decision.id,picks})});
-        if(r.status===409){msg.textContent='題目已失效或已回答，請查看原視窗。';return;}
-        if(!r.ok)throw Error();
-        msg.textContent=skip?'已交回原視窗。':'回答已交給本機轉接器。';
-        setTimeout(()=>window.dispatchEvent(new Event('robot-refresh')),1400);
-      }catch{busy=false;lock(false);msg.textContent='傳送失敗，請重試或回原視窗確認。';}
+        const body = note ? { agent: agent.id, id: decision.id, picks, note } : { agent: agent.id, id: decision.id, picks };
+        const r = await fetch('/api/agent-answer', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-widget-action': 'answer' },
+          body: JSON.stringify(body)
+        });
+        if (r.status === 409) { msg.textContent = '題目已逾時或已回覆，請查看原 CLI 視窗。'; return; }
+        if (!r.ok) throw Error();
+        msg.textContent = skip ? '已交回原 CLI 視窗。' : '✓ 已送出，AI 繼續執行中…';
+        setTimeout(() => window.dispatchEvent(new Event('robot-refresh')), 600);
+      } catch { busy = false; lock(false); msg.textContent = '傳送失敗，請重試或切回 CLI 確認。'; }
     }
-    form.onsubmit=e=>{e.preventDefault();submit(false);};
-    defer.onclick=()=>submit(true);
+    if (decision.kind === 'approve' && decision.questions.length === 1 && decision.questions[0].options.length === 2) {
+      const okBtn = add(acts, 'button', '✅ 允許執行'); okBtn.type = 'button'; okBtn.className = 'rf-allow';
+      const noBtn = add(acts, 'button', '❌ 拒絕'); noBtn.type = 'button'; noBtn.className = 'rf-deny';
+      okBtn.onclick = () => submit(false, [[0]]);
+      noBtn.onclick = () => submit(false, [[1]]);
+    } else {
+      const send = add(acts, 'button', '送出決定'); send.className = 'rf-send';
+    }
+    const defer = add(acts, 'button', '交回 CLI'); defer.type = 'button'; defer.className = 'rf-defer'; defer.hidden = !!agentsMeta.demo;
+    form.onsubmit = e => { e.preventDefault(); submit(false); };
+    defer.onclick = () => submit(true);
     return form;
   }
   function refreshSelectionUI() {
@@ -1800,6 +1912,7 @@ async function main() {
     if(agent?.decision)card.querySelector('h3').after(questionForm(agent));
     card.hidden = false;
     card.scrollTop = scrollTop;
+    if (typeof renderDecisionDock === 'function') renderDecisionDock();
   }
 
   function doRename() {
@@ -1813,13 +1926,49 @@ async function main() {
   card.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('input[data-rename]')) doRename(); e.stopPropagation(); });
   card.addEventListener('change', e => { if (e.target.matches && e.target.matches('input[data-proj-color]')) life.setProjectColor(e.target.dataset.projColor, e.target.value); });
   card.addEventListener('click', e => {
-    const t = e.target.closest('[data-act],[data-gender],[data-role],[data-api],[data-sys],[data-agent],[data-open-agent]');
+    const t = e.target.closest('[data-act],[data-gender],[data-role],[data-api],[data-sys],[data-agent],[data-open-agent],[data-filter-agent-proj],[data-check-api]');
     if (!t) return;
     if (t.dataset.act === 'close') return deselect();
-    if (t.dataset.openAgent) {          // 在檔案總管開啟這位 AI 員工的專案資料夾（路徑只在桌面程式裡，這裡只送工作階段代號）
-      fetch('/api/agent-open?id=' + encodeURIComponent(t.dataset.openAgent), { method: 'POST', headers: { 'x-widget-action': 'open-agent' } })
-        .then(r => r.json()).then(r => { if (!r.ok) t.textContent = '⚠ ' + (r.error || '開不了'); })
-        .catch(() => { t.textContent = '⚠ 需要桌面版在執行'; });
+    if (t.dataset.filterAgentProj !== undefined) {
+      life.setProjectFilter && life.setProjectFilter(t.dataset.filterAgentProj);
+      refreshSelectionUI();
+      dirty = true;
+      return;
+    }
+    if (t.dataset.checkApi) {
+      if (t.disabled) return;
+      t.disabled = true; t.textContent = '檢查中…';
+      fetch('/api/monitor-check?id=' + encodeURIComponent(t.dataset.checkApi), { method: 'POST', headers: { 'x-widget-action': 'monitor-check' } })
+        .then(r => r.json()).then(r => {
+          if (r && r.ok && Array.isArray(r.list)) {
+            window.dispatchEvent(new CustomEvent('sse-monitors', { detail: r.list }));
+            t.textContent = r.result?.ok ? `✓ 正常（${r.result.ms} ms）` : `⚠ ${r.result?.err || '仍異常'}`;
+          } else t.textContent = '⚠ 桌面版未連線';
+        })
+        .catch(() => { t.textContent = '⚠ 需要桌面版在執行'; })
+        .finally(() => { setTimeout(() => { t.disabled = false; refreshSelectionUI(); }, 1500); });
+      return;
+    }
+    if (t.dataset.openAgent) {          // 在檔案總管／VS Code／終端機開啟這位 AI 員工的專案資料夾（路徑只在桌面程式裡，這裡只送工作階段代號）
+      if (t.disabled || t.hasAttribute('disabled') || t.dataset.opening === '1') return;
+      const target = encodeURIComponent(t.dataset.openTarget || 'explorer');
+      const orig = t.dataset.origLabel || t.textContent;
+      t.dataset.origLabel = orig;
+      t.dataset.opening = '1';
+      t.textContent = '開啟中…';
+      fetch('/api/agent-open?id=' + encodeURIComponent(t.dataset.openAgent) + '&target=' + target, { method: 'POST', headers: { 'x-widget-action': 'open-agent' } })
+        .then(r => r.json())
+        .then(r => {
+          if (!r || !r.ok) t.textContent = '⚠ ' + (r?.error || '開不了');
+          else if (r.mode === 'focused') t.textContent = '✓ 已切回視窗';
+          else if (r.mode === 'resumed') t.textContent = '✓ 已續接對話';
+          else t.textContent = r.editor && r.editor !== 'VS Code' ? `✓ 已開 ${r.editor}` : '✓ 已開啟';
+        })
+        .catch(() => { t.textContent = '⚠ 請重開桌面版能量站'; })
+        .finally(() => {
+          delete t.dataset.opening;
+          setTimeout(() => { if (t.isConnected) t.textContent = orig; }, 2200);
+        });
       return;
     }
     if (t.dataset.agent) return select({ type: 'agent', id: t.dataset.agent });
@@ -2063,10 +2212,10 @@ async function main() {
       waterU.uShallow.value.copy(lerpHex(A[9], B[9], t));
       waterU.uDeep.value.copy(waterU.uShallow.value).multiplyScalar(0.72);
     }
-    glowMat.emissiveIntensity = night * 3.2;
-    tealMat.emissiveIntensity = 0.4 + night * 1.15;
-    for (const gm of Object.values(glowMats)) gm.emissiveIntensity = 0.5 + night * 1.5;
-    nightSprites.forEach(n => { n.o.material.opacity = n.base * (n.day + (1 - n.day) * night); });
+    glowMat.emissiveIntensity = night * 1.85;
+    tealMat.emissiveIntensity = 0.35 + night * 0.72;
+    for (const gm of Object.values(glowMats)) gm.emissiveIntensity = 0.36 + night * 0.82;
+    nightSprites.forEach(n => { n.o.material.opacity = n.base * 0.65 * (n.day + (1 - n.day) * night); });
     linkMats.forEach(m => { m.uniforms.uNight.value = night; });
     cloudMat.color.set('#ffffff').lerp(hz, 0.25 + night * 0.4);
     // 太陽方位（量化到 10 分鐘）
@@ -2078,6 +2227,10 @@ async function main() {
     sun.position.copy(dir).multiplyScalar(40);
     sun.target.position.set(0, 0, 0);
     skyU.uSunDir.value.copy(dir);
+    waterU.uSunDir.value.copy(dir);
+    waterU.uSunCol.value.copy(sun.color);
+    fill.intensity = 0.34 + night * 0.38;
+    warmFill.intensity = 0.28 + (1 - night) * 0.18 + night * 0.24;
 
     dirty = true;
   }
@@ -2135,14 +2288,8 @@ async function main() {
         scene.add(backdrop);
       } catch (e) { console.warn('[場景] 背景失敗，略過：', e); backdrop = null; }
     }
-    pkScale = (SCN && SCN.packet && SCN.packet.scale) || [0.075, 0.075, 0.075];
     life.setScene(SCN, H);
-    minutes=taipeiMinute();
-    const btn=wrap.querySelector('[data-act="packets"]');
-    const item=({office:'文件',island:'晶片',market:'票券',airport:'行李',cafe:'咖啡',park:'彩球'})[sceneId];
-    btn.title=item+'代表系統狀態，青色正常、黃色警告、紅色異常、灰色未監控';
-
-    btn.firstElementChild.textContent=({office:'📄',island:'💠',market:'🎟️',airport:'🧳',cafe:'☕',park:'🎈'})[sceneId];
+    minutes = taipeiMinute();
 
     // 介面文字
     const brand = SCN && SCN.brand || DEFAULT_BRAND;
@@ -2208,27 +2355,8 @@ async function main() {
       if (perfOn) drawPerf();
       dirty = true;
     }
-    if (act === 'packets') { showPackets = !showPackets; b.classList.toggle('on', showPackets); if (city) city.packets.visible = showPackets; dirty = true; }
-      if (act === 'packets') { packetSummary.hidden=!showPackets; b.setAttribute('aria-pressed',String(showPackets)); }
     if (act === 'sound') { openDirectory(); directory.querySelector('select').focus(); }
   });
-  // 雷雨音效開關（記在 localStorage；瀏覽器要求先有點擊才能出聲，所以點一下頁面就解鎖）
-  function refreshSoundBtn() {
-    const sb = wrap.querySelector('button[data-act="sound"]');
-    if (!sb || !weatherAudio) return;
-    const m = weatherAudio.isMuted();
-    const toggle = directory.querySelector('.rain-toggle') || document.createElement('button');
-    toggle.className = 'rain-toggle';
-    toggle.style.marginTop = '12px';
-    toggle.textContent = m ? '🌧 雷雨音效已關閉' : '🌧 雷雨音效已開啟';
-    toggle.setAttribute('aria-pressed',String(!m));
-    toggle.onclick = () => { weatherAudio.unlock(); weatherAudio.setMuted(!m); refreshSoundBtn(); };
-    directory.append(toggle);
-  }
-  refreshSoundBtn();
-  for (const ev of ['pointerdown', 'keydown']) wrap.addEventListener(ev, () => { if (weatherAudio) weatherAudio.unlock(); }, { passive: true });
-  // 視窗隱藏時瀏覽器不再跑動畫迴圈，所以暫停聲音要在這裡做（恢復由 tick 負責）
-  document.addEventListener('visibilitychange', () => { if (document.hidden && weatherAudio && !audioPaused) { weatherAudio.pause(); audioPaused = true; } });
 
   addEventListener('keydown', e => {
     if (!inView) return;
@@ -2304,9 +2432,9 @@ async function main() {
   // 這個場景每幀約 1300 次繪製呼叫（771 個靜態網格用了 347 個不同材質，無法合併，
   // 加上角色被材質拆成 9 個蒙皮網格）。要穩 60fps，最快的方式是關掉陰影與光暈。
   const PRESETS = {
-    fast:    { label: '流暢優先', shadow: false, bloom: false, crewCull: 28, prCap: isMobile ? 1.25 : 1 },
-    balance: { label: '平衡',     shadow: true,  bloom: false, crewCull: 46, prCap: 1.5 },
-    pretty:  { label: '畫質優先', shadow: true,  bloom: true,  crewCull: 68, prCap: 2 }
+    fast:    { label: '流暢優先', shadow: false, bloom: false, bloomStrength: 0,    crewCull: 28, prCap: isMobile ? 1.25 : 1 },
+    balance: { label: '平衡',     shadow: true,  bloom: !isMobile, bloomStrength: 0.22, crewCull: 52, prCap: 1.5 },
+    pretty:  { label: '畫質優先', shadow: true,  bloom: true,  bloomStrength: 0.30, crewCull: 72, prCap: 2 }
   };
   let presetName = (() => {
     // Respect saved settings. New desktop sessions start with shadows and adaptive resolution.
@@ -2320,7 +2448,10 @@ async function main() {
     try { localStorage.setItem('island-preset', name); } catch { /* 忽略 */ }
     renderer.shadowMap.enabled = p.shadow;
     scene.traverse(o => { if (o.isMesh && o.material) o.material.needsUpdate = true; });
-    if (composer && composer.passes[1]) composer.passes[1].enabled = p.bloom;
+    if (composer && composer.passes[1]) {
+      composer.passes[1].enabled = p.bloom;
+      if (p.bloomStrength) composer.passes[1].strength = p.bloomStrength;
+    }
     life.setCrewCull && life.setCrewCull(p.crewCull);
     PR_MIN = name === "pretty" && !isMobile ? 1.25 : 1;
     const target = Math.min(PR_MAX, p.prCap, name === 'pretty' ? 2 : name === 'balance' ? 1.25 : 1);
@@ -2412,7 +2543,7 @@ async function main() {
     const area = stage.getBoundingClientRect();
     const toBox = r => ({ left: r.left - area.left, right: r.right - area.left, top: r.top - area.top, bottom: r.bottom - area.top });
     const pillBoxes = pillRects.filter(({ r }) => r.width > 0 && r.height > 0).map(({ r }) => toBox(r));
-    const uiBoxes = [...stage.querySelectorAll('.local-time, .isl-zoom, .arcade-sign')]
+    const uiBoxes = [...stage.querySelectorAll('.local-time, .isl-zoom, .arcade-sign'), ...wrap.querySelectorAll('.isl-proj-bar:not([hidden]), .isl-decision-dock:not([hidden])')]
       .map(el => el.getBoundingClientRect())
       .filter(r => r.width > 0 && r.height > 0)
       .map(toBox);
@@ -2521,10 +2652,6 @@ async function main() {
   // ---------- 動畫迴圈 ----------
   const clock = new THREE.Clock();
   let time = 0, frame = 0, rafCount = 0;
-  const m4 = new THREE.Matrix4(), v3 = new THREE.Vector3(), q4 = new THREE.Quaternion(), s3 = new THREE.Vector3();
-  const pkColor = new THREE.Color();
-  const eulerTumble = new THREE.Euler(), eulerFlat = new THREE.Euler();   // 封包的旋轉（原本每顆每幀 new 一個）
-  let pkScale = [0.075, 0.075, 0.075];                                      // 封包大小（場景包可改）
 
   function scheduleScene() {
     if (!tickId && inView && !document.hidden && !gamesOpen &&
@@ -2545,10 +2672,8 @@ async function main() {
     }
     const dt = Math.min(clock.getDelta(), 0.08);
     if (!inView || document.hidden || gamesOpen || document.body.classList.contains('dashboard-simple') || document.body.classList.contains('no-animation')) {   // 玩遊戲時整個 3D 停住
-      if (weatherAudio && !audioPaused) { weatherAudio.pause(); audioPaused = true; }    // 畫面停住時，雷雨聲也停
       return;
     }
-    if (audioPaused) { audioPaused = false; if (weatherAudio) weatherAudio.resume(); }
     const moving = !reduceMotion.matches;
     if (moving) time += dt;
 
@@ -2576,31 +2701,37 @@ async function main() {
     // 拉遠時略為收斂成俯視才看得到周邊陸地，但保留比以前寬的範圍（遠處仍可到 60°）
     const wantMax = POLAR_MAX - THREE.MathUtils.degToRad(26) * THREE.MathUtils.smoothstep(camDist, 32, 170);
     if (Math.abs(controls.maxPolarAngle - wantMax) > 1e-4 && controls.minPolarAngle > 0.05) { controls.maxPolarAngle = wantMax; controls.update(); }
-    scene.fog.near = camDist + 18;
-    scene.fog.far = camDist + 190;
+    scene.fog.near = camDist + 14;
+    scene.fog.far = camDist + 128;
     sky.position.copy(camera.position);
     updateZoomUI(camDist);
 
     const currentMinute=taipeiMinute();
-    if(minutes!==currentMinute){minutes=currentMinute;applyTime()}
+    if(overrideMinute === null && minutes!==currentMinute){minutes=currentMinute;applyTime()}
 
     if (weather) {
       weatherTarget=window.guanduWeather || 'clear';
       weather.setLevel(weatherTarget,performance.now());
       weather.tick(dt, nightNow, controls.target);               // 減少動態時 dt 也要給，否則漸變永遠停在 0
       if (weather.active()) dirty = true;                       // 下雨、閃電、漸變中：每幀都要重畫
-      const outdoor = !(SCN && SCN.world && SCN.world.clouds === false);
+      const outdoor = !(SCN && SCN.world && SCN.world.indoor === true);
+      const rainy = window.IslandWeatherLogic?.isRainLevel
+        ? window.IslandWeatherLogic.isRainLevel(weather.level())
+        : ['drizzle', 'light', 'rain', 'heavy', 'storm', 'typhoon'].includes(weather.level());
       const wk = weather.level() + '|' + outdoor;
       if (wk !== weatherKey) {                                  // 天氣或室內外改變 → 通知居民（撐傘、走路）
         weatherKey = wk;
-        if (life.setWeather) life.setWeather({storm:['rain','storm'].includes(weather.level()),outdoor});
+        if (life.setWeather) life.setWeather({storm: rainy, outdoor});
       }
     }
     if (city) life.tick(dt, time, moving);
     if (city && moving) {
+      const windMul = weather && weather.windFactor ? weather.windFactor() : 1;
+      skyU.uTime.value = time;
       waterU.uTime.value = time;
       fireflyU.uTime.value = time;
-      clouds.children.forEach(c => { c.position.x += c.userData.speed * dt; if (c.position.x > 90) c.position.x = -90; });
+      if (city.gardenAnim && city.gardenAnim.tick) city.gardenAnim.tick(dt, time, nightNow);
+      clouds.children.forEach(c => { c.position.x += c.userData.speed * windMul * dt; if (c.position.x > 90) c.position.x = -90; });
       // 狀態燈動畫
       // 浮島輕輕上下漂浮
       const bob = !(SCN && SCN.world && SCN.world.noBob);      // 落地的場景（有基座）不要上下漂浮
@@ -2616,7 +2747,7 @@ async function main() {
       linkMats.forEach(m => { m.uniforms.uTime.value = time; });
       for (const isl of city.islands.values()) {
         isl.group.position.y = bob ? Math.sin(time * 0.55 + isl.phase) * 0.06 : 0;
-        isl.flag.rotation.y = time * 0.9 + isl.idx;
+        isl.flag.rotation.y += (0.9 * Math.min(4.2, windMul)) * dt;
         isl.flag.position.y = (isl.flag.userData.baseY ?? (TOP + 1.42)) + Math.sin(time * 1.6 + isl.idx) * 0.04;
         for (const a of isl.apis.values()) {
           const ph = time + a.phase;
@@ -2633,38 +2764,6 @@ async function main() {
           a.halo.scale.setScalar(hs);
         }
       }
-      dirty = true;
-    }
-    if(city && showPackets && (moving || dirty)){
-      const step=moving?dt:0;
-
-        city.pk.forEach((p, i) => {
-          let x, y, z, lv;
-          if (p.kind === 'ring') {
-            lv = p.isl.level;
-            p.t += step * p.speed * p.dir * (lv === 'red' ? 0.45 : 1);
-            const [hx, hz] = life.ringPoint(p.t);       // 沿步道繞行（六角形或矩形，座標已含半徑）
-            x = p.isl.pos.x + hx; z = p.isl.pos.z + hz; y = TOP + 0.56 + p.isl.group.position.y;
-          } else {
-            const L = p.L;
-            lv = L.isl.level;
-            p.t += step * p.speed * (lv === 'red' ? 0.5 : 1);
-            const u = Math.abs(((p.t % 2) + 2) % 2 - 1); // 來回
-            L.curve.getPointAt(u, v3);
-            x = v3.x; z = v3.z; y = v3.y + 0.04;
-          }
-          const isRed = lv === 'red';
-          const blink = isRed && Math.sin(time * 10 + i) > 0;
-          pkColor.set(isRed ? (blink ? '#ff5252' : '#ffd1d1') : lv === 'yellow' ? '#ffbf36' : lv === 'green' ? '#49ffdf' : '#abb6c8');
-          city.packets.setColorAt(i, pkColor);
-          const spin = SCN && SCN.packet && SCN.packet.spin === false;     // 杯子、行李不要翻滾
-          q4.setFromEuler(spin ? eulerFlat.set(0, time + i, 0) : eulerTumble.set(time * 1.5 + i, time + i, 0));
-          m4.compose(v3.set(x, y, z), q4, s3.set(pkScale[0], pkScale[1], pkScale[2]).multiplyScalar(3.15));
-          city.packets.setMatrixAt(i, m4);
-        });
-        city.packets.instanceMatrix.needsUpdate = true;
-        if (city.packets.instanceColor) city.packets.instanceColor.needsUpdate = true;
-
       dirty = true;
     }
 
@@ -2703,7 +2802,23 @@ async function main() {
   applyPreset(presetName);
   reduceMotion.addEventListener('change', () => { dirty = true; });
   life.onPick = u => select(u);
-  window.__islandDebug = { camera, controls, life, THREE, renderer, scene, setDirty: () => { dirty = true; } }; // 除錯用
+  let overrideMinute = null;
+  window.__islandDebug = {
+    camera, controls, life, THREE, renderer, scene,
+    setDirty: () => { dirty = true; },
+    setTime: m => { overrideMinute = m; if (m != null) { minutes = m; applyTime(); } },
+    setPreset: p => applyPreset(p)
+  }; // 除錯用
+  window.__islandActions = {
+    applyScene: id => applyScene(id),
+    getScene: () => sceneId,
+    scenes: () => SCENE_IDS.map(id => ({ id, name: SCENES[id]?.name || '浮島', icon: SCENES[id]?.icon || '🏝️' })),
+    select: s => select(s),
+    overview: () => overview(),
+    birdView: () => birdView(),
+    applyPreset: p => applyPreset(p),
+    filterProject: p => { if (life.setProjectFilter) { life.setProjectFilter(p); dirty = true; } }
+  };
 
   // ---------- 開始 ----------
   { let saved = 'office'; try { saved = new URLSearchParams(location.search).get('scene') || localStorage.getItem('island-scene') || 'office'; } catch { /* 忽略 */ } applyScene(saved, { rebuild: false }); }
@@ -2715,14 +2830,101 @@ async function main() {
   // ---------- AI 員工（web/agents.js 每 5 秒送一次） ----------
   const agentChip = document.createElement('button');
   agentChip.className = 'isl-agents';
-  agentChip.title = '正在工作的 Claude Code／Codex 對話（點一下看清單）';
+  agentChip.title = '正在工作的 Claude Code／Codex／AGY 對話（點一下看清單）';
   agentChip.addEventListener('click', e => { e.stopPropagation(); select({ type: 'hub' }); });
   wrap.appendChild(agentChip);
+  const projBar = document.createElement('div');
+  projBar.className = 'isl-proj-bar';
+  projBar.hidden = true;
+  let projCycleIdx = 0;
+  projBar.addEventListener('click', e => {
+    e.stopPropagation();
+    const b = e.target.closest('button[data-proj]');
+    if (!b || !life.setProjectFilter) return;
+    const p = b.dataset.proj;
+    const cur = life.getProjectFilter ? life.getProjectFilter() : '';
+    if (!p) { life.setProjectFilter(''); }
+    else if (cur !== p) { life.setProjectFilter(p); projCycleIdx = 0; }
+    else { projCycleIdx++; }
+    const nextCur = life.getProjectFilter ? life.getProjectFilter() : '';
+    if (nextCur && life.agentsByProject) {
+      const ids = life.agentsByProject(nextCur);
+      if (ids.length) select({ type: 'agent', id: ids[projCycleIdx % ids.length] });
+    } else if (selected && selected.type === 'agent') deselect();
+    renderProjBar();
+    dirty = true;
+  });
+  wrap.appendChild(projBar);
+  function renderProjBar() {
+    const list = Array.isArray(agentsMeta.agents) ? agentsMeta.agents : [];
+    const counts = new Map();
+    for (const a of list) if (a && a.project) counts.set(a.project, (counts.get(a.project) || 0) + 1);
+    if (counts.size < 2) {
+      projBar.hidden = true;
+      if (life.getProjectFilter && life.getProjectFilter() && !counts.has(life.getProjectFilter())) life.setProjectFilter('');
+      return;
+    }
+    const cur = life.getProjectFilter ? life.getProjectFilter() : '';
+    projBar.hidden = false;
+    projBar.innerHTML = `<button type="button" class="${!cur ? 'on' : ''}" data-proj="" title="顯示全部專案的 AI 員工">全部</button>`
+      + [...counts.entries()].map(([p, n]) => `<button type="button" class="${cur === p ? 'on' : ''}" data-proj="${esc(p)}" title="點擊聚焦「${esc(p)}」的 AI 員工（再點切換下一位）">${esc(p)} <b>${n}</b></button>`).join('');
+  }
+  const decisionDock = document.createElement('div');
+  decisionDock.className = 'isl-decision-dock';
+  decisionDock.id = 'islDecisionDock';
+  decisionDock.hidden = true;
+  decisionDock.addEventListener('click', e => {
+    e.stopPropagation();
+    const loc = e.target.closest('button[data-dock-focus]');
+    if (loc) { select({ type: 'agent', id: loc.dataset.dockFocus }); return; }
+    const cls = e.target.closest('button[data-dock-dismiss]');
+    if (cls) { dismissedDecisions.add(cls.dataset.dockDismiss); renderDecisionDock(); }
+  });
+  wrap.appendChild(decisionDock);
+  function renderDecisionDock() {
+    const list = Array.isArray(agentsMeta.agents) ? agentsMeta.agents : [];
+    // 非示範模式下，只要有 AI 機器人送出提問／權限決策，就直接在 3D 舞台彈出浮動回覆卡（若該機器人詳情卡已打開則免重複顯示）
+    const active = agentsMeta.demo ? [] : list.filter(a => a && a.decision && !dismissedDecisions.has(a.decision.id)
+      && !(selected && selected.type === 'agent' && selected.id === a.id && !card.hidden));
+    if (!active.length) { decisionDock.hidden = true; decisionDock.innerHTML = ''; return; }
+    const wantIds = active.map(a => a.decision.id).join(',');
+    if (decisionDock.dataset.ids === wantIds && !decisionDock.hidden) {
+      // 確認表單仍在浮動卡中（避免從詳情卡關閉後遺失掛載）
+      for (const a of active) {
+        const slot = decisionDock.querySelector(`[data-dock-slot="${CSS.escape(a.decision.id)}"]`);
+        const f = questionForm(a);
+        if (slot && f.parentElement !== slot) slot.appendChild(f);
+      }
+      return;
+    }
+    decisionDock.dataset.ids = wantIds;
+    decisionDock.hidden = false;
+    decisionDock.innerHTML = active.map(a => {
+      const srcLabel = ({ claude: 'Claude', codex: 'Codex', agy: 'AGY' })[a.source] || String(a.source || 'AI').toUpperCase();
+      return `<div class="dd-card">
+        <div class="dd-top">
+          <span class="dd-who"><b>${esc(srcLabel)}</b> · ${esc(a.project)}</span>
+          <span class="dd-btns">
+            <button type="button" data-dock-focus="${esc(a.id)}" title="將 3D 鏡頭對準這位 AI 機器人">📍 定位</button>
+            <button type="button" data-dock-dismiss="${esc(a.decision.id)}" title="暫時收合浮動卡片（點機器人仍可回答）">✕</button>
+          </span>
+        </div>
+        <div class="dd-slot" data-dock-slot="${esc(a.decision.id)}"></div>
+      </div>`;
+    }).join('');
+    for (const a of active) {
+      const slot = decisionDock.querySelector(`[data-dock-slot="${CSS.escape(a.decision.id)}"]`);
+      if (slot) slot.appendChild(questionForm(a));
+    }
+  }
   function applyAgents(d) {
     agentsMeta = d || {};
     const list = Array.isArray(agentsMeta.agents) ? agentsMeta.agents : [];
-    for(const id of forms.keys())if(!list.some(a=>a.decision?.id===id))forms.delete(id);
+    for (const id of forms.keys()) if (!list.some(a => a.decision?.id === id)) forms.delete(id);
+    for (const id of dismissedDecisions) if (!list.some(a => a.decision?.id === id)) dismissedDecisions.delete(id);
     life.setAgents(list);
+    if (life.getProjectFilter && life.getProjectFilter()) life.setProjectFilter(life.getProjectFilter());
+    renderProjBar();
     labelsDirty = true;
     const busy = list.filter(a => a.state !== 'idle').length, waiting = list.filter(a => a.state === 'waiting').length;
     agentChip.innerHTML = list.length
@@ -2730,12 +2932,32 @@ async function main() {
       : '目前沒有 AI 在工作';
     agentChip.classList.toggle('waiting', waiting > 0);
     if (selected && (selected.type === 'agent' || selected.type === 'hub' || selected.type === 'island')) refreshSelectionUI();
+    renderDecisionDock();
     dirty = true;
   }
   if (window.__agentsData) applyAgents(window.__agentsData);
   window.addEventListener('agents-data', e => applyAgents(e.detail));
   overview(true);
   camInit = true;
+  if (weather) {
+    const syncWeatherNow = (lv, instant = false) => {
+      if (!lv) return;
+      const now = performance.now();
+      weatherTarget = lv;
+      weather.setLevel(lv, instant ? 0 : now);
+      const rainy = window.IslandWeatherLogic?.isRainLevel
+        ? window.IslandWeatherLogic.isRainLevel(lv)
+        : ['drizzle', 'light', 'rain', 'heavy', 'storm', 'typhoon'].includes(lv);
+      if (instant || rainy) {
+        weather.setLevel(lv, (instant ? 0 : now) + 300);
+        weather.tick(instant ? 2.2 : 0.8, nightNow, controls.target);
+      }
+      dirty = true;
+      scheduleScene();
+    };
+    if (window.guanduWeather && window.guanduWeather !== 'clear') syncWeatherNow(window.guanduWeather, true);
+    window.addEventListener('guandu-weather', e => syncWeatherNow(e.detail, frame < 3));
+  }
   tick();
 }
 

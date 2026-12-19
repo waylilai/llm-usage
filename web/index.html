@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>LLM 能量站</title>
   <link rel="icon" href="station.svg">
   <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="dashboard.css">
@@ -55,6 +56,7 @@
         <p id="status">連線中…</p>
       </div>
     </div>
+    <button id="btnCmdK" class="cmdk-btn" type="button" title="全域快速搜尋與命令面板（Ctrl+K）"><span>⌘K</span>快速指令</button>
     <details class="preferences">
       <summary title="顯示與桌面設定" data-icon="settings"><span>偏好設定</span></summary>
       <div class="pref-menu">
@@ -63,6 +65,10 @@
         <label class="palette-label">介面配色<select id="pagePalette"></select></label>
         <button id="motionMode">關閉動畫</button>
         <hr>
+        <h2>即時事件 Hooks</h2>
+        <div id="prefHooks" class="pref-hooks">連線桌面版後可一鍵安裝</div>
+        <hr>
+        <button id="prefDetect" type="button" data-icon="search">一鍵偵測本機帳號</button>
         <button data-open="accounts" data-icon="users">管理帳號</button>
         <button data-open="monitors" data-icon="pulse">API 監控設定</button>
         <button data-open="settings" data-icon="bell">通知與備份</button>
@@ -89,9 +95,8 @@
         <button data-act="scene" title="選擇場景與音樂"><span>🏝️</span><strong>浮島</strong></button>
         <button data-act="overview" title="回到全景"><span>🗺️</span>全景</button>
         <button data-act="bird" title="從正上方看"><span>🛰️</span>鳥瞰</button>
-        <button data-act="packets" class="on" aria-pressed="true" title="顯示資料封包"><span>📦</span>封包</button>
         <button data-act="games" title="打開小遊戲（玩的時候島嶼會暫停，省效能）"><span>🎮</span>小遊戲</button>
-        <button data-act="sound" title="選擇配樂、音量與雷雨音效"><span>🎵</span>音樂</button>
+        <button data-act="sound" title="選擇配樂與音量"><span>🎵</span>音樂</button>
         <button data-act="next" title="下一首"><span>⏭</span>下一首</button>
         <button data-act="center" title="拉近遊樂中心"><span>🕹️</span>遊樂中心</button>
         <button data-act="preset" title="切換畫質：流暢優先 / 平衡 / 畫質優先"><span>🎚️</span><strong>平衡</strong></button>
@@ -163,7 +168,6 @@
   <script src="island/crew-model-f.js"></script>
   <script src="island/local.js"></script>
   <script src="island/weather.js"></script>
-  <script src="island/weather-audio.js"></script>
   <script src="island/crew.js"></script>
   <script src="island/garden.js"></script>
   <script src="island/arcade-art.js"></script>
@@ -183,6 +187,7 @@
   <script src="island/scenes/airport.js"></script>
   <script src="island/scenes/park.js"></script>
   <script src="dashboard.js"></script>
+  <script src="command-palette.js"></script>
   <script src="controls.js"></script>
 </body>
 </html>

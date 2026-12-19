@@ -3,6 +3,8 @@ process.env.TZ = 'Asia/Taipei';
 const assert = require('assert/strict'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http'), cp = require('child_process');
 const createAgents = require('./agents'), createTokenUsage = require('./token-usage'), hooks = require('./hooks-installer');
 const { jobFor, payloadFor } = require('./hooks/claude-hook');
+const codexHook = require('./hooks/codex-hook');
+const agyHook = require('./hooks/agy-hook');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'v142-'));
 let count = 0;
 const check = async (name, fn) => { await fn(); count++; console.log('✓', name); };
@@ -148,6 +150,94 @@ const read = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
     assert(!fs.existsSync(fresh));
   });
 
+  // ---------------- C：Codex & AGY 轉接器、安裝器與待審核通知 ----------------
+  await check('Codex 轉接器：PermissionRequest 進入等你批准、apply_patch 辨識類別、stdout 靜默', async () => {
+    const pWait = codexHook.payloadFor({ hook_event_name: 'PermissionRequest', session_id: 'cx1', cwd: 'C:\\w\\app', tool_name: 'Bash', tool_input: { command: 'rm -rf SECRET' } });
+    assert.deepEqual(pWait, { source: 'codex', session: 'cx1', cwd: 'C:\\w\\app', event: 'waiting' });
+    assert(!JSON.stringify(pWait).includes('SECRET'));
+    const pPatch = codexHook.payloadFor({ hook_event_name: 'PreToolUse', session_id: 'cx1', cwd: 'C:\\w\\app', tool_name: 'apply_patch', tool_input: { input: '*** Update File: src/app.ts\n@@' } });
+    assert.deepEqual(pPatch, { source: 'codex', session: 'cx1', cwd: 'C:\\w\\app', event: 'tool', tool: 'apply_patch', job: 'code' });
+
+    const got = [];
+    const srv = http.createServer((req, res) => { let b = ''; req.on('data', c => b += c); req.on('end', () => { got.push(JSON.parse(b)); res.end('{}'); }); });
+    await new Promise(r => srv.listen(0, '127.0.0.1', r));
+    const port = srv.address().port;
+    const r = await new Promise(resolve => {
+      const ch = cp.spawn(process.execPath, [path.join(__dirname, 'hooks', 'codex-hook.js')], { env: { ...process.env, LLM_ENERGY_PORT: String(port) } });
+      let out = ''; ch.stdout.on('data', d => out += d); ch.on('close', code => resolve({ code, out }));
+      ch.stdin.end(JSON.stringify({ hook_event_name: 'PermissionRequest', session_id: 'cx2', cwd: 'D:\\work\\demo' }));
+    });
+    srv.close();
+    assert.equal(r.code, 0); assert.equal(r.out, '');
+    assert.deepEqual(got[0], { source: 'codex', session: 'cx2', cwd: 'D:\\work\\demo', event: 'waiting' });
+  });
+
+  await check('AGY 轉接器：BypassSandbox／RequestFeedback／ask_question 觸發待審核與等待回答、stdout 嚴格輸出 {}', async () => {
+    const waitingCalls = [];
+    const ag = createAgents({ onWaiting: info => waitingCalls.push(info) });
+    const pBypass = agyHook.payloadFor({ hookEventName: 'PreToolUse', conversationId: 'ag1', cwd: 'C:\\w\\proj', toolCall: { name: 'run_command', args: { CommandLine: 'npm run test:ui', BypassSandbox: true } } });
+    assert.deepEqual(pBypass, { source: 'agy', session: 'ag1', cwd: 'C:\\w\\proj', event: 'waiting' });
+    ag.apply(pBypass);
+    assert.equal(ag.list()[0].state, 'waiting'); assert.equal(ag.list()[0].wait, 'approve');
+    ag.apply(agyHook.payloadFor({ hookEventName: 'PostToolUse', conversationId: 'ag1', cwd: 'C:\\w\\proj', toolCall: { name: 'run_command' } }));
+    assert.equal(ag.list()[0].state, 'thinking');
+
+    const pAsk = agyHook.payloadFor({ hookEventName: 'PreToolUse', conversationId: 'ag1', cwd: 'C:\\w\\proj', toolCall: { name: 'ask_question', args: {} } });
+    assert.equal(pAsk.event, 'tool'); assert.equal(pAsk.tool, 'ask_question');
+    ag.apply(pAsk);
+    assert.equal(ag.list()[0].state, 'waiting'); assert.equal(ag.list()[0].wait, 'answer');
+
+    const pPlan = agyHook.payloadFor({ hookEventName: 'PreToolUse', conversationId: 'ag2', workspacePaths: ['D:\\code\\site'], toolCall: { name: 'write_file', args: { ArtifactMetadata: { RequestFeedback: true } } } });
+    assert.deepEqual(pPlan, { source: 'agy', session: 'ag2', cwd: 'D:\\code\\site', event: 'waiting' });
+    ag.apply(pPlan);
+    assert.equal(waitingCalls.length, 3);
+    assert.equal(waitingCalls[0].source, 'agy');
+
+    const got = [];
+    const srv = http.createServer((req, res) => { let b = ''; req.on('data', c => b += c); req.on('end', () => { got.push(JSON.parse(b)); res.end('{}'); }); });
+    await new Promise(r => srv.listen(0, '127.0.0.1', r));
+    const port = srv.address().port;
+    const r = await new Promise(resolve => {
+      const ch = cp.spawn(process.execPath, [path.join(__dirname, 'hooks', 'agy-hook.js')], { env: { ...process.env, LLM_ENERGY_PORT: String(port) } });
+      let out = ''; ch.stdout.on('data', d => out += d); ch.on('close', code => resolve({ code, out }));
+      ch.stdin.end(JSON.stringify({ hookEventName: 'PreToolUse', conversationId: 'ag3', cwd: 'D:\\work\\demo', toolCall: { name: 'run_command', args: { CommandLine: 'git push', BypassSandbox: true } } }));
+    });
+    srv.close();
+    assert.equal(r.code, 0); assert.equal(r.out, '{}');
+    assert.deepEqual(got[0], { source: 'agy', session: 'ag3', cwd: 'D:\\work\\demo', event: 'waiting' });
+  });
+
+  await check('Codex 與 AGY 安裝／移除：保留使用者原有設定、符合各自 hooks.json 結構', () => {
+    const hookDir = path.join(root, 'hooks-multi');
+    // Codex
+    const cxFile = path.join(fs.mkdtempSync(path.join(root, 'codex-')), 'hooks.json');
+    const keepCx = { matcher: 'Bash', hooks: [{ type: 'command', command: 'my-codex-check.sh' }] };
+    fs.writeFileSync(cxFile, JSON.stringify({ hooks: { PreToolUse: [keepCx] } }));
+    const rc = hooks.installCodex({ settingsFile: cxFile, hookDir, node: '/usr/bin/node' });
+    assert(fs.existsSync(rc.backup));
+    assert.equal(hooks.codexStatus({ settingsFile: cxFile }).installed, true);
+    const cxData = JSON.parse(fs.readFileSync(cxFile, 'utf8'));
+    assert.deepEqual(cxData.hooks.PreToolUse[0], keepCx);
+    assert(cxData.hooks.PermissionRequest.some(g => JSON.stringify(g).includes(hooks.CODEX_MARK)));
+    assert.equal(hooks.removeCodex({ settingsFile: cxFile }).removed, hooks.CODEX_EVENTS.length);
+    assert.deepEqual(JSON.parse(fs.readFileSync(cxFile, 'utf8')), { hooks: { PreToolUse: [keepCx] } });
+
+    // AGY（頂層具名 hook；Flat vs Grouped 事件結構）
+    const agFile = path.join(fs.mkdtempSync(path.join(root, 'agy-')), 'hooks.json');
+    const keepAg = { PostToolUse: [{ matcher: 'run_command', hooks: [{ type: 'command', command: './lint.sh' }] }] };
+    fs.writeFileSync(agFile, JSON.stringify({ 'my-lint': keepAg }));
+    const ra = hooks.installAgy({ settingsFile: agFile, hookDir, node: '/usr/bin/node' });
+    assert(fs.existsSync(ra.backup));
+    assert.equal(hooks.agyStatus({ settingsFile: agFile }).installed, true);
+    const agData = JSON.parse(fs.readFileSync(agFile, 'utf8'));
+    assert.deepEqual(agData['my-lint'], keepAg);
+    assert.equal(agData[hooks.AGY_HOOK_KEY].PreToolUse[0].matcher, '*');
+    assert(Array.isArray(agData[hooks.AGY_HOOK_KEY].PreToolUse[0].hooks));
+    assert(agData[hooks.AGY_HOOK_KEY].Stop[0].command.includes(hooks.AGY_MARK));
+    assert.equal(hooks.removeAgy({ settingsFile: agFile }).removed, 1);
+    assert.deepEqual(JSON.parse(fs.readFileSync(agFile, 'utf8')), { 'my-lint': keepAg });
+  });
+
   // ---------------- D：本機 token 用量 ----------------
   const H = new Date('2026-12-10T09:30:00+08:00').getTime();
   const claudeDir = path.join(root, 'claude', 'projects', 'C--work-onecms'), codexDir = path.join(root, 'codex', '2026', '12', '10');
@@ -241,13 +331,13 @@ const read = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
     for (const f of ['agents.js', 'token-usage.js', 'hooks-installer.js', 'hooks/**']) assert(files.includes(f), f);
     assert.match(require('./package.json').version, /^1\.4[2-9]\.\d+$/);
   });
-  await check('島放大：地面用同一個 ISLE 倍率，居民、AI 員工、資料封包都走同一圈步道；機器人固定間距、滿了往內排', () => {
+  await check('島放大：地面用同一個 ISLE 倍率，居民與 AI 員工都走同一圈步道；機器人固定間距、滿了往內排', () => {
     const crew = read('web/island/crew.js'), island = read('web/island/island.js');
     const isle = Number((island.match(/const ISLE = ([\d.]+);/) || [])[1]);
     assert(isle >= 1 && isle <= 2, 'ISLE');
-    for (const re of [/const R = 2\.02 \* ISLE/, /const SPACING_DEFAULT = 3\.05 \* ISLE/, /const RING = 1\.72 \* ISLE/, /createIslandLife\(THREE, \{ CSS2DObject, TOP, ISLE,/, /life\.ringPoint\(p\.t\)/])
+    for (const re of [/const R = 2\.02 \* ISLE/, /const SPACING_DEFAULT = 3\.05 \* ISLE/, /const RING = 1\.72 \* ISLE/, /createIslandLife\(THREE, \{ CSS2DObject, TOP, ISLE,/])
       assert.match(island, re);
-    assert(!/\* 1\.72;/.test(island), '封包不可再用寫死的步道半徑');
+    assert(!/\* 1\.72;/.test(island), '不可再用寫死的步道半徑');
     for (const re of [/\{ CSS2DObject, TOP, ISLE = 1,/, /const RING = 1\.72 \* ISLE/, /\[0, 1\.3 \* ISLE\]/, /BOT_GAP/, /PER_LAP/, /dutyOff/])
       assert.match(crew, re);
     assert.match(read('web/island/island.css'), /\.isl-bot:hover small, \.isl-bot\.waiting small \{ display: block; \}/);

@@ -22,9 +22,11 @@
     $('#fUsageRefresh').value = s.usageRefreshSec || 60;
     $('#thresholdPreview').textContent = '畫面與通知共用門檻：注意 ≤ ' + s.thresholds[0] + '%，危險 ≤ ' + s.thresholds[s.thresholds.length - 1] + '%';
     $('#fPredict').checked = s.predict;
+    if ($('#fUseBeforeReset')) $('#fUseBeforeReset').checked = s.useBeforeReset !== false;
     $('#fQuietOn').checked = s.quiet.on; $('#fQuietFrom').value = s.quiet.from; $('#fQuietTo').value = s.quiet.to;
     $('#fTeamsOn').checked = s.teams.on; $('#fTeamsUsage').checked = s.teams.usage;
     $('#fTeamsApi').checked = s.teams.api; $('#fTeamsDaily').checked = s.teams.daily;
+    if ($('#fTeamsFormat')) $('#fTeamsFormat').value = s.teams.format || 'auto';
     $('#fTeamsTemp').checked = !!s.teams.temporary;
     $('#fTeamsUrl').value = '';
     $('#urlState').textContent = s.teams.urlSet ? '已設定' : '尚未設定';
@@ -38,10 +40,11 @@
 
   function collect() {
     const url = $('#fTeamsUrl').value.trim();
-    const teams = { temporary: $('#fTeamsTemp').checked, on: $('#fTeamsOn').checked, usage: $('#fTeamsUsage').checked, api: $('#fTeamsApi').checked, daily: $('#fTeamsDaily').checked };
+    const teams = { temporary: $('#fTeamsTemp').checked, on: $('#fTeamsOn').checked, usage: $('#fTeamsUsage').checked, api: $('#fTeamsApi').checked, daily: $('#fTeamsDaily').checked, format: $('#fTeamsFormat') ? $('#fTeamsFormat').value : 'auto' };
     if (url) teams.url = url; else if (clearUrl) teams.url = '';
     return {
       usageRefreshSec: $('#fUsageRefresh').value, thresholds: $('#fThresholds').value, predict: $('#fPredict').checked,
+      useBeforeReset: $('#fUseBeforeReset') ? $('#fUseBeforeReset').checked : true,
       quiet: { on: $('#fQuietOn').checked, from: $('#fQuietFrom').value, to: $('#fQuietTo').value },
       teams,
       daily: { on: $('#fDailyOn').checked, time: $('#fDailyTime').value },
@@ -92,9 +95,32 @@
     if (r.ok) say('已匯出到 ' + r.file); else if (r.error) say('匯出失敗：' + r.error, 'bad');
   };
 
+  async function loadHooksUI() {
+    const box = $('#settingsHooks');
+    if (!box || !A.hooks) return;
+    try {
+      const hs = await A.hooks();
+      if (!hs) return;
+      const items = [['claude', 'Claude Code', hs.claude || hs], ['codex', 'Codex', hs.codex], ['agy', 'AGY', hs.agy]];
+      box.innerHTML = items.map(([k, name, st]) => {
+        const on = !!(st && st.installed), part = !!(st && st.partial);
+        return `<button type="button" class="${on ? 'ghost' : 'primary'}" data-hook-btn="${k}">${on ? '🟢' : part ? '🟡' : '⚪'} ${esc(name)}：${on ? '已安裝（點擊移除）' : part ? '部分（點擊移除）' : '一鍵安裝 Hooks'}</button>`;
+      }).join('');
+      box.querySelectorAll('[data-hook-btn]').forEach(b => b.onclick = async () => {
+        b.disabled = true;
+        try {
+          const r = await A.toggleHook(b.dataset.hookBtn);
+          say(r && r.ok ? r.message : ('Hooks 操作失敗：' + (r && r.error || '')), r && r.ok ? '' : 'bad');
+        } catch (err) { say('Hooks 操作失敗：' + err.message, 'bad'); }
+        await loadHooksUI();
+      });
+    } catch { /* 測試環境無 hooks IPC 時略過 */ }
+  }
+
   window.addEventListener('config-imported',e=>fill(e.detail));
   $('#btnSave').disabled=true;
   A.get().then(s=>{fill(s);$('#btnSave').disabled=false;}).catch(e=>say('無法載入設定：'+e.message,'bad'));
+  loadHooksUI();
   loadEvents().catch(() => {});
   setInterval(() => { if (!document.hidden) loadEvents().catch(() => {}); }, 30e3);
 })();

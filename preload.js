@@ -38,6 +38,8 @@ contextBridge.exposeInMainWorld('accountsAPI', {
   logout: id => ipcRenderer.invoke('accounts:logout', id),
   diagnose: id => ipcRenderer.invoke('accounts:diagnose', id),
   openDiagFolder: () => ipcRenderer.invoke('accounts:openDiagFolder'),
+  detect: () => ipcRenderer.invoke('accounts:detect'),
+  addDetected: types => ipcRenderer.invoke('accounts:addDetected', types),
   onFocus: cb => ipcRenderer.on('focus-account', (_, id) => cb(id))
 });
 
@@ -49,6 +51,7 @@ contextBridge.exposeInMainWorld('monitorsAPI', {
   toggle: id => ipcRenderer.invoke('monitors:toggle', id),
   move: (id, dir) => ipcRenderer.invoke('monitors:move', id, dir),
   checkNow: id => ipcRenderer.invoke('monitors:checkNow', id),
+  importBatch: list => ipcRenderer.invoke('monitors:importBatch', list),
   test: m => ipcRenderer.invoke('monitors:test', m),
   onFocus: cb => ipcRenderer.on('focus-monitor', (_, id) => cb(id))
 });
@@ -63,5 +66,7 @@ contextBridge.exposeInMainWorld('settingsAPI', {
   acknowledge: id => ipcRenderer.invoke('settings:ack', id),
   exportConfig: () => ipcRenderer.invoke('config:export'),
   previewImport: () => ipcRenderer.invoke('config:preview'),
-  importConfig: token => ipcRenderer.invoke('config:import', token)
+  importConfig: token => ipcRenderer.invoke('config:import', token),
+  hooks: () => ipcRenderer.invoke('settings:hooks'),
+  toggleHook: target => ipcRenderer.invoke('settings:toggleHook', target)
 });

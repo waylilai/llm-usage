@@ -356,55 +356,61 @@
       P(null, 'box', [x, TOP + 0.0112, z + 0.8], [3.1, 0.002, 2.1], 0, '#e8d9b8');
       P(null, 'box', [x, TOP + 0.0128, z + 0.8], [3.04, 0.002, 2.04], 0, RUG);
       for (let q = -8; q <= 8; q++) for (const e of [-1, 1]) P(null, 'box', [x + q * 0.205, TOP + 0.0085, z + 0.8 + e * 1.3], [0.012, 0.002, 0.07], 0, '#e8d9b8');   // 流蘇
-    }    // ② 外牆：後牆、左牆（高 0.9、有窗）；前緣、右緣只有低欄杆
-    const WALL = '#f3e4cc', GLASS = '#8ec9ec', t = 0.12, WH = 1.35, wy = TOP + WH / 2;
+    }    // ② 外牆：現代深色陽極鋁框玻璃帷幕＋暖木格柵牆腰＋香檳金簷口線條（告別平白塑膠牆！）
+    const WALL = '#dcd6cc', TRIM_D = '#263244', GLASS = '#5fa9d6', t = 0.13, WH = 1.38, wy = TOP + WH / 2;
     const bz = minZ - 0.15, lx = minX - 0.15;
     P(null, 'box', [cx - 0.15, wy, bz], [W + 2 * BX, WH, t], 0, WALL);
     P(null, 'box', [lx, wy, cz - 0.15], [t, WH, D + 2 * BX], 0, WALL);
-    P(null, 'box', [cx - 0.15, TOP + WH + 0.02, bz], [W + 2 * BX + 0.04, 0.04, t + 0.04], 0, WHITE);
-    P(null, 'box', [cx - 0.15, TOP + 0.24, bz + 0.067], [W + 2 * BX, 0.48, 0.014], 0, '#8a5f36');                 // 護牆板（深木色）
-    P(null, 'box', [lx + 0.067, TOP + 0.24, cz - 0.15], [0.014, 0.48, D + 2 * BX], 0, '#8a5f36');
-    P(null, 'box', [cx - 0.15, TOP + 0.49, bz + 0.07], [W + 2 * BX, 0.02, 0.018], 0, '#d9b98a');
-    P(null, 'box', [lx + 0.07, TOP + 0.49, cz - 0.15], [0.018, 0.02, D + 2 * BX], 0, '#d9b98a');                  // 牆頂
-    P(null, 'box', [lx, TOP + WH + 0.02, cz - 0.15], [t + 0.04, 0.04, D + 2 * BX + 0.04], 0, WHITE);
-    P(null, 'box', [cx - 0.15, TOP + 0.05, bz + 0.065], [W + 2 * BX, 0.1, 0.012], 0, '#d9cdb8');                 // 踢腳板
-    P(null, 'box', [lx + 0.065, TOP + 0.05, cz - 0.15], [0.012, 0.1, D + 2 * BX], 0, '#d9cdb8');
-    const win = (x, z, alongX, k) => {                                                                          // 一扇窗：白框＋藍玻璃＋夜晚亮燈
-      const sx = alongX ? 1 : 0, ww = 0.9, wh = 0.5, fy = TOP + 0.86;
-      P(null, 'box', [x, fy, z], alongX ? [ww + 0.08, wh + 0.08, 0.014] : [0.014, wh + 0.08, ww + 0.08], 0, WHITE);
-      P(null, 'box', [x + (alongX ? 0 : 0.004), fy, z + (alongX ? 0.004 : 0)], alongX ? [ww, wh, 0.016] : [0.016, wh, ww], 0, GLASS);
-      P(null, 'box', [x + (alongX ? 0 : 0.012), fy + 0.2, z + (alongX ? 0.012 : 0)], alongX ? [ww - 0.1, 0.04, 0.01] : [0.01, 0.04, ww - 0.1], 0, '', k % 3 ? 'cyan' : 'yellow');
-      P(null, 'box', [x + (alongX ? 0 : 0.006), fy, z + (alongX ? 0.006 : 0)], alongX ? [0.03, wh, 0.016] : [0.016, wh, 0.03], 0, WHITE);   // 窗櫺
+    P(null, 'box', [cx - 0.15, TOP + WH + 0.03, bz], [W + 2 * BX + 0.06, 0.06, t + 0.06], 0, TRIM_D);              // 深色金屬女兒牆壓頂
+    P(null, 'box', [cx - 0.15, TOP + WH + 0.065, bz], [W + 2 * BX + 0.04, 0.018, t + 0.02], 0, '', 'cyan');       // 頂緣纖細建築燈線
+    P(null, 'box', [cx - 0.15, TOP + 0.24, bz + 0.07], [W + 2 * BX, 0.48, 0.016], 0, '#6e4a2b');                  // 胡桃木護牆板
+    P(null, 'box', [lx + 0.07, TOP + 0.24, cz - 0.15], [0.016, 0.48, D + 2 * BX], 0, '#6e4a2b');
+    P(null, 'box', [cx - 0.15, TOP + 0.49, bz + 0.074], [W + 2 * BX, 0.022, 0.02], 0, '#c8a46e');                 // 香檳金腰線
+    P(null, 'box', [lx + 0.074, TOP + 0.49, cz - 0.15], [0.02, 0.022, D + 2 * BX], 0, '#c8a46e');
+    P(null, 'box', [lx, TOP + WH + 0.03, cz - 0.15], [t + 0.06, 0.06, D + 2 * BX + 0.06], 0, TRIM_D);
+    P(null, 'box', [lx, TOP + WH + 0.065, cz - 0.15], [t + 0.02, 0.018, D + 2 * BX + 0.04], 0, '', 'cyan');
+    P(null, 'box', [cx - 0.15, TOP + 0.05, bz + 0.068], [W + 2 * BX, 0.1, 0.014], 0, TRIM_D);                     // 現代深色踢腳板
+    P(null, 'box', [lx + 0.068, TOP + 0.05, cz - 0.15], [0.014, 0.1, D + 2 * BX], 0, TRIM_D);
+    // 外牆立面現代結構立柱（增強建築立體深度）
+    for (let x = minX; x <= maxX + 0.05; x += 2.6) P(null, 'box', [x, wy, bz - 0.07], [0.16, WH + 0.06, 0.1], 0, TRIM_D);
+    for (let z = minZ; z <= maxZ + 0.05; z += 2.6) P(null, 'box', [lx - 0.07, wy, z], [0.1, WH + 0.06, 0.16], 0, TRIM_D);
+    const win = (x, z, alongX, k) => {                                                                            // 落地鋁框景觀玻璃窗＋暖光間接燈槽
+      const ww = 0.96, wh = 0.56, fy = TOP + 0.88;
+      P(null, 'box', [x, fy, z], alongX ? [ww + 0.09, wh + 0.09, 0.02] : [0.02, wh + 0.09, ww + 0.09], 0, TRIM_D);
+      P(null, 'box', [x + (alongX ? 0 : 0.005), fy, z + (alongX ? 0.005 : 0)], alongX ? [ww, wh, 0.018] : [0.018, wh, ww], 0, GLASS);
+      P(null, 'box', [x + (alongX ? 0 : 0.012), fy + 0.22, z + (alongX ? 0.012 : 0)], alongX ? [ww - 0.08, 0.04, 0.012] : [0.012, 0.04, ww - 0.08], 0, '', k % 3 ? 'cyan' : 'amber');
+      P(null, 'box', [x + (alongX ? 0 : 0.008), fy, z + (alongX ? 0.008 : 0)], alongX ? [0.032, wh, 0.02] : [0.02, wh, 0.032], 0, TRIM_D);
     };
-    const sconce = (x, z, alongX) => {                                                                          // 壁燈：小燈罩＋暖光（夜晚會亮）
-      P(null, 'box', [x, TOP + 0.98, z], alongX ? [0.07, 0.16, 0.05] : [0.05, 0.16, 0.07], 0, '#c9a24a');
-      P(null, 'box', [x + (alongX ? 0 : 0.03), TOP + 1.07, z + (alongX ? 0.03 : 0)], alongX ? [0.05, 0.05, 0.02] : [0.02, 0.05, 0.05], 0, '', 'amber');
+    const sconce = (x, z, alongX) => {                                                                            // 現代上下洗牆建築壁燈
+      P(null, 'box', [x, TOP + 0.98, z], alongX ? [0.07, 0.18, 0.055] : [0.055, 0.18, 0.07], 0, '#c9a24a');
+      P(null, 'box', [x + (alongX ? 0 : 0.03), TOP + 1.08, z + (alongX ? 0.03 : 0)], alongX ? [0.055, 0.05, 0.025] : [0.025, 0.05, 0.055], 0, '', 'amber');
+      P(null, 'box', [x + (alongX ? 0 : 0.03), TOP + 0.88, z + (alongX ? 0.03 : 0)], alongX ? [0.055, 0.04, 0.025] : [0.025, 0.04, 0.055], 0, '', 'amber');
     };
     let k = 0;
     for (let x = minX + 0.55; x < maxX - 0.3; x += 1.4) { win(x, bz + t / 2 + 0.006, true, k++); sconce(x + 0.7, bz + t / 2 + 0.03, true); }
     for (let z = minZ + 0.55; z < maxZ - 0.3; z += 1.4) { win(lx + t / 2 + 0.006, z, false, k++); sconce(lx + t / 2 + 0.03, z + 0.7, false); }
-    const rail = (x, z, sx, sz) => {                                                                            // 低欄杆：白矮牆＋細玻璃
-      P(null, 'box', [x, TOP + 0.05, z], [sx, 0.1, sz], 0, WHITE);
-      P(null, 'box', [x, TOP + 0.13, z], [sx > sz ? sx : 0.012, 0.06, sx > sz ? 0.012 : sz], 0, '#9fd0ea');
+    const rail = (x, z, sx, sz) => {                                                                              // 現代深色金屬框玻璃欄杆
+      P(null, 'box', [x, TOP + 0.055, z], [sx, 0.11, sz], 0, TRIM_D);
+      P(null, 'box', [x, TOP + 0.14, z], [sx > sz ? sx : 0.016, 0.07, sx > sz ? 0.016 : sz], 0, '#74b8dc');
     };
-    const fz = maxZ + 0.15, rx = maxX + 0.15, gapD = 0.95;                                                      // 前欄杆（中間留大門）
+    const fz = maxZ + 0.15, rx = maxX + 0.15, gapD = 0.95;
     const lenL = (-gapD) - (minX - BX), lenR = (maxX + BX) - gapD;
-    rail((minX - BX - gapD) / 2, fz, lenL, 0.07); rail((maxX + BX + gapD) / 2, fz, lenR, 0.07);
-    rail(rx, cz + 0.15, 0.07, D + 2 * BX);                                                                      // 右欄杆
-    // ④ 大廳入口：玻璃大門＋雨遮＋台階
+    rail((minX - BX - gapD) / 2, fz, lenL, 0.075); rail((maxX + BX + gapD) / 2, fz, lenR, 0.075);
+    rail(rx, cz + 0.15, 0.075, D + 2 * BX);
+    // ④ 大廳入口：深色金屬門框＋懸挑玻璃雨遮＋香檳金洗牆燈條＋雙階花崗岩台階
     for (const s of [-1, 1]) {
-      P(null, 'box', [s * gapD, TOP + 0.42, fz], [0.08, 0.84, 0.09], 0, WHITE);                                 // 門框
-      P(null, 'box', [s * 0.46, TOP + 0.4, fz], [0.84, 0.74, 0.02], 0, '#a8d8f0');                              // 玻璃門
-      P(null, 'box', [s * 0.46, TOP + 0.4, fz + 0.012], [0.03, 0.74, 0.02], 0, WHITE);
-      P(null, 'box', [s * gapD, TOP + 0.5, fz + 0.62], [0.05, 1.0, 0.05], 0, WHITE);                            // 雨遮立柱
+      P(null, 'box', [s * gapD, TOP + 0.44, fz], [0.09, 0.88, 0.1], 0, TRIM_D);
+      P(null, 'box', [s * 0.46, TOP + 0.41, fz], [0.84, 0.76, 0.022], 0, '#7cc0e6');
+      P(null, 'box', [s * 0.46, TOP + 0.41, fz + 0.014], [0.032, 0.76, 0.022], 0, TRIM_D);
+      P(null, 'box', [s * gapD, TOP + 0.52, fz + 0.64], [0.06, 1.04, 0.06], 0, TRIM_D);
     }
-    P(null, 'box', [0, TOP + 0.86, fz], [2.0, 0.08, 0.1], 0, WHITE);
-    P(null, 'box', [0, TOP + 0.84, fz + 0.01], [1.7, 0.06, 0.02], 0, '', 'cyan');                               // 門楣發光條
-    P(null, 'box', [0, TOP + 1.02, fz + 0.32], [2.3, 0.06, 0.86], 0, NAVY);                                     // 雨遮
-    P(null, 'box', [0, TOP + 0.995, fz + 0.75], [2.3, 0.02, 0.04], 0, '', 'cyan');
-    P(null, 'box', [0, TOP - 0.3, maxZ + BX + 0.17], [2.0, 0.3, 0.34], 0, '#e4dfd4');                            // 台階（兩階）
-    P(null, 'box', [0, TOP - 0.385, maxZ + BX + 0.5], [2.0, 0.14, 0.32], 0, '#d6d0c4');
-    P(null, 'box', [0, TOP - 0.0085, fz + 0.2], [1.9, 0.003, 0.4], 0, '#c9a77a');                               // 門口踏墊
+    P(null, 'box', [0, TOP + 0.88, fz], [2.04, 0.09, 0.11], 0, TRIM_D);
+    P(null, 'box', [0, TOP + 0.85, fz + 0.012], [1.74, 0.055, 0.02], 0, '', 'cyan');
+    P(null, 'box', [0, TOP + 1.04, fz + 0.34], [2.42, 0.07, 0.92], 0, '#1a2638');
+    P(null, 'box', [0, TOP + 1.01, fz + 0.80], [2.42, 0.026, 0.04], 0, '', 'amber');
+    P(null, 'box', [0, TOP - 0.3, maxZ + BX + 0.17], [2.15, 0.3, 0.36], 0, '#cbd2da');
+    P(null, 'box', [0, TOP - 0.385, maxZ + BX + 0.52], [2.15, 0.14, 0.34], 0, '#b8c1cc');
+    P(null, 'box', [0, TOP - 0.0085, fz + 0.2], [1.95, 0.004, 0.42], 0, '#364458');
     // ③ 空格子：休息區（圓毯、沙發、圓桌、盆栽、飲水機）
     for (const c of ctx.emptyCells) {
       const x = c.x, z = c.z;
@@ -430,27 +436,28 @@
     }
   };
 
-  // ---------- 城市外圍：樹林＋遠處玻璃帷幕大樓（離建築遠一點） ----------
+  // ---------- 城市外圍：遠景都會公園林帶＋深藍玻璃帷幕遠樓 ----------
   const backdrop = (P, rnd, H) => {
     const { THREE } = H, M = (x, y, z, rot, s) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
       new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rot, 0)), new THREE.Vector3(...s));
-    for (let i = 0; i < 36; i++) {                                                                              // 樹林
-      const a = i / 36 * Math.PI * 2 + rnd() * 0.15, r = 30 + rnd() * 16, x = Math.cos(a) * r, z = Math.sin(a) * r, s = 1.4 + rnd() * 0.9;
-      P(null, 'cyl', [x, 0.9 * s - 0.5, z], [0.45 * s, 1.8 * s, 0.45 * s], 0, '#6e5442');
-      for (let l = 0; l < 3; l++) P(null, 'ico', [x + (rnd() - 0.5) * 1.2 * s, (2.0 + l * 0.5) * s - 0.5, z + (rnd() - 0.5) * 1.2 * s], [2.4 * s, 2 * s, 2.4 * s], rnd() * 3, ['#4f8a46', '#5f9a4f', '#3f7a45'][l % 3]);
+    for (let i = 0; i < 28; i++) {                                                                              // 比例克制的遠處公園林帶（不遮擋摩天樓群）
+      const a = i / 28 * Math.PI * 2 + rnd() * 0.15, r = 46 + rnd() * 14, x = Math.cos(a) * r, z = Math.sin(a) * r, s = 0.72 + rnd() * 0.45;
+      P(null, 'cyl', [x, 0.7 * s - 0.5, z], [0.24 * s, 1.4 * s, 0.24 * s], 0, '#5a4236');
+      for (let l = 0; l < 3; l++) P(null, 'ico', [x + (rnd() - 0.5) * 0.75 * s, (1.45 + l * 0.36) * s - 0.5, z + (rnd() - 0.5) * 0.75 * s], [1.35 * s, 1.12 * s, 1.35 * s], rnd() * 3, ['#2d6658', '#3c7a62', '#23524a'][l % 3]);
     }
-    const N = 30, GL = ['#6f93b5', '#5a7fa6', '#86a6c4', '#4c6a8f', '#9db8cc'], WIN = ['amber', 'amber', 'white', 'cyan', 'yellow'];
+    const N = 30, GL = ['#273b56', '#21334d', '#2e4462', '#1d2d44', '#334b6b'], WIN = ['amber', 'cyan', 'white', 'amber', 'pink'];
     for (let i = 0; i < N; i++) {
-      const a = i / N * Math.PI * 2 + (rnd() - 0.5) * 0.08, r = 66 + rnd() * 22;
+      const a = i / N * Math.PI * 2 + (rnd() - 0.5) * 0.08, r = 68 + rnd() * 22;
       const x = Math.cos(a) * r, z = Math.sin(a) * r, face = Math.atan2(-x, -z);
-      const w = 7 + rnd() * 6, d = 7 + rnd() * 4, h = 12 + rnd() * rnd() * 36 + (i % 5 === 0 ? 10 : 0);
+      const w = 6.5 + rnd() * 5.5, d = 6.5 + rnd() * 4, h = 14 + rnd() * rnd() * 34 + (i % 5 === 0 ? 12 : 0);
       const B = M(x, -0.5, z, face, [w, h, d]);
       P(B, 'box', [0, 0.5, 0], [1, 1, 1], 0, GL[i % GL.length]);
-      P(B, 'box', [0, 1.012, 0], [0.82, 0.03, 0.82], 0, '#3c4658');
+      P(B, 'box', [0, 1.012, 0], [0.84, 0.03, 0.84], 0, '#182436');
+      P(B, 'box', [0, 1.028, 0], [0.86, 0.015, 0.86], 0, '', WIN[i % WIN.length]);
       const cols = 3, rows = Math.min(3, 1 + Math.floor(h / 14));
       for (let c = 0; c < cols; c++) for (let rr = 0; rr < rows; rr++) {
-        if (rnd() < 0.3) continue;
-        P(B, 'box', [(c + 0.5) / cols - 0.5, 0.14 + (rr + 0.5) / rows * 0.74, 0.502], [0.2, 0.55 / rows * 0.7, 0.01], 0, '', WIN[(i + c + rr) % WIN.length]);
+        if (rnd() < 0.45) continue;
+        P(B, 'box', [(c + 0.5) / cols - 0.5, 0.14 + (rr + 0.5) / rows * 0.74, 0.502], [0.18, 0.45 / rows * 0.7, 0.01], 0, '', WIN[(i + c + rr) % WIN.length]);
       }
     }
   };

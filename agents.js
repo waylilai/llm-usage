@@ -17,17 +17,17 @@ const EVENTS = new Set(['start', 'prompt', 'tool', 'tool_done', 'waiting', 'idle
 const JOBS = new Set(['voice', 'test', 'slides', 'art', 'layout', 'teach', 'data', 'admin', 'code', 'game']);
 const KIND_RULES = [
   ['edit', /^(edit|write|multiedit|notebookedit|apply_?patch|write_?file|edit_?file|str_replace|create_?file)$/],
-  ['read', /^(read|read_?file|view|cat|open_?file)$/],
+  ['read', /^(read|read_?file|view|view_?file|cat|open_?file)$/],
   ['search', /^(grep|glob|ls|search|find|list_?dir|codebase_?search|file_?search)$/],
-  ['bash', /^(bash|powershell|shell|exec(_command)?|run|terminal|local_shell)$/],
-  ['web', /^(webfetch|websearch|web_?search|fetch|browse|web)$/],
-  ['agent', /^(task|agent|spawn_?agent|subagent)$/],
-  ['task', /^(todowrite|taskcreate|taskupdate|update_?plan|todo)$/],
+  ['bash', /^(bash|powershell|shell|exec(_command)?|run(_command)?|terminal|local_shell)$/],
+  ['web', /^(webfetch|websearch|web_?search|search_?web|fetch|browse|web)$/],
+  ['agent', /^(task|agent|spawn_?agent|invoke_?subagent|subagent)$/],
+  ['task', /^(todowrite|taskcreate|taskupdate|update_?plan|update_?steps|todo)$/],
   ['mcp', /^mcp__/]
 ];
 const KINDS = new Set([...KIND_RULES.map(r => r[0]), 'other']);
 // 這些「工具」其實是 AI 在問你問題、等你回答（選項題、計畫核准、要你補資料），不是它自己在做事
-const ASK_TOOLS = /^(askuserquestion|ask_?user|request_?user_?input|exitplanmode|elicit(ation)?)$/;
+const ASK_TOOLS = /^(askuserquestion|ask_?user|ask_?question|request_?user_?input|exitplanmode|elicit(ation)?)$/;
 const isAskTool = tool => ASK_TOOLS.test(String(tool || '').trim().toLowerCase());
 
 function classify(tool) {
@@ -108,7 +108,7 @@ module.exports = function createAgents({ now = Date.now, sessionTimeoutMs = 30 *
 
   // logSessions：token-usage.js 的 recentSessions()；tokens：'source:session' → 用量
   // gone：紀錄檔已被刪除的工作階段（使用者刪了對話）→ 就算 hooks 沒送 end，也當作下班
-  function list({ logSessions = {}, tokens = {}, gone = null, costs = {} } = {}) {
+  function list({ logSessions = {}, tokens = {}, gone = null, costs = {}, hasCwd = null } = {}) {
     const t = now();
     prune(t);
     if (gone) for (const key of gone) if (sessions.delete(key)) ended.set(key, t);
@@ -127,7 +127,7 @@ module.exports = function createAgents({ now = Date.now, sessionTimeoutMs = 30 *
     for (const s of out) {
       if (tokens[s.id]) s.tokens = tokens[s.id];
       if (Number.isFinite(costs[s.id])) s.costUsd = Math.round(costs[s.id] * 1000) / 1000;
-      if (cwds.has(s.id)) s.canOpen = true;           // 只告訴畫面「能開」，不給路徑
+      if (cwds.has(s.id) || logSessions[s.id]?.hasCwd || (typeof hasCwd === 'function' && hasCwd(s.id))) s.canOpen = true; // 只告訴畫面「能開」，不給路徑
     }
     return out.sort((a, b) => a.since - b.since);
   }

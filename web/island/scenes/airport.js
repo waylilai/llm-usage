@@ -732,14 +732,14 @@
     minutes: 1100,
     world: {
       terrain: false, noFireflies: true, noBob: true, clouds: true,
-      ground: { day: '#a9afb8', night: '#38445e', deepDay: '#9aa0a9', deepNight: '#252e44' },
+      ground: { day: '#647080', night: '#1b2638', deepDay: '#4b5566', deepNight: '#111929' },
       groundTex: { scale: 0.1, draw: groundTex },
       backdrop
     },
     layout: { maxApis: 6, shape: 'rect', plate: { w: 4.4, d: 3.2 }, spacing: 1.0, groundFlush: true, links: false },
     pad: {
-      tex: { top: { base: ['#c9ccd0', '#c3c6cb', '#cdd0d4', '#c0c4c9'], draw: apron }, pave: { base: '#e6eaf0', draw: terminalFloor }, path: { base: '#f2c230', draw: hazard } },
-      seam: 0.01, lip: '#7b8088', plazaEdge: '#f2c230', glow: '#8fc4ff', roughness: 0.85,
+      tex: { top: { base: ['#adb4bd', '#a5adb7', '#b2b9c2', '#a2aab4'], draw: apron }, pave: { base: '#dce3ec', draw: terminalFloor }, path: { base: '#eab828', draw: hazard } },
+      seam: 0.01, lip: '#444e5c', plazaEdge: '#f2c230', glow: '#74d0ff', roughness: 0.62,
       underside: { type: 'none' }
     },
     apiArch: ARCH, core, decorate,

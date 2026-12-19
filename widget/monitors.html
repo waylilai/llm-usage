@@ -14,10 +14,28 @@
       <h1>API 監控</h1>
       <p>查看連線狀態、近一小時成功率與回應時間。</p>
     </div>
-    <button id="btnAdd" class="primary">＋ 新增監控</button>
+    <div style="display:flex;align-items:center;gap:6px;flex:none;white-space:nowrap">
+      <button id="btnImportBox" class="ghost" type="button">📥 匯入 cURL／OpenAPI</button>
+      <button id="btnAdd" class="primary">＋ 新增監控</button>
+    </div>
   </header>
 
   <main>
+    <section id="importBox" class="editor" hidden style="margin-bottom:12px">
+      <h2>批次匯入 cURL／OpenAPI／網址清單</h2>
+      <label class="field"><span>預設系統別（選填，OpenAPI 若有 tags 會優先使用）</span>
+        <input id="impSystem" maxlength="30" placeholder="例如：OneCMS">
+      </label>
+      <label class="field"><span>貼上一段或多段 curl 指令、OpenAPI 3／Swagger 2 JSON，或每行一個網址</span>
+        <textarea id="impText" rows="6" spellcheck="false" placeholder="curl -X POST https://api.example.com/health -H &quot;Authorization: Bearer xxx&quot;"></textarea>
+      </label>
+      <label class="check"><input type="checkbox" id="impEnable"> 匯入後立即啟用定期檢查（建議確認無誤後再勾選）</label>
+      <p id="impMsg" class="note" role="status"></p>
+      <div class="row-end">
+        <button id="impCancel" class="ghost" type="button">取消</button>
+        <button id="impRun" class="primary" type="button">一鍵匯入</button>
+      </div>
+    </section>
     <section id="list" class="list"></section>
 
     <section id="editor" class="editor" hidden>

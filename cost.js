@@ -13,8 +13,9 @@ const PRICES = [
   [/haiku/i, 0.8, 4, 0.08, 1],
   [/codex/i, 1.25, 10, 0.125, 0],
   [/gpt[-_ ]?5/i, 1.25, 10, 0.125, 0],
-  [/gemini.*pro/i, 1.25, 10, 0.31, 0],
-  [/gemini.*flash/i, 0.3, 2.5, 0.075, 0]
+  [/gemini.*(pro|neon|carbon)|orchestrator/i, 1.25, 10, 0.31, 0],
+  [/gemini.*(hydrogen|lite)/i, 0.1, 0.4, 0.025, 0],
+  [/gemini.*(flash|helium)/i, 0.3, 2.5, 0.075, 0]
 ];
 
 // overrides：{ 文字: [in, out, cr, cw] }（來自設定）
@@ -38,6 +39,13 @@ function costOf(model, bucket, overrides = null) {
   return (bucket[0] * p[0] + bucket[1] * p[1] + bucket[2] * p[2] + bucket[3] * p[3]) / 1e6;
 }
 
+// 快取讀取相比一般輸入省下的估算美元（cache_read × (input單價 − cache_read單價)）
+function savedByCache(model, bucket, overrides = null) {
+  const p = priceFor(model, overrides);
+  if (!p || !bucket || !(bucket[2] > 0)) return 0;
+  return Math.max(0, bucket[2] * (p[0] - p[2])) / 1e6;
+}
+
 const fmtUsd = v => v == null || !Number.isFinite(v) ? '—' : v >= 100 ? '$' + Math.round(v) : v >= 1 ? '$' + v.toFixed(2) : '$' + v.toFixed(3);
 
-module.exports = { PRICES, priceFor, costOf, fmtUsd };
+module.exports = { PRICES, priceFor, costOf, savedByCache, fmtUsd };

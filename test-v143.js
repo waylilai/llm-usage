@@ -52,6 +52,48 @@ const claudeLine = (id, model, i, o, ts = '2026-12-10T10:00:00+08:00') => JSON.s
     assert(!fs.existsSync(path.join(root, 'cache')) && !JSON.stringify(tu._files()).includes('"hi"'));
     assert(tu.summary().projects.some(p => p.project === 'gemini-abcdef12'));
   });
+  await check('AGY（Antigravity）：掃描 brain/*/.system_generated/logs/transcript.jsonl，排除 transcript_full 與工具輸出雜訊，推斷專案並計價', async () => {
+    const dr = createTokenUsage.defaultRoots({ GEMINI_CLI_HOME: '/home/u/.gemini' });
+    assert(Array.isArray(dr.agy) && dr.agy.length >= 2);
+    assert.deepEqual(cost.priceFor('gemini-4-neon-high'), [1.25, 10, 0.31, 0]);
+    assert.deepEqual(cost.priceFor('gemini-4-carbon-high'), [1.25, 10, 0.31, 0]);
+    assert.deepEqual(cost.priceFor('gemini-4-helium-medium'), [0.3, 2.5, 0.075, 0]);
+    assert.deepEqual(cost.priceFor('gemini-4-hydrogen-low'), [0.1, 0.4, 0.025, 0]);
+
+    const agyCli = path.join(root, 'agy-cli', 'brain'), agyIde = path.join(root, 'agy-ide', 'brain');
+    const cid = 'conv-agy-001';
+    const logDir = path.join(agyCli, cid, '.system_generated', 'logs');
+    fs.mkdirSync(logDir, { recursive: true });
+    const lines = [
+      JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-12-10T02:00:00Z', content: 'PRIVATE SECRET PROMPT' }),
+      JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-10T02:00:05Z', model: 'gemini-4-neon-high', input_tokens: 10000, cache_read_tokens: 0, output_tokens: 400, tool_calls: [{ name: 'read_file', args: { Path: '"C:\\\\Users\\\\Wen\\\\Downloads\\\\llm-usage-widget\\\\web\\\\tokens.js"' } }] }),
+      // 同一個 step_index 重複行不得重複計入
+      JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-10T02:00:05Z', model: 'gemini-4-neon-high', input_tokens: 10000, cache_read_tokens: 0, output_tokens: 400 }),
+      // GENERIC 工具輸出即使文字內含 "input_tokens" 也絕不可誤算
+      JSON.stringify({ step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-12-10T02:00:06Z', content: '{"type":"PLANNER_RESPONSE","input_tokens":999999,"output_tokens":999999}' }),
+      // 快取命中時 input_tokens 已是不含快取的新增輸入，不得再減去 cache_read_tokens
+      JSON.stringify({ step_index: 3, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-10T02:00:12Z', model: 'gemini-4-carbon-high', input_tokens: 3000, cache_read_tokens: 10000, output_tokens: 600, content: 'FINAL REPLY' })
+    ].join('\n') + '\n';
+    fs.writeFileSync(path.join(logDir, 'transcript.jsonl'), lines);
+    // 同目錄的 transcript_full.jsonl 必須被排除，不可重複計算
+    fs.writeFileSync(path.join(logDir, 'transcript_full.jsonl'), lines);
+
+    const tuAgy = createTokenUsage({ roots: { agy: [agyCli, agyIde] }, now: () => NOW });
+    await tuAgy.scan();
+    const s = tuAgy.summary();
+    assert.deepEqual(s.totals.today.agy, [13000, 1000, 10000, 0, 2]);
+    assert.deepEqual(tuAgy.sessionTokens()['agy:' + cid], [13000, 1000, 10000, 0, 2]);
+    assert(tuAgy.sessionCosts()['agy:' + cid] > 0);
+    assert(s.projects.some(p => p.source === 'agy' && p.project === 'llm-usage-widget'));
+    assert(!JSON.stringify(tuAgy._files()).includes('PRIVATE SECRET PROMPT'));
+
+    // hooks 即時送來 cwd 時可覆寫對齊專案名
+    tuAgy.noteProject('agy', cid, 'D:\\work\\custom-workspace');
+    assert(tuAgy.summary().projects.some(p => p.source === 'agy' && p.project === 'custom-workspace'));
+    const md = report.buildReport({ summary: tuAgy.summary(), now: NOW });
+    assert(md.includes('| AGY |') && md.includes('custom-workspace（AGY）'));
+    assert(read('web/tokens.js').includes("agy: ['AGY'"));
+  });
   // ---------------- AI 員工：事件日誌、工具顏色資料、等你批准、開專案資料夾 ----------------
   await check('AI 員工：每個事件都交給日誌（只含類型、工具、類別、專案資料夾名稱）；等你批准只通知一次', () => {
     const events = [], waits = []; let t = 1000;

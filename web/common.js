@@ -90,6 +90,48 @@
     return best;
   }
 
+  // 智慧派工建議：綜合各平台剩餘額度與重置倒數，推薦最適合優先派工的服務並提示吃緊平台
+  function dispatchAdvice(providers, nowMs = Date.now()) {
+    const okList = (providers || []).filter(p => p && p.ok && Array.isArray(p.windows) && p.windows.length);
+    if (!okList.length) return null;
+    const scored = okList.map(p => {
+      const wins = p.windows;
+      const minLeft = Math.min(...wins.map(leftOf));
+      const shortWin = wins.find(w => /小時|hour|\b\d+h\b|每日|day/i.test(String(w.label || ''))) || wins[0];
+      const shortLeft = leftOf(shortWin);
+      const resetTs = parseResetTs(shortWin.resetAt);
+      const minsToReset = resetTs && resetTs > nowMs ? Math.round((resetTs - nowMs) / 60000) : null;
+      const surplusBonus = minsToReset != null && minsToReset <= 90 && shortLeft >= 45 && minLeft >= 25
+        ? 36 * (1 - minsToReset / 90)
+        : 0;
+      return { p, minLeft, shortLeft, minsToReset, score: minLeft + surplusBonus };
+    }).sort((a, b) => b.score - a.score);
+    const best = scored[0];
+    const warnAt = cfg.warnAt || 20;
+    const tight = scored.filter(x => x.minLeft <= warnAt);
+    if (scored.length === 1) {
+      if (best.minsToReset != null && best.minsToReset <= 60 && best.shortLeft >= 55) {
+        return { icon: '🎁', tone: 'ok', bestId: best.p.id, text: `${best.p.name} 還剩 ${Math.round(best.shortLeft)}% 且 ${best.minsToReset} 分鐘後重置，適合把握時間跑批次任務` };
+      }
+      if (best.minLeft <= warnAt) {
+        return { icon: '⚡', tone: 'warn', bestId: best.p.id, text: `${best.p.name} 最低額度僅剩 ${Math.round(best.minLeft)}%，建議暫緩重型批次任務等待重置` };
+      }
+      return null;
+    }
+    if (best.minLeft <= (cfg.dangerAt || 10)) {
+      return { icon: '🪫', tone: 'bad', bestId: best.p.id, text: `各平台額度皆偏低（最高為 ${best.p.name} 剩 ${Math.round(best.minLeft)}%），建議先派輕量任務` };
+    }
+    const resetNote = best.minsToReset != null && best.minsToReset <= 90 ? `，${best.minsToReset} 分鐘後重置` : '';
+    const avoid = tight.filter(x => x.p.id !== best.p.id).slice(0, 2).map(x => `${x.p.name}（剩 ${Math.round(x.minLeft)}%）`).join('、');
+    const gift = best.minsToReset != null && best.minsToReset <= 60 && best.shortLeft >= 55;
+    return {
+      icon: gift ? '🎁' : '💡',
+      tone: avoid ? 'warn' : 'ok',
+      bestId: best.p.id,
+      text: `優先派給 ${best.p.name}（剩 ${Math.round(best.minLeft)}%${resetNote}）` + (avoid ? `；暫緩 ${avoid}` : '')
+    };
+  }
+
   // 多久沒更新算「資料過期」：一般看抓取間隔；要開網頁讀取的帳號抓得比較慢（p.refreshMs），照它的間隔放寬
   const staleLimit = p => Math.max(cfg.staleAfterMs || 150000, (Number(p && p.refreshMs) || 0) * 2.5);
 
@@ -141,13 +183,27 @@
       };
       await poll();
       if (typeof EventSource === 'function') {
-        const events = new EventSource('/api/config-events');
+        const events = new EventSource('/api/config-events?stream=all');
+        events.onopen = () => { window.__sseLive = true; };
+        events.onerror = () => { window.__sseLive = false; };
         events.onmessage = event => { try { applySettings(JSON.parse(event.data)); } catch { /* 輪詢仍可恢復設定 */ } };
-        window.addEventListener('pagehide', () => events.close());
+        events.addEventListener('usage', event => {
+          try { const d = JSON.parse(event.data); setConnection('usage', true); onData(d); } catch { /* 忽略 */ }
+        });
+        events.addEventListener('monitors', event => {
+          try { window.dispatchEvent(new CustomEvent('sse-monitors', { detail: JSON.parse(event.data) })); } catch { /* 忽略 */ }
+        });
+        events.addEventListener('agents', event => {
+          try { window.dispatchEvent(new CustomEvent('sse-agents', { detail: JSON.parse(event.data) })); } catch { /* 忽略 */ }
+        });
+        events.addEventListener('tokens', event => {
+          try { window.dispatchEvent(new CustomEvent('sse-tokens', { detail: JSON.parse(event.data) })); } catch { /* 忽略 */ }
+        });
+        window.addEventListener('pagehide', () => { window.__sseLive = false; events.close(); });
         window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
       }
-      // 分頁在背景時不輪詢（省本機伺服器與 CPU），切回來立刻補一次
-      setInterval(() => pageHidden() ? undefined : poll(), (cfg.webPollSeconds || 30) * 1000);
+      // SSE 即時推播正常連線時降頻作為保險輪詢；斷線或背景切回時立即補抓
+      setInterval(() => (pageHidden() || window.__sseLive) ? undefined : poll(), (cfg.webPollSeconds || 30) * 1000);
       onVisible(poll);
       return mode;
     }
@@ -186,7 +242,10 @@
         finally { monPolling = false; }
       };
       await poll();
-      setInterval(() => pageHidden() ? undefined : poll(), 15000);
+      if (typeof window.addEventListener === 'function') {
+        window.addEventListener('sse-monitors', e => { if (Array.isArray(e.detail)) { setConnection('monitors', true); onData(e.detail, 'server'); } });
+      }
+      setInterval(() => (pageHidden() || window.__sseLive) ? undefined : poll(), 15000);
       onVisible(poll);
       return;
     }
@@ -206,7 +265,7 @@
   window.UsageCommon = {
     connectMonitors, connections, applySettings, fetchJSON, settleLevels,
     esc, cfg, leftOf, levelOf, colorOf, countdown, startCountdowns, staleLimit,
-    animateNumber, bottleneck, connect, refresh,
+    animateNumber, bottleneck, dispatchAdvice, connect, refresh,
     getMode: () => mode, modeLabel
   };
 })();

@@ -13,10 +13,14 @@
       <h1>管理帳號</h1>
       <p>個人與企業帳號可分別登入，額度各自計算。</p>
     </div>
-    <button id="btnAdd" class="primary">＋ 新增帳號</button>
+    <div class="row" style="gap:6px">
+      <button id="btnDetect" class="ghost" title="自動掃描這台電腦已安裝／登入的 AI 工具">🔍 偵測本機</button>
+      <button id="btnAdd" class="primary">＋ 新增帳號</button>
+    </div>
   </header>
 
   <main>
+    <section id="detectBanner" class="card" hidden style="margin-bottom:10px;padding:10px 12px"></section>
     <section id="list" class="list"></section>
 
     <section id="editor" class="editor" hidden>
