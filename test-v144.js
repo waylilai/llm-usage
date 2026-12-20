@@ -6,7 +6,7 @@ let count = 0;
 const check = async (name, fn) => { await fn(); count++; console.log('✓', name); };
 
 const KINDS = new Set(['box', 'rbox', 'cyl', 'cone', 'sphere', 'ico', 'dome', 'torus', 'hip', 'prism']);
-const GLOWS = new Set([true, 'teal', 'amber', 'orange', 'pink', 'blue', 'red', 'green', 'white', 'violet', 'cyan', 'yellow']);
+const GLOWS = new Set([true, 'teal', 'amber', 'orange', 'pink', 'blue', 'red', 'green', 'white', 'violet', 'cyan', 'yellow', 'glass']);
 const GEOS = new Set(['box', 'rbox', 'cyl', 'cone', 'sphere', 'ico', 'dome', 'torus', 'hip', 'prism']);
 const ROLES = ['PM', 'SA', 'RD', 'UX', 'UI', 'WM', 'MKT'], MOODS = ['calm', 'warn', 'smoke', 'fire'];
 const MIN_MOOD = { calm: 10, warn: 4, smoke: 3, fire: 3 };
@@ -69,11 +69,11 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
     return stat;
   };
   const meshCount = o => { let n = 0; o.traverse(x => { if (x.isMesh) n++; }); return n; };
-  const fakeCtx = () => new Proxy({}, { get: (t, k) => (k in t ? t[k] : (...a) => {}), set: (t, k, v) => { t[k] = v; return true; } });
+  const fakeCtx = () => new Proxy({}, { get: (t, k) => (k in t ? t[k] : (k === 'createRadialGradient' || k === 'createLinearGradient') ? () => ({ addColorStop() {} }) : (...a) => {}), set: (t, k, v) => { t[k] = v; return true; } });
 
   // ---------- 逐一檢查每個場景檔 ----------
   const dir = path.join(__dirname, 'web/island/scenes');
-  const files = fs.readdirSync(dir).filter(f => f.endsWith('.js')).sort();
+  const files = fs.readdirSync(dir).filter(f => f.endsWith('.js')).sort((a, b) => (a === 'office-real.js') - (b === 'office-real.js') || a.localeCompare(b));
   assert(files.length >= 1, '找不到場景檔');
   const scenes = {};
   for (const f of files) { const win = {}; vm.runInNewContext(fs.readFileSync(path.join(dir, f), 'utf8'), { window: win, console }); Object.assign(scenes, win.IslandScenes || {}); }
@@ -118,7 +118,7 @@ const finite = v => typeof v === 'number' && Number.isFinite(v);
         assert(finite(h) && h > 0.3 && h <= 1.5, `建築 ${i} 的高度 ${h} 不合理（0.3～1.5）`);
         assert(st.n >= 6 && st.n <= 150, `建築 ${i} 零件數 ${st.n} 不合理`);
       });
-      for (const [label, fn, max] of [['core', S.core, 120], ['hub.body', S.hub && S.hub.body, 220]]) {
+      for (const [label, fn, max] of [['core', S.core, 120], ['hub.body', S.hub && S.hub.body, 520]]) {
         if (!fn) continue;
         const st = { n: 0 }; fn(makePut(st), new THREE.Matrix4(), hFor(S)); assert(st.n >= 5 && st.n <= max, `${label} 零件數 ${st.n}`);
       }

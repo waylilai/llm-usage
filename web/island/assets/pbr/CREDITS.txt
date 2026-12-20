@@ -1,0 +1,7 @@
+寫實材質素材（皆為 CC0，可商用、不需標註；此處仍列出來源）
+- sky_1k.hdr：Poly Haven「Kloofendal 48d Partly Cloudy (Pure Sky)」1K HDRI
+  https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky  授權：CC0
+- concrete_*.jpg：ambientCG「Concrete034」1K-JPG（Color / NormalGL / Roughness）
+  https://ambientcg.com/a/Concrete034  授權：CC0
+- wood_*.jpg：ambientCG「WoodFloor041」1K-JPG（Color / NormalGL / Roughness）
+  https://ambientcg.com/a/WoodFloor041  授權：CC0

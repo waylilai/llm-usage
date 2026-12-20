@@ -1464,6 +1464,11 @@ const MIME = {
   '.ogg': 'audio/ogg',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.hdr': 'application/octet-stream',
+  '.glb': 'model/gltf-binary',
   '.json': 'application/json; charset=utf-8'
 };
 

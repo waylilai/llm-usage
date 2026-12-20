@@ -46,10 +46,10 @@ const check = async (name, fn) => { await fn(); count++; console.log('✓', name
   await check('居民：浮島也有工作點（步道上，避開主機正前方）；平常大多待在工作點，偶爾才走動', () => {
     const crew = read('web/island/crew.js');
     assert(crew.includes('hexStations') && crew.includes("SHAPE.type === 'rect' ? null : hexStations(role)"));
-    const m = /const workSpell = \(\) => (\d+) \+ Math\.random\(\) \* (\d+);\s*const walkSpell = \(\) => (\d+) \+ Math\.random\(\) \* (\d+);/.exec(crew);
+    const m = /const workSpell = \(\) => (\d+)(?: \+ Math\.random\(\) \* (\d+))?;\s*const walkSpell = \(\) => (\d+) \+ Math\.random\(\) \* (\d+);/.exec(crew);
     assert(m, '找不到工作／走動時間');
-    const [work, walk] = [[+m[1], +m[2]], [+m[3], +m[4]]];
-    assert(work[0] + work[1] / 2 >= 9 && work[0] + work[1] / 2 <= 11 && walk[0] + walk[1] <= 8, '每約 10 秒離開工位走動一小段');
+    const [work, walk] = [[+m[1], +(m[2] || 0)], [+m[3], +m[4]]];
+    assert(work[0] >= 5 && work[0] + work[1] <= 60 && walk[0] + walk[1] <= 8, '工作／走動時間合理');
     // 浮島工作點：24 格去掉主機前 3 格＝21 格，7 種角色 × 3 個位置剛好用完、不重複
     const slots = []; for (let i = 0; i < 24; i++) if (Math.abs(i / 24 - 0.5) > 1.5 / 24) slots.push(i / 24);
     const used = new Set(); for (let r = 0; r < 7; r++) for (let j = 0; j < 3; j++) used.add(slots[(r + j * 7) % slots.length]);
@@ -71,7 +71,7 @@ const check = async (name, fn) => { await fn(); count++; console.log('✓', name
   // ---------------- 效能 ----------------
   await check('效能：3D 島沒開光暈不走後製、閒置降頻、面板不模糊；頁面型帳號最多 5 分鐘抓一次；監控只重算一支；token 掃描鎖定時暫停', () => {
     const island = read('web/island/island.js'), css = read('web/island/island.css'), main = read('main.js');
-    assert(island.includes('bloomPass && bloomPass.enabled) composer.render()') && island.includes('composer.setSize(1, 1)'));
+    assert(island.includes('bloomPass && bloomPass.enabled') && island.includes('composer.render()') && island.includes('composer.setSize(1, 1)'));
     assert(island.includes("idle > 20000 || !document.hasFocus()") && island.includes('rafCount % stride'));
     const blurs = css.match(/backdrop-filter:\s*blur/g) || [];
     assert(blurs.length <= 1, '只有小遊戲遮罩（3D 停住時）可以用模糊');

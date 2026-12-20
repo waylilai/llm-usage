@@ -126,7 +126,7 @@ app.whenReady().then(async()=>{
       if(api[url.pathname]){res.setHeader('Content-Type','application/json');res.end(JSON.stringify(api[url.pathname]));return;}
       const file=path.join(root,'web',url.pathname==='/'?'index.html':url.pathname);
       if(!file.startsWith(path.join(root,'web')+path.sep)){res.writeHead(403);res.end();return;}
-      fs.readFile(file,(err,data)=>{if(err){res.writeHead(404);res.end();return;}if(file.endsWith('.html'))data=data.toString().replaceAll('https://cdn.jsdelivr.net/npm/three@0.160.0/','/vendor/three/');res.setHeader('Content-Type',({'.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.glb':'model/gltf-binary','.json':'application/json'})[path.extname(file)]||'text/html');res.end(data);});
+      fs.readFile(file,(err,data)=>{if(err){res.writeHead(404);res.end();return;}if(file.endsWith('.html'))data=data.toString().replaceAll('https://cdn.jsdelivr.net/npm/three@0.160.0/','/vendor/three/');res.setHeader('Content-Type',({'.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.glb':'model/gltf-binary','.json':'application/json','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.hdr':'application/octet-stream'})[path.extname(file)]||'text/html');res.end(data);});
     });await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     w=await open(`http://127.0.0.1:${server.address().port}/?simple=1`,false);
     await capture(w,'dashboard-simple');

@@ -41,39 +41,61 @@
     };
   };
   
-  // ---------- LLM 能量站：後牆額度螢幕與座位（座標都是 hub 中心；六角島比較窄，座位排得比較密） ----------
+  // ---------- LLM 能量站：清水模與雪松格柵指揮牆＋12 座現代懸挑控台 ----------
   const SEATS = 12;
   const seatAt = (k) => ({ x: -1.25 + (k % 6) * 0.5, z: k < 6 ? 1.0 : 1.6, yaw: Math.PI });
   const screenAt = (i, n) => ({ x: (i - (n - 1) / 2) * 0.7, y: 1.05, z: -1.6, w: 0.64, h: 0.6, yaw: 0 });
-  const addon = (P, B) => {                                                                         // 接在內建能量站外觀後面畫；body 的原點在 z = -0.45，所以 hub 座標要加 0.45
-    P(B, 'rbox', [0, 1.0, -1.2], [2.8, 1.5, 0.07], 0, '#26394a');
-    P(B, 'box', [0, 1.05, -1.16], [2.7, 0.95, 0.01], 0, '', 'cyan');
-    P(B, 'box', [0, 1.78, -1.2], [2.9, 0.07, 0.12], 0, '#7aa6b0');
-    P(B, 'box', [-1.25, 1.62, -1.15], [0.2, 0.06, 0.01], 0, '', 'green');
-    P(B, 'box', [1.25, 1.62, -1.15], [0.2, 0.06, 0.01], 0, '', 'orange');
+  const addon = (P, B) => {
+    const DARK = '#1e2228', STEEL = '#7d8590', OAK = '#a87e54', OAK_D = '#7a593a', DESK = '#eceae4', SCR = '#101722', SCR_UI = '#2e4a64';
+    // 後牆：深岩板＋雪松木格柵＋黑鋼外框（額度螢幕由 island.js 貼在牆前）
+    P(B, 'box', [0, 1.0, -1.2], [2.86, 1.52, 0.07], 0, OAK_D);
+    for (let i = 0; i < 38; i++) P(B, 'box', [-1.36 + i * 0.0735, 1.0, -1.16], [0.036, 1.48, 0.025], 0, i % 3 ? OAK : '#bc9368');
+    P(B, 'box', [0, 1.78, -1.2], [2.94, 0.06, 0.12], 0, DARK);
+    P(B, 'box', [0, 0.22, -1.2], [2.94, 0.05, 0.1], 0, DARK);
+    P(B, 'box', [-1.26, 1.62, -1.15], [0.16, 0.04, 0.01], 0, '', 'green');
+    P(B, 'box', [1.26, 1.62, -1.15], [0.16, 0.04, 0.01], 0, '', 'amber');
     for (let k = 0; k < SEATS; k++) {
       const s = seatAt(k), z = s.z + 0.45;
-      if (!(P.glb && P.glb(B, 'desk', [s.x, 0, z - 0.28], [0.65, 0.44 / 0.38440755, 0.7], 0))) {
-      P(B, 'box', [s.x, 0.2, z - 0.28], [0.4, 0.4, 0.24], 0, '#dfe8ea');
-      P(B, 'box', [s.x, 0.42, z - 0.28], [0.46, 0.04, 0.3], 0, '#7aa6b0');
+      // 現代白色桌板＋黑鋼腳＋霧黑顯示器＋黑色網椅
+      P(B, 'box', [s.x, 0.41, z - 0.28], [0.46, 0.028, 0.28], 0, DESK);
+      for (const sx of [-0.21, 0.21]) P(B, 'box', [s.x + sx, 0.2, z - 0.28], [0.022, 0.39, 0.24], 0, DARK);
+      P(B, 'box', [s.x, 0.43, z - 0.35], [0.1, 0.01, 0.06], 0, DARK);
+      P(B, 'box', [s.x, 0.49, z - 0.365], [0.022, 0.11, 0.014], 0, DARK);
+      P(B, 'box', [s.x, 0.56, z - 0.36], [0.28, 0.17, 0.016], 0, DARK);
+      P(B, 'box', [s.x, 0.56, z - 0.351], [0.26, 0.15, 0.002], 0, SCR);
+      P(B, 'box', [s.x, 0.605, z - 0.349], [0.22, 0.02, 0.002], 0, k % 2 ? SCR_UI : '#2a5a4e');
+      P(B, 'box', [s.x, 0.428, z - 0.2], [0.22, 0.01, 0.07], 0, '#d2d0ca');
+      P(B, 'cyl', [s.x, 0.025, z], [0.2, 0.028, 0.2], 0, DARK);
+      P(B, 'cyl', [s.x, 0.135, z], [0.03, 0.19, 0.03], 0, STEEL);
+      P(B, 'rbox', [s.x, 0.25, z], [0.23, 0.04, 0.22], 0, '#2a2d34');
+      P(B, 'rbox', [s.x, 0.41, z + 0.1], [0.21, 0.24, 0.026], 0, '#2a2d34');
     }
-    if (!(P.glb && P.glb(B, 'chairDesk', [s.x, 0, z], [0.85, 0.74, 0.85], Math.PI, { carpet: '#4a6f8a' }))) {
-      P(B, 'cyl', [s.x, 0.03, z], [0.22, 0.04, 0.22], 0, '#3a4358');
-      P(B, 'rbox', [s.x, 0.22, z], [0.22, 0.05, 0.22], 0, '#4a6f8a');
-      P(B, 'rbox', [s.x, 0.35, z + 0.09], [0.22, 0.2, 0.04], 0, '#4a6f8a');
-      }
-      P(B, 'rbox', [s.x, 0.54, z - 0.37], [0.3, 0.2, 0.03], 0, '#1d2432');
-      P(B, 'box', [s.x, 0.54, z - 0.353], [0.26, 0.16, 0.01], 0, '', k % 3 === 0 ? 'cyan' : k % 3 === 1 ? 'blue' : 'green');
-      P(B, 'rbox', [s.x, 0.447, z - 0.2], [0.24, 0.012, 0.08], 0, '#2f3541'); P(B, 'box', [s.x, 0.455, z - 0.2], [0.21, 0.004, 0.05], 0, '#566074');   // 鍵盤
-      P(B, 'cyl', [s.x + 0.18, 0.47, z - 0.28], [0.05, 0.06, 0.05], 0, ['#e8503a', '#4a90e2', '#8064a2'][k % 3]);                                       // 馬克杯
+    // 兩側低矮庭園柱燈
+    for (const s of [-1, 1]) {
+      P(B, 'cyl', [s * 1.55, 0.18, -0.75], [0.075, 0.36, 0.075], 0, DARK);
+      P(B, 'cyl', [s * 1.55, 0.34, -0.75], [0.068, 0.055, 0.068], 0, '', 'amber');
+      P(B, 'cyl', [s * 1.55, 0.38, -0.75], [0.09, 0.02, 0.09], 0, STEEL);
     }
-    P(B, 'box', [0, 1.64, -1.16], [2.7, 0.07, 0.01], 0, '', 'cyan');                                       // 牆頂跑馬燈帶
-    for (let i = 0; i < 8; i++) P(B, 'box', [-1.05 + i * 0.3, 1.64, -1.152], [0.12, 0.03, 0.004], 0, '#ffffff', 'white');
-    for (const s of [-1, 1]) { P(B, 'cyl', [s * 1.55, 0.2, -0.75], [0.04, 0.4, 0.04], 0, '#3a4358'); P(B, 'sphere', [s * 1.55, 0.46, -0.75], [0.16, 0.16, 0.16], 0, '#6fd0c0', 'cyan'); }   // 水晶燈柱
-    for (const zz of [0.2, 0.95]) for (const s of [-1, 1]) P(B, 'box', [s * 0.55, 0.012, zz + 0.45], [0.9, 0.004, 0.025], 0, '', 'cyan');   // 地面導引燈條
   };
   return {
-    id: 'island', name: '浮島', icon: '🏝️', minutes: 1250, world: { terrain: true },
+    id: 'island', name: '浮島', icon: '🏝️', minutes: 1250,
+    world: {
+      terrain: true, hdri: 'island/assets/pbr/sky_1k.hdr', ao: true, envIntensity: 0.58,
+      pbr: {
+        room: {
+          map: 'island/assets/pbr/concrete_color.jpg',
+          normal: 'island/assets/pbr/concrete_normal.jpg',
+          rough: 'island/assets/pbr/concrete_rough.jpg',
+          repeat: 0.85, normalScale: 0.55, roughness: 0.82, tint: '#cbc6bc'
+        },
+        hub: {
+          map: 'island/assets/pbr/wood_color.jpg',
+          normal: 'island/assets/pbr/wood_normal.jpg',
+          rough: 'island/assets/pbr/wood_rough.jpg',
+          repeat: 0.9, normalScale: 0.52, roughness: 0.76, tint: '#e4cfb4'
+        }
+      }
+    },
     brand: { title: '🏝️ 浮島', blurb: '每座浮島是一個監控分類，最多放 6 支 API。中央是 LLM 能量站：後牆螢幕顯示訂閱額度，每個工作中的 AI Session 是一台機器人，坐在座位上做事。' },
     agentHome: 'hub',
     layout: { maxApis: 6, spacing: 1.0, links: false },

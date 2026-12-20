@@ -143,16 +143,58 @@ async function main() {
   const envTex = pmrem.fromScene(roomEnv, 0.04).texture;
   roomEnv.dispose();
   pmrem.dispose();
-  let composer = null, bloomPass = null;
+
+  // ---------- 方案 1：HDRI 環境光快取、PBR 貼圖快取、GTAO 環境光遮蔽 ----------
+  const hdriCache = new Map();
+  let rgbeLoader = null, hdriWant = '';
+  async function applyHdri(url) {
+    hdriWant = url || '';
+    if (!url || location.protocol === 'file:') { scene.environment = envTex; dirty = true; return; }
+    if (hdriCache.has(url)) { scene.environment = hdriCache.get(url); dirty = true; return; }
+    try {
+      if (!rgbeLoader) {
+        const { RGBELoader } = await import('three/addons/loaders/RGBELoader.js');
+        rgbeLoader = new RGBELoader().setDataType(THREE.HalfFloatType);
+      }
+      const tex = await rgbeLoader.loadAsync(url);
+      const pm = new THREE.PMREMGenerator(renderer);
+      const env = pm.fromEquirectangular(tex).texture;
+      tex.dispose(); pm.dispose();
+      hdriCache.set(url, env);
+      if (hdriWant === url) { scene.environment = env; dirty = true; scheduleScene(); }
+    } catch (e) {
+      console.warn('[HDRI] 載入失敗，改用內建環境光：', url, e?.message || e);
+      if (hdriWant === url) { scene.environment = envTex; dirty = true; }
+    }
+  }
+  const pbrTexCache = new Map();
+  const pbrLoader = new THREE.TextureLoader();
+  function loadPbrTex(url, isColor, repeat = 1) {
+    const key = `${url}|${isColor ? 'c' : 'd'}|${repeat}`;
+    if (pbrTexCache.has(key)) return pbrTexCache.get(key);
+    const tex = pbrLoader.load(url, () => { dirty = true; scheduleScene(); }, undefined,
+      err => console.warn('[PBR] 貼圖載入失敗：', url, err?.message || err));
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = MAX_ANISO;
+    tex.userData.shared = true;
+    if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
+    if (repeat && repeat !== 1) tex.repeat.set(repeat, repeat);
+    pbrTexCache.set(key, tex);
+    return tex;
+  }
+
+  let composer = null, bloomPass = null, gtaoPass = null;
   if (!isMobile) {
     try {
       const { EffectComposer } = await import('three/addons/postprocessing/EffectComposer.js');
       const { RenderPass } = await import('three/addons/postprocessing/RenderPass.js');
       const { UnrealBloomPass } = await import('three/addons/postprocessing/UnrealBloomPass.js');
       const { OutputPass } = await import('three/addons/postprocessing/OutputPass.js');
+      let GTAOPass = null;
+      try { ({ GTAOPass } = await import('three/addons/postprocessing/GTAOPass.js')); } catch { GTAOPass = null; }
       const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
       composer = new EffectComposer(renderer, rt);
-      composer.__passes = { RenderPass, UnrealBloomPass, OutputPass };
+      composer.__passes = { RenderPass, UnrealBloomPass, OutputPass, GTAOPass };
     } catch (e) { console.warn('後製效果無法啟用：', e); composer = null; }
   }
 
@@ -163,17 +205,31 @@ async function main() {
   const scene = new THREE.Scene();
   scene.fog = new THREE.Fog(0xf4eee3, 42, 150);
   scene.environment = envTex;
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.3, 520);
   if (composer) {
-    const { RenderPass, UnrealBloomPass, OutputPass } = composer.__passes;
-    composer.addPass(new RenderPass(scene, null));
+    const { RenderPass, UnrealBloomPass, OutputPass, GTAOPass } = composer.__passes;
+    composer.addPass(new RenderPass(scene, camera));
+    if (GTAOPass) {
+      gtaoPass = new GTAOPass(scene, camera, 1, 1);
+      gtaoPass.output = GTAOPass.OUTPUT.Default;
+      gtaoPass.updateGtaoMaterial({ radius: 0.46, distanceExponent: 1.65, thickness: 1.15, scale: 1.0, samples: 12, distanceFallOff: 1.0 });
+      gtaoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 4, radiusExponent: 1, rings: 2, samples: 12 });
+      gtaoPass.blendIntensity = 0.68;
+      gtaoPass.enabled = false;
+      composer.insertPass(gtaoPass, 1);
+    }
     // 光暈成本跟面積成正比：512² 是 256² 的四倍，而且和畫面解析度無關，
     // 等於每台機器都要多付這筆。畫質提升有限，改回 256²。
     bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.22, 0.44, 1.18);
     composer.addPass(bloomPass);
     composer.addPass(new OutputPass());
   }
-  const camera = new THREE.PerspectiveCamera(32, 1, 0.3, 520);
-  if (composer) composer.passes[0].camera = camera;
+  let presetName = isMobile ? 'fast' : 'balance';
+  const syncPostPasses = () => {
+    const aoWant = !isMobile && (!stage.clientWidth || stage.clientWidth > 640) && presetName !== 'fast' && !!(SCN && SCN.world && SCN.world.ao);
+    if (gtaoPass) gtaoPass.enabled = aoWant;
+    return !!(composer && ((bloomPass && bloomPass.enabled) || (gtaoPass && gtaoPass.enabled)));
+  };
 
   // 視角範圍：從幾乎正俯視（6°）到幾乎貼著海平面（86°），比原本的 25°～70° 寬得多
   const POLAR_MIN = THREE.MathUtils.degToRad(6);
@@ -448,6 +504,10 @@ async function main() {
     ? (() => { const m = new THREE.MeshStandardMaterial({ color: GLOW_COLORS[name], emissive: GLOW_COLORS[name], emissiveIntensity: 0.6, roughness: 0.5 }); m.userData.shared = true; return (glowMats[name] = m); })()
     : glowMat);
 
+  // 透明玻璃（場景包用 isGlow = 'glass'）：隔間玻璃、窗戶，不擋光也不投影
+  const glassMat = new THREE.MeshStandardMaterial({ color: '#dfeef3', roughness: 0.06, metalness: 0.1, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide });
+  glassMat.userData.shared = true;
+
   // 零件收集器：只記錄 {kind, matrix, color}，最後合併成少量 draw call
   // ---------- GLB 家具（Kenney Furniture Kit，CC0，見 island/assets/furniture/）：載入後每個材質變成一個「零件」，和內建零件一起合併 ----------
   // 載入失敗（例如直接雙擊 HTML、檔案不在）時 furn 是空的，P.glb 回傳 false，場景包就畫原本的方塊版本
@@ -565,76 +625,77 @@ async function main() {
       if (sg) { const m = new THREE.Mesh(sg, solidMat); m.castShadow = m.receiveShadow = true; out.add(m); }
       for (const [name, items] of Object.entries(buckets)) {
         const g = toGeo(items, false);
-        if (g) out.add(new THREE.Mesh(g, name === 'teal' ? tealMat : name === 'glow' ? glowMat : glowMatOf(name)));
+        if (g) out.add(new THREE.Mesh(g, name === 'glass' ? glassMat : name === 'teal' ? tealMat : name === 'glow' ? glowMat : glowMatOf(name)));
       }
       return out;
     }
     return { put, build };
   }
 
-  // ---------- 浮島次世代未來感建築：珍珠白鈦金屬外殼＋深藍反光玻璃幕牆＋雙色霓虹燈帶 ----------
-  const SHELL = '#e6ecf2', SHELL2 = '#cfd8e3', TRIM = '#1e2836', METAL = '#7d8fa3', WIN_GL = '#21445e';
+  // ---------- 浮島現代清水模建築：低彩度清水模＋雪松格柵＋清玻璃幕牆＋霧黑鋁框 ----------
+  const SHELL = '#dfdcd5', SHELL2 = '#c5c1b8', TRIM = '#22262c', METAL = '#7e8690', WIN_GL = '#dfeef3', CEDAR = '#a57c52';
   const ARCH = [
-    // 0 現代懸挑膠囊館
+    // 0 現代懸挑清水模展館
     (P, B) => {
-      P(B, 'rbox', [0, 0.055, 0], [0.98, 0.11, 0.8], 0, TRIM);
-      P(B, 'rbox', [0, 0.37, 0], [0.9, 0.56, 0.72], 0, SHELL);
-      P(B, 'rbox', [0, 0.68, 0], [0.78, 0.1, 0.62], 0, SHELL2);
-      P(B, 'box', [0, 0.39, 0.362], [0.74, 0.18, 0.02], 0, WIN_GL);
-      P(B, 'box', [0, 0.47, 0.368], [0.74, 0.04, 0.02], 0, '', 'teal');
-      for (const s of [-1, 1]) P(B, 'box', [s * 0.452, 0.38, 0], [0.02, 0.14, 0.54], 0, '', 'teal');
-      P(B, 'box', [0.28, 0.2, 0.366], [0.16, 0.26, 0.02], 0, TRIM);
-      P(B, 'box', [0, 0.745, 0], [0.58, 0.03, 0.42], 0, '#274464');             // 屋頂太陽能板
-      P(B, 'cyl', [-0.24, 0.79, -0.12], [0.14, 0.08, 0.14], 0, METAL);
+      P(B, 'box', [0, 0.055, 0], [0.98, 0.11, 0.8], 0, TRIM);
+      P(B, 'box', [0, 0.37, 0], [0.9, 0.54, 0.72], 0, SHELL);
+      P(B, 'box', [0, 0.67, 0], [0.94, 0.07, 0.76], 0, SHELL2);
+      P(B, 'box', [0, 0.38, 0.362], [0.74, 0.28, 0.012], 0, WIN_GL, 'glass');
+      for (const x of [-0.36, -0.12, 0.12, 0.36]) P(B, 'box', [x, 0.38, 0.366], [0.02, 0.28, 0.02], 0, TRIM);
+      for (const s of [-1, 1]) P(B, 'box', [s * 0.454, 0.38, 0], [0.016, 0.24, 0.52], 0, CEDAR);
+      P(B, 'box', [0.28, 0.22, 0.366], [0.16, 0.28, 0.02], 0, TRIM);
+      P(B, 'box', [0, 0.72, 0], [0.62, 0.025, 0.44], 0, '#2a394c');               // 屋頂太陽能光電板
+      P(B, 'cyl', [-0.24, 0.76, -0.12], [0.14, 0.07, 0.14], 0, METAL);
       return 0.82;
     },
-    // 1 濱海玻璃天文穹頂艙
+    // 1 濱海清玻璃天文穹頂館
     (P, B) => {
       P(B, 'cyl', [0, 0.055, 0], [0.94, 0.11, 0.94], 0, TRIM);
       P(B, 'cyl', [0, 0.28, 0], [0.85, 0.36, 0.85], 0, SHELL);
-      P(B, 'torus', [0, 0.37, 0], [1.05, 1.05, 0.9], 0, '', 'teal');
-      P(B, 'dome', [0, 0.46, 0], [0.82, 0.64, 0.82], 0, WIN_GL);
-      P(B, 'torus', [0, 0.48, 0], [0.92, 0.92, 0.65], 0, METAL);
-      P(B, 'cyl', [0, 0.82, 0], [0.13, 0.07, 0.13], 0, METAL);
+      P(B, 'cyl', [0, 0.46, 0], [0.88, 0.04, 0.88], 0, TRIM);
+      P(B, 'dome', [0, 0.48, 0], [0.82, 0.62, 0.82], 0, WIN_GL, 'glass');
+      P(B, 'cyl', [0, 0.56, 0], [0.4, 0.2, 0.4], 0, '#2e3844');                  // 內部結構核心
+      P(B, 'torus', [0, 0.48, 0], [0.92, 0.92, 0.55], 0, METAL);
+      P(B, 'cyl', [0, 0.82, 0], [0.13, 0.07, 0.13], 0, TRIM);
       P(B, 'box', [0, 0.2, 0.425], [0.18, 0.24, 0.02], 0, TRIM);
       return 0.88;
     },
-    // 2 雙層露台科技別墅
+    // 2 雙層懸挑露台建築
     (P, B) => {
-      P(B, 'rbox', [0, 0.055, 0], [0.96, 0.11, 0.76], 0, TRIM);
-      P(B, 'rbox', [0, 0.3, 0], [0.88, 0.42, 0.68], 0, SHELL);
-      P(B, 'rbox', [-0.12, 0.67, -0.04], [0.6, 0.34, 0.54], 0, SHELL2);
-      P(B, 'box', [0, 0.32, 0.343], [0.74, 0.14, 0.02], 0, WIN_GL);
-      P(B, 'box', [0, 0.39, 0.348], [0.74, 0.035, 0.02], 0, '', 'teal');
-      P(B, 'box', [-0.12, 0.68, 0.232], [0.46, 0.12, 0.02], 0, '', 'amber');
-      P(B, 'rbox', [0.3, 0.55, 0.1], [0.2, 0.08, 0.2], 0, METAL);
+      P(B, 'box', [0, 0.055, 0], [0.96, 0.11, 0.76], 0, TRIM);
+      P(B, 'box', [0, 0.3, 0], [0.88, 0.4, 0.68], 0, SHELL);
+      P(B, 'box', [-0.1, 0.66, -0.04], [0.64, 0.32, 0.56], 0, SHELL2);
+      P(B, 'box', [0, 0.31, 0.343], [0.74, 0.2, 0.012], 0, WIN_GL, 'glass');
+      P(B, 'box', [0, 0.42, 0.346], [0.78, 0.024, 0.03], 0, TRIM);
+      P(B, 'box', [-0.1, 0.66, 0.244], [0.5, 0.18, 0.012], 0, WIN_GL, 'glass');
+      P(B, 'box', [-0.1, 0.52, 0.246], [0.54, 0.04, 0.04], 0, CEDAR);            // 雪松木陽台飾帶
+      P(B, 'box', [0.3, 0.54, 0.1], [0.22, 0.08, 0.22], 0, METAL);
       return 0.88;
     },
-    // 3 未來摩天監控塔
+    // 3 現代清水模與玻璃帷幕塔
     (P, B) => {
-      P(B, 'rbox', [0, 0.055, 0], [0.82, 0.11, 0.82], 0, TRIM);
-      P(B, 'rbox', [0, 0.54, 0], [0.64, 0.96, 0.64], 0, SHELL);
+      P(B, 'box', [0, 0.055, 0], [0.82, 0.11, 0.82], 0, TRIM);
+      P(B, 'box', [0, 0.54, 0], [0.64, 0.96, 0.64], 0, SHELL);
       for (let i = 0; i < 3; i++) {
-        P(B, 'box', [0, 0.26 + i * 0.26, 0.322], [0.5, 0.1, 0.02], 0, WIN_GL);
-        P(B, 'box', [0, 0.305 + i * 0.26, 0.326], [0.5, 0.03, 0.02], 0, '', i === 2 ? 'amber' : 'teal');
+        P(B, 'box', [0, 0.26 + i * 0.26, 0.322], [0.52, 0.13, 0.012], 0, WIN_GL, 'glass');
+        P(B, 'box', [0, 0.33 + i * 0.26, 0.326], [0.56, 0.02, 0.024], 0, TRIM);
       }
-      P(B, 'rbox', [0, 1.04, 0], [0.54, 0.08, 0.54], 0, TRIM);
+      P(B, 'box', [0, 1.04, 0], [0.56, 0.07, 0.56], 0, TRIM);
       P(B, 'cyl', [0.16, 1.18, 0.12], [0.022, 0.24, 0.022], 0, METAL);
       return 1.12;
     }
   ];
 
-  // 島中央的「系統核心」：深色金屬基台＋雙環青光反應爐玻璃柱
+  // 島中央的「系統核心」：清水模基台＋黑鋼框清玻璃中庭＋柔和能量柱
   function buildHQ(P, B) {
     P(B, 'cyl', [0, 0.06, 0], [1.18, 0.12, 1.18], 0, TRIM);
     P(B, 'cyl', [0, 0.28, 0], [1.02, 0.34, 1.02], 0, SHELL);
-    P(B, 'torus', [0, 0.36, 0], [1.24, 1.24, 0.8], 0, '', 'teal');
-    P(B, 'cyl', [0, 0.56, 0], [0.8, 0.2, 0.8], 0, SHELL2);
-    P(B, 'cyl', [0, 0.94, 0], [0.36, 0.58, 0.36], 0, '#183448');
-    P(B, 'cyl', [0, 0.94, 0], [0.12, 0.54, 0.12], 0, '', 'teal');
-    P(B, 'torus', [0, 0.94, 0], [0.46, 0.46, 0.55], 0, '', 'amber');
-    P(B, 'cyl', [0, 1.25, 0], [0.44, 0.06, 0.44], 0, TRIM);
-    for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + Math.PI / 4; P(B, 'box', [Math.cos(a) * 0.21, 0.94, Math.sin(a) * 0.21], [0.032, 0.58, 0.032], a, METAL); }
+    P(B, 'cyl', [0, 0.46, 0], [1.06, 0.04, 1.06], 0, TRIM);
+    P(B, 'cyl', [0, 0.56, 0], [0.8, 0.18, 0.8], 0, SHELL2);
+    P(B, 'cyl', [0, 0.94, 0], [0.38, 0.58, 0.38], 0, WIN_GL, 'glass');
+    P(B, 'cyl', [0, 0.94, 0], [0.11, 0.54, 0.11], 0, '', 'teal');
+    P(B, 'cyl', [0, 1.25, 0], [0.46, 0.06, 0.46], 0, TRIM);
+    for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + Math.PI / 4; P(B, 'box', [Math.cos(a) * 0.21, 0.94, Math.sin(a) * 0.21], [0.032, 0.58, 0.032], a, TRIM); }
     P(B, 'box', [0, 0.22, 0.51], [0.24, 0.26, 0.02], 0, TRIM);
   }
 
@@ -826,7 +887,7 @@ async function main() {
   }
 
   const instanceable = o => {
-    if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh) return false;
+    if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || !o.visible) return false;
     if (o.children.length) return false;
     const m = o.material;
     if (!m || Array.isArray(m) || m.transparent || m.visible === false) return false;
@@ -1089,7 +1150,7 @@ async function main() {
   }
   // 每支 API 的建築：場景包提供 apiArch（陣列，依名稱固定挑一種）；失敗就退回預設膠囊建物
   function putApiBuilding(put, base, m, rnd) {
-    if (sampleDesk && SCN?.id === 'office') {
+    if (sampleDesk && SCN?.id === 'office' && SCN.studioDesk !== false) {
       put.sampleDesk(base);
       return 0.86;
     }
@@ -1125,14 +1186,13 @@ async function main() {
     const defaultHubBody = () => {
       kit.put(B, 'cyl', [0, 0.08, 0], [1.7, 0.16, 1.7], 0, TRIM);
       kit.put(B, 'cyl', [0, 0.42, 0], [1.5, 0.56, 1.5], 0, SHELL);
-      kit.put(B, 'torus', [0, 0.52, 0], [1.86, 1.86, 1.2], 0, '', 'teal');
-      kit.put(B, 'cyl', [0, 0.8, 0], [1.2, 0.22, 1.2], 0, SHELL2);
-      kit.put(B, 'dome', [0, 0.9, 0], [1.1, 0.7, 1.1], 0, '#c9d1d6');
-      kit.put(B, 'torus', [0, 0.95, 0], [1.16, 1.16, 0.7], 0, '', 'teal');
-      kit.put(B, 'cyl', [0, 1.34, 0], [0.5, 0.12, 0.5], 0, METAL);
-      for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; kit.put(B, 'box', [Math.cos(a) * 0.62, 0.42, Math.sin(a) * 0.62 * 1], [0.06, 0.5, 0.06], -a, METAL); }
-      kit.put(B, 'rbox', [0, 0.32, 0.74], [0.42, 0.42, 0.1], 0, TRIM);           // 大門
-      kit.put(B, 'box', [0, 0.32, 0.795], [0.32, 0.32, 0.01], 0, '', 'teal');
+      kit.put(B, 'cyl', [0, 0.72, 0], [1.54, 0.05, 1.54], 0, TRIM);
+      kit.put(B, 'cyl', [0, 0.82, 0], [1.2, 0.18, 1.2], 0, SHELL2);
+      kit.put(B, 'dome', [0, 0.9, 0], [1.1, 0.68, 1.1], 0, WIN_GL, 'glass');
+      kit.put(B, 'cyl', [0, 1.34, 0], [0.5, 0.1, 0.5], 0, TRIM);
+      for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; kit.put(B, 'box', [Math.cos(a) * 0.62, 0.42, Math.sin(a) * 0.62], [0.055, 0.5, 0.055], -a, TRIM); }
+      kit.put(B, 'box', [0, 0.32, 0.74], [0.44, 0.42, 0.08], 0, TRIM);             // 大門外框
+      kit.put(B, 'box', [0, 0.32, 0.785], [0.34, 0.34, 0.012], 0, WIN_GL, 'glass');
     };
     if (HC.body) { try { HC.body(kit.put, B, H); } catch (e) { console.warn('[場景] 能量站外觀失敗，改用預設：', e); defaultHubBody(); } } else defaultHubBody();
     if (HC.addon) { try { HC.addon(kit.put, B, H); } catch (e) { console.warn('[場景] 能量站附加物失敗，略過：', e); } }
@@ -1307,8 +1367,24 @@ async function main() {
       : new THREE.CircleGeometry(R - 0.03, 6).rotateZ(Math.PI / 6).rotateX(-Math.PI / 2);
     const p = topGeo.attributes.position, uv = topGeo.attributes.uv;
     for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) + pos.x) / 2.6, (p.getZ(i) + pos.z) / 2.6);
-    const top = new THREE.Mesh(topGeo, new THREE.MeshStandardMaterial({ map: padTex.top[idx % padTex.top.length], roughness: PD.roughness ?? 0.95,
-      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+    const pbrCfg = PD.pbr || (SCN && SCN.world && SCN.world.pbr);
+    const pbrSpec = pbrCfg && location.protocol !== 'file:'
+      ? (isHub ? (pbrCfg.hub || pbrCfg.room) : (pbrCfg.room || pbrCfg.hub))
+      : null;
+    const topMat = pbrSpec && pbrSpec.map
+      ? new THREE.MeshStandardMaterial({
+          map: loadPbrTex(pbrSpec.map, true, pbrSpec.repeat || 1),
+          normalMap: pbrSpec.normal ? loadPbrTex(pbrSpec.normal, false, pbrSpec.repeat || 1) : null,
+          normalScale: new THREE.Vector2(pbrSpec.normalScale ?? 0.45, pbrSpec.normalScale ?? 0.45),
+          roughnessMap: pbrSpec.rough ? loadPbrTex(pbrSpec.rough, false, pbrSpec.repeat || 1) : null,
+          roughness: pbrSpec.roughness ?? (pbrSpec.rough ? 0.92 : (PD.roughness ?? 0.85)),
+          metalness: pbrSpec.metalness ?? 0.04,
+          color: pbrSpec.tint || '#ffffff'
+        })
+      : new THREE.MeshStandardMaterial({
+          map: padTex.top[idx % padTex.top.length], roughness: PD.roughness ?? 0.95
+        });
+    const top = new THREE.Mesh(topGeo, topMat);
     top.position.y = TOP; top.receiveShadow = true;
     isl.add(top);
     const place = (g, tex, color, y) => {       // 把幾何體（已躺平）貼上貼圖放到島面上；貼圖座標用世界座標，相鄰區域的磚紋才接得起來
@@ -1340,11 +1416,13 @@ async function main() {
       disc((isHub ? 1.5 : 1.4) * ISLE, (isHub ? 1.5 : 1.4) * ISLE + 0.06, null, PD.plazaEdge || '#8a8f96', TOP + 0.004);   // 廣場收邊
       disc(RING - 0.12 * ISLE, RING + 0.12 * ISLE, padTex.path, '#ffffff', TOP + 0.003, 6).rotation.y = 0;   // 步道環
     }
-    // 島面邊緣的土層／牆緣（看起來有厚度）
-    const lipMat = new THREE.MeshStandardMaterial({ color: PD.lip || '#4f6b3d', roughness: 0.95 });
-    const lip = rect ? new THREE.Mesh(new THREE.BoxGeometry(2 * SHAPE.hx, 0.14, 2 * SHAPE.hz), lipMat)
-      : new THREE.Mesh(new THREE.CylinderGeometry(R, R - 0.02, 0.14, 6, 1, true), lipMat);
-    lip.position.y = rect ? TOP - 0.075 : TOP - 0.07; lip.visible = !(rect && PD.noLip); isl.add(lip);
+    // 島面邊緣的土層／牆緣（看起來有厚度；pad.noLip 時完全不建，矩形頂面低於 TOP 0.025m 避免遠距穿透地板）
+    if (!(rect && PD.noLip)) {
+      const lipMat = new THREE.MeshStandardMaterial({ color: PD.lip || '#4f6b3d', roughness: 0.95 });
+      const lip = rect ? new THREE.Mesh(new THREE.BoxGeometry(2 * SHAPE.hx, 0.12, 2 * SHAPE.hz), lipMat)
+        : new THREE.Mesh(new THREE.CylinderGeometry(R, R - 0.02, 0.14, 6, 1, true), lipMat);
+      lip.position.y = rect ? TOP - 0.085 : TOP - 0.07; isl.add(lip);
+    }
     // 底座：預設是岩石底的浮島；場景包可改成落地的基座（pedestal）或不要底座（none）。矩形區域沒有岩石底，一律當成 none
     const depth = isHub ? 2.6 : 1.8 + rnd() * 0.5;
     const under = rect && (!PD.underside || PD.underside.type === 'rock') ? { type: 'none' } : (PD.underside || { type: 'rock' });
@@ -1381,44 +1459,39 @@ async function main() {
     return top;
   }
 
-  // 島緣：路燈（含光池）、大樹、灌木、花
+  // 島緣：現代景觀燈柱、自然松柏與闊葉林木、灌木
   function decorateRim(kit, isl, rnd, idx, isHub = false) {
-    const treeKinds = ['round', 'cherry', 'round', 'pine', 'cherry', 'round'];
+    const treeKinds = ['round', 'pine', 'round', 'pine', 'round', 'pine'];
     for (let k = 0; k < 6; k++) {
       const a = Math.PI / 2 + k * Math.PI / 3;
       const vx = Math.cos(a), vz = -Math.sin(a);
       const lx = vx * 1.92 * ISLE, lz = vz * 1.92 * ISLE;
-      // 路燈
+      // 現代黑鋼景觀燈柱
       kit.put(null, 'cyl', [lx, TOP + 0.03, lz], [0.09, 0.06, 0.09], 0, TRIM);
-      kit.put(null, 'cyl', [lx, TOP + 0.26, lz], [0.03, 0.46, 0.03], 0, '#3a4250');
-      kit.put(null, 'cyl', [lx, TOP + 0.53, lz], [0.09, 0.03, 0.09], 0, '#3a4250');
-      kit.put(null, 'box', [lx, TOP + 0.46, lz], [0.08, 0.1, 0.08], 0, '', true);
-      nightGlow('#ffc777', 0.36, 0.6, new THREE.Vector3(lx, TOP + 0.46, lz), isl);
-      nightGlow('#ffb45a', 0.9, 0.3, new THREE.Vector3(lx, TOP + 0.012, lz), isl, true);
+      kit.put(null, 'cyl', [lx, TOP + 0.26, lz], [0.03, 0.46, 0.03], 0, TRIM);
+      kit.put(null, 'cyl', [lx, TOP + 0.53, lz], [0.09, 0.03, 0.09], 0, TRIM);
+      kit.put(null, 'box', [lx, TOP + 0.46, lz], [0.075, 0.09, 0.075], 0, '', true);
+      nightGlow('#ffcf86', 0.34, 0.5, new THREE.Vector3(lx, TOP + 0.46, lz), isl);
+      nightGlow('#ffb45a', 0.82, 0.24, new THREE.Vector3(lx, TOP + 0.012, lz), isl, true);
       if (k === 3 && !isHub) continue; // 前方頂點留給主機
-      // 每條邊上的植栽
+      // 每條邊上的植栽（低彩度自然綠植）
       const b = a + Math.PI / 6;
-      const ex = Math.cos(b) * 1.68 * ISLE, ez = -Math.sin(b) * 1.68 * ISLE;   // 步道外側、島緣內側
+      const ex = Math.cos(b) * 1.68 * ISLE, ez = -Math.sin(b) * 1.68 * ISLE;
       if (k % 2 === 0 || isHub) {
         const tk = treeKinds[(idx + k) % treeKinds.length];
         const tx = ex, tz = ez, s = 0.62 + rnd() * 0.25;
-        kit.put(null, 'cyl', [tx, TOP + 0.2 * s, tz], [0.07 * s, 0.4 * s, 0.07 * s], 0, '#6e5442');
+        kit.put(null, 'cyl', [tx, TOP + 0.2 * s, tz], [0.065 * s, 0.4 * s, 0.065 * s], 0, '#5a4634');
         if (tk === 'pine') {
-          for (let l = 0; l < 3; l++) kit.put(null, 'cone', [tx, TOP + (0.42 + l * 0.2) * s, tz], [(0.5 - l * 0.12) * s, 0.4 * s, (0.5 - l * 0.12) * s], 0, '#3f6b45');
+          for (let l = 0; l < 3; l++) kit.put(null, 'cone', [tx, TOP + (0.42 + l * 0.2) * s, tz], [(0.48 - l * 0.12) * s, 0.4 * s, (0.48 - l * 0.12) * s], 0, ['#345a36', '#3d663c', '#2c4f2e'][l]);
         } else {
-          const cols = tk === 'cherry' ? ['#f5b8cf', '#f2a7c3', '#fbd1df'] : ['#4f8a46', '#5f9a4f', '#447c40'];
+          const cols = ['#3d6534', '#4c783d', '#2f5629'];
           for (let l = 0; l < 6; l++) {
-            const ox = (rnd() - 0.5) * 0.36 * s, oz = (rnd() - 0.5) * 0.36 * s, oy = 0.5 + rnd() * 0.28;
-            kit.put(null, 'ico', [tx + ox, TOP + oy * s, tz + oz], [0.32 * s, 0.28 * s, 0.32 * s], rnd() * 3, cols[l % 3]);
+            const ox = (rnd() - 0.5) * 0.34 * s, oz = (rnd() - 0.5) * 0.34 * s, oy = 0.5 + rnd() * 0.26;
+            kit.put(null, 'ico', [tx + ox, TOP + oy * s, tz + oz], [0.3 * s, 0.26 * s, 0.3 * s], rnd() * 3, cols[l % 3]);
           }
         }
       } else {
-        for (let l = 0; l < 3; l++) kit.put(null, 'ico', [ex + (rnd() - 0.5) * 0.3, TOP + 0.07, ez + (rnd() - 0.5) * 0.12], [0.18, 0.14, 0.18], rnd() * 3, ['#4f8a46', '#5b944c', '#6aa257'][l]);
-      }
-      // 花
-      for (let f = 0; f < 5; f++) {
-        const fa = b + (rnd() - 0.5) * 0.7, fr = (1.66 + rnd() * 0.05) * ISLE;
-        kit.put(null, 'sphere', [Math.cos(fa) * fr, TOP + 0.04, -Math.sin(fa) * fr], [0.05, 0.05, 0.05], 0, ['#ffffff', '#ffd66b', '#f7a8c4'][f % 3]);
+        for (let l = 0; l < 3; l++) kit.put(null, 'ico', [ex + (rnd() - 0.5) * 0.3, TOP + 0.07, ez + (rnd() - 0.5) * 0.12], [0.18, 0.14, 0.18], rnd() * 3, ['#3d6534', '#4c783d', '#588446'][l]);
       }
     }
   }
@@ -1566,7 +1639,12 @@ async function main() {
         for (let q = qa; q <= qb; q++) for (let r = ra; r <= rb; r++) if (!byKey.has(key(q, r))) { const w = axialToWorld(q, r).sub(center); emptyCells.push({ q, r, x: w.x, z: w.z }); }
         const xs = cells.map(c => c.x), zs = cells.map(c => c.z);
         const ctx = { cells, emptyCells, hx, hz, gap: [2 * hx * (sp - 1), 2 * hz * (sp - 1)], bbox: { minX: Math.min(...xs) - hx, maxX: Math.max(...xs) + hx, minZ: Math.min(...zs) - hz, maxZ: Math.max(...zs) + hz },
-          has: (q, r) => byKey.has(key(q, r)), cellAt: (q, r) => byKey.get(key(q, r)) || null };
+          has: (q, r) => byKey.has(key(q, r)), cellAt: (q, r) => byKey.get(key(q, r)) || null,
+          addFloor: (fx, fz, useHub = false) => {
+            const fg = new THREE.Group(); fg.position.set(fx, 0, fz);
+            addIslandTop(fg, new THREE.Vector3(fx, 0, fz), 1, mulberry32(Math.round(fx * 31 + fz * 17) + 9), useHub);
+            group.add(fg);
+          } };
         const akit = makeKit(mulberry32(777));
         SCN.assemble(akit.put, ctx, H);
         const built = akit.build(); built.traverse(o => { if (o.isMesh) o.userData.noInstance = true; });
@@ -1623,15 +1701,20 @@ async function main() {
     if (city && city.hub) { city.hub.setUsage(usage); tuneEnv(city.hub.group); dirty = true; }
   });
 
-  // 環境反射只給一點點，保留黏土霧面感
+  // 環境反射：HDRI 寫實場景提高地板與物件質感反射，風格化場景保留霧面感
   const tunedMats = new WeakSet();
   function tuneEnv(root) {
+    const hasHdri = !!(SCN && SCN.world && SCN.world.hdri);
+    const baseEnv = SCN?.world?.envIntensity ?? (hasHdri ? 0.56 : 0.42);
     root.traverse(o => {
       const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
       for (const m of ms) {
         if (!m.isMeshStandardMaterial || tunedMats.has(m)) continue;
         tunedMats.add(m);
-        m.envMapIntensity = m.map && o.isSkinnedMesh ? 0.68 : 0.42;
+        if (m === glassMat) { m.envMapIntensity = hasHdri ? 1.1 : 0.8; continue; }
+        m.envMapIntensity = m.map && o.isSkinnedMesh ? (hasHdri ? 0.78 : 0.68)
+          : (m.normalMap || m.roughnessMap) ? (hasHdri ? 0.85 : 0.6)
+          : baseEnv;
       }
     });
   }
@@ -2296,11 +2379,15 @@ async function main() {
     const bt = document.getElementById('islBrandTitle'), bb = document.getElementById('islBrandBlurb');
     if (bt) bt.textContent = brand.title || DEFAULT_BRAND.title;
     if (bb) bb.textContent = brand.blurb || DEFAULT_BRAND.blurb;
-    if (id === 'office') void loadOfficeDesk();
-    studioLink.style.display = id === 'office' ? 'inline-block' : 'none';
+    const studioOn = id === 'office' && SCN?.studioDesk !== false;
+    if (studioOn) void loadOfficeDesk();
+    studioLink.style.display = studioOn ? 'inline-block' : 'none';
     const sb = wrap.querySelector('button[data-act="scene"]');
     if (sb) { sb.lastElementChild.textContent = (SCN && SCN.name || '浮島') + ' ▾'; sb.firstElementChild.textContent = SCN && SCN.icon || '🏝️'; }
     window.islandSound?.scene(sceneId);
+    void applyHdri(W.hdri || '');
+    syncPostPasses();
+    resize();
     applyTime();
     if (rebuild) { structureKey = '__scene__'; update(data); overview(true); }
     dirty = true;
@@ -2411,8 +2498,8 @@ async function main() {
     labelRenderer.setSize(w, h);
     if (composer) {
       composer.setPixelRatio(renderer.getPixelRatio());
-      // 光暈關閉時不走後製，渲染目標縮到最小，釋放顯示記憶體；開回光暈時再放大
-      if (bloomPass && bloomPass.enabled) composer.setSize(w, h); else composer.setSize(1, 1);
+      // 光暈與 AO 皆關閉時不走後製，渲染目標縮到最小，釋放顯示記憶體；任一開啟時再放大
+      if (syncPostPasses()) composer.setSize(w, h); else composer.setSize(1, 1);
     }
     const refit = camInit && !selected && !flight && Math.abs(camera.aspect - w / h) > 0.001 &&
       Math.abs(camera.position.distanceTo(controls.target) - overviewDistance) < 0.05;
@@ -2436,7 +2523,7 @@ async function main() {
     balance: { label: '平衡',     shadow: true,  bloom: !isMobile, bloomStrength: 0.22, crewCull: 52, prCap: 1.5 },
     pretty:  { label: '畫質優先', shadow: true,  bloom: true,  bloomStrength: 0.30, crewCull: 72, prCap: 2 }
   };
-  let presetName = (() => {
+  presetName = (() => {
     // Respect saved settings. New desktop sessions start with shadows and adaptive resolution.
     const initial = isMobile ? 'fast' : 'balance';
     try { const saved = localStorage.getItem('island-preset'); return Object.hasOwn(PRESETS, saved) ? saved : initial; }
@@ -2448,10 +2535,11 @@ async function main() {
     try { localStorage.setItem('island-preset', name); } catch { /* 忽略 */ }
     renderer.shadowMap.enabled = p.shadow;
     scene.traverse(o => { if (o.isMesh && o.material) o.material.needsUpdate = true; });
-    if (composer && composer.passes[1]) {
-      composer.passes[1].enabled = p.bloom;
-      if (p.bloomStrength) composer.passes[1].strength = p.bloomStrength;
+    if (bloomPass) {
+      bloomPass.enabled = p.bloom;
+      if (p.bloomStrength) bloomPass.strength = p.bloomStrength;
     }
+    syncPostPasses();
     life.setCrewCull && life.setCrewCull(p.crewCull);
     PR_MIN = name === "pretty" && !isMobile ? 1.25 : 1;
     const target = Math.min(PR_MAX, p.prCap, name === 'pretty' ? 2 : name === 'balance' ? 1.25 : 1);
@@ -2665,7 +2753,7 @@ async function main() {
     rafCount++;
     // 沒人操作、沒有鏡頭動畫、沒選取任何東西時降低更新頻率（動畫時間仍照實際經過的時間推進）：
     // 閒置 4 秒 → 每 2 幀畫一次（約 30fps）；閒置 20 秒或視窗沒有焦點 → 每 4 幀畫一次（約 15fps）
-    if (frame > 0 && tickId && !flight && !selected && !perfOn) {
+    if (frame > 0 && tickId && !flight && !selected && !perfOn && !labelsDirty) {
       const idle = performance.now() - lastActive;
       const stride = (idle > 20000 || !document.hasFocus()) ? 4 : idle > 4000 ? 2 : 1;
       if (rafCount % stride) return;
@@ -2780,7 +2868,7 @@ async function main() {
       lastShadow = nowMs;
     }
     if (!reduceMotion.matches) city?.arcade.tick(performance.now()*.00065);
-    if (composer && bloomPass && bloomPass.enabled) composer.render(); else renderer.render(scene, camera);
+    if (composer && ((bloomPass && bloomPass.enabled) || (gtaoPass && gtaoPass.enabled))) composer.render(); else renderer.render(scene, camera);
     labelRenderer.render(scene, camera);
     if (frame === 0) loading.classList.add('hide');
     autoQuality(rafCount);
