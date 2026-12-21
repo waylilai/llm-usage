@@ -142,6 +142,21 @@ const enc = async v => 'enc:' + Buffer.from(v).toString('base64'), dec = async v
     ins.flush();
     const count=ins.historyFor()[0].points.length;now+=600000;const same=result(35);same[0].lastSuccess-=600000;ins.onUsage(same);
     test('cached samples are not recorded as new measurements',()=>assert.equal(ins.historyFor()[0].points.length,count));
+    // Chromium net.fetch 卡在錯誤狀態時（直接呼叫同網址卻可以），改用直接連線重試，並保留真實錯誤碼
+    {
+      const fbDir = path.join(temp, 'fallback'); fs.mkdirSync(fbDir);
+      let directOk = true, directCalls = 0;
+      const brokenNet = { fetch: async () => { throw new TypeError('net::ERR_PROXY_CONNECTION_FAILED'); } };
+      const directFetch = async () => { directCalls++; if (directOk) return { status: 200, body: { cancel: async () => {} } }; const e = new TypeError('fetch failed'); e.cause = { code: 'ENOTFOUND' }; throw e; };
+      const fb = createMonitors({ app: { getPath: () => fbDir, on() {} }, encrypt: enc, decrypt: dec, notify() {}, onChange() {}, net: brokenNet, directFetch });
+      const fbHandlers = {}; fb.registerIpc({ handle: (k, fn) => { fbHandlers[k] = fn; } });
+      const saved = await fbHandlers['monitors:save'](null, { name: 'FB', url: 'https://example.test/ok', enabled: false, intervalSec: 3600 });
+      const okRec = await fb.checkOne(saved.id);
+      test('broken Chromium network falls back to a direct request', () => { assert.equal(okRec.ok, true); assert.equal(okRec.status, 200); assert.equal(directCalls, 1); });
+      directOk = false;
+      const badRec = await fb.checkOne(saved.id);
+      test('connection failures keep the real error codes', () => { assert.equal(badRec.ok, false); assert.match(badRec.err, /ERR_PROXY_CONNECTION_FAILED/); assert.match(badRec.err, /ENOTFOUND/); });
+    }
     console.log(`Reliability: ${checks} checks passed`);
   } finally { for(const timer of timers)clearTimeout(timer);global.setTimeout=originalTimeout;global.setInterval=originalInterval;assert.equal(path.dirname(path.resolve(temp)),path.resolve(os.tmpdir()));fs.rmSync(temp,{recursive:true,force:true}); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

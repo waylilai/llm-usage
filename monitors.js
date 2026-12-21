@@ -129,7 +129,7 @@ function parseMonitorImport(raw, defaultSystem = '') {
   return out.filter(Boolean).slice(0, 100);
 }
 
-module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, onChange }) {
+module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, onChange, directFetch = typeof fetch === 'function' ? fetch : null }) {
   const dir = () => app.getPath('userData');
   const listFile = () => path.join(dir(), 'monitors.json');
   const histFile = () => path.join(dir(), 'monitor-history.json');
@@ -248,20 +248,37 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
     try { const x = new URL(u); return x.host + (x.pathname === '/' ? '' : x.pathname); } catch { return '無效網址'; }
   }
 
+  // 錯誤細節（例如 net::ERR_PROXY_CONNECTION_FAILED、ENOTFOUND、CERT_HAS_EXPIRED），讓使用者看得出真正原因
+  function errDetail(e) {
+    const parts = [e && e.message, e && e.cause && (e.cause.code || e.cause.message)].filter(Boolean).map(String);
+    const code = parts.join(' ').match(/net::ERR_[A-Z_]+|\b(E[A-Z]{3,}|[A-Z_]*CERT[A-Z_]*|UNABLE_TO_[A-Z_]+|DEPTH_ZERO_SELF_SIGNED_CERT)\b/);
+    return code ? code[0] : (parts[0] || '').slice(0, 80);
+  }
+
   async function runCheck(m, headersText) {
     const started = Date.now();
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), (Number(m.timeoutSec) || DEFAULTS.timeoutSec) * 1000);
     const method = (m.method || 'GET').toUpperCase();
+    const init = () => ({
+      method,
+      headers: parseHeaders(headersText),
+      body: ['GET', 'HEAD'].includes(method) || !m.body ? undefined : m.body,
+      signal: ctrl.signal,
+      cache: 'no-store',
+      redirect: 'follow'
+    });
     try {
-      const r = await net.fetch(m.url, {
-        method,
-        headers: parseHeaders(headersText),
-        body: ['GET', 'HEAD'].includes(method) || !m.body ? undefined : m.body,
-        signal: ctrl.signal,
-        cache: 'no-store',
-        redirect: 'follow'
-      });
+      let r;
+      try {
+        r = await net.fetch(m.url, init());
+      } catch (e) {
+        // Chromium 網路層（net.fetch）長時間執行後可能因網路／Proxy 切換卡在錯誤狀態，
+        // 而直接呼叫同一個網址是通的。逾時以外的連線錯誤改用 Node 直接連線再試一次。
+        if (ctrl.signal.aborted || !directFetch) throw e;
+        try { r = await directFetch(m.url, init()); }
+        catch (e2) { if (!ctrl.signal.aborted) e2.firstErr = e; throw e2; }
+      }
       let ok = statusOk(m.expectStatus, r.status);
       let err = ok ? '' : `狀態碼 ${r.status}`;
       // 不需要比對內容、也沒設「太慢」門檻時，拿到標頭就取消下載 body，不用每分鐘把整頁載完
@@ -275,10 +292,11 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       if (ok && Number(m.slowMs) > 0 && ms > Number(m.slowMs)) { ok = false; err = `回應太慢（${ms} ms）`; }
       return { t: started, ok, ms, status: r.status, err };
     } catch (e) {
-      const aborted = e && (e.name === 'AbortError' || /abort/i.test(e.message));
+      const aborted = ctrl.signal.aborted || (e && (e.name === 'AbortError' || /abort/i.test(e.message)));
+      const detail = aborted ? '' : [...new Set([e && e.firstErr && errDetail(e.firstErr), errDetail(e)].filter(Boolean))].join(' / ');
       return {
         t: started, ok: false, ms: Date.now() - started, status: 0,
-        err: aborted ? '逾時' : '無法連線' + (e && e.message ? '（請檢查網路、DNS 或憑證）' : '')
+        err: aborted ? '逾時' : '無法連線' + (detail ? `（${detail}）` : '（請檢查網路、DNS 或憑證）')
       };
     } finally {
       clearTimeout(timer);
