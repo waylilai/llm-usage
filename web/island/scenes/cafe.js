@@ -622,6 +622,27 @@
         } catch (e) { /* 精細層失敗就略過 */ }
       }
     },
+    // 新聞看板：咖啡廳的黑板菜單風格看板，木框＋小層架，面向鏡頭（+z）
+    billboard: {
+      at: (b, top) => ({ x: (b.min.x + b.max.x) / 2, y: top, z: b.min.z - 1.5, yaw: 0 }),
+      screen: { w: 12, h: 6 },
+      style: { bg: '#1f2b24', fg: '#f2efe4', accent: '#d9b37c', headerFg: '#2a1c10', header: '☕ 今日特調 · 即時熱門' },
+      build(P, B) {
+        const WOOD = '#6b4a2f', WOOD_L = '#9a7048', SW = 12, SH = 6, CY = 0.6 + SH / 2;
+        for (const s of [-1, 1]) {
+          P(B, 'rbox', [s * SW * 0.36, (CY - SH / 2) / 2, -0.15], [0.22, CY - SH / 2, 0.22], 0, WOOD);      // 木腳
+          P(B, 'rbox', [s * SW * 0.36, 0.04, -0.15], [0.7, 0.08, 0.6], 0, '#3b2a1c');
+        }
+        P(B, 'rbox', [0, CY, -0.05], [SW + 0.45, SH + 0.45, 0.16], 0, WOOD);                    // 木框
+        P(B, 'box', [0, CY, -0.14], [SW, SH, 0.06], 0, '#26332b');                              // 黑板背面
+        P(B, 'box', [0, CY - SH / 2 - 0.32, 0.12], [SW * 0.7, 0.07, 0.3], 0, WOOD_L);            // 粉筆層架
+        for (const x of [-0.26, -0.23, 0.19]) P(B, 'box', [x * SW, CY - SH / 2 - 0.27, 0.16], [0.2, 0.04, 0.04], 0, '#f2efe4');
+        P(B, 'rbox', [0, CY + SH / 2 + 0.38, -0.05], [SW * 0.38, 0.5, 0.12], 0, WOOD_L);              // 店招
+        for (const x of [-0.12, 0, 0.12]) P(B, 'cyl', [x * SW, CY + SH / 2 + 0.75, -0.05], [0.16, 0.26, 0.16], 0, '#f4efe6');   // 咖啡杯
+        for (const s of [-1, 1]) P(B, 'sphere', [s * (SW / 2 + 0.1), CY + SH / 2 + 0.3, 0.12], [0.1, 0.1, 0.1], 0, '', 'amber');
+        return { x: 0, y: CY, z: 0.05 };
+      }
+    },
     server, bot,
     packet: { geo: 'cyl', scale: [0.07, 0.1, 0.07], spin: false },
     crew: {

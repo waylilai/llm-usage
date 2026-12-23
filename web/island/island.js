@@ -832,6 +832,7 @@ async function main() {
 
   function disposeCity() {
     if (!city) return;
+    city.billboard?.dispose();
     city.group.traverse(o => {
       if (o.isInstancedMesh) o.dispose();
       if (o.isSkinnedMesh) o.skeleton?.dispose();
@@ -1212,7 +1213,7 @@ async function main() {
     // 能量站名牌
     const nameEl = document.createElement('div');
     nameEl.className = 'isl-hub-name';
-    nameEl.innerHTML = HC.name || '<i>⚡</i>LLM 能量站';
+    nameEl.innerHTML = HC.name || '<i>⚡</i>AI監控中心';
     const nameObj = new CSS2DObject(nameEl); nameObj.position.set(0, TOP + 0.62, 0.42); hub.add(nameObj);
 
     // 路燈、樹（場景包可換）
@@ -1678,7 +1679,17 @@ async function main() {
     bounds.min.y = TOP - .65; bounds.max.y = TOP + 2.2;
     const gardenAnim = window.addSceneGarden(THREE,group,bounds,water.position.y,mulberry32(137),sceneId);
     const arcade = window.buildArcadeCenter({T:THREE,CSS2DObject,group,pickables,bounds,top:TOP,sceneId,enter:id=>games.enterRoom(id)});
-    city = { group, islands, center, radius, links, hub, bounds, arcade, gardenAnim };
+    // 新聞看板（場景包宣告 billboard 才畫）：外型由場景零件畫，螢幕由 billboard.js 輪播 AI 與科技新聞
+    let billboard = null;
+    try {
+      const bkit = makeKit(mulberry32(4242));
+      billboard = window.buildBillboard ? window.buildBillboard({ T: THREE, group, pickables, kit: bkit, SCN, bounds, top: TOP, sceneId }) : null;
+      if (billboard) { const bb = bkit.build(); bb.traverse(o => { if (o.isMesh) o.userData.noInstance = true; }); group.add(bb); }
+    } catch (e) { console.warn('[看板] 建立失敗，略過：', e); billboard = null; }
+    // 總覽鏡頭的取景範圍：城市＋整塊看板（bounds 本身不變，遊樂中心、陰影等仍用 bounds）
+    const view = bounds.clone();
+    if (billboard?.box) view.union(billboard.box);
+    city = { group, islands, center, radius, links, hub, bounds, view, arcade, gardenAnim, billboard };
     life.setHub(hub.group, group);          // AI 員工從能量站出發，飛到對應的系統島
     terrain.setHole(radius + 0.8);
     tuneEnv(group);
@@ -1828,7 +1839,7 @@ async function main() {
     return `
       <button class="close" data-act="close" title="關閉（Esc）">✕</button>
       <div class="eyebrow">ENERGY HUB</div>
-      <h3>${SCN && SCN.hub && SCN.hub.noTanks ? esc(String(SCN.hub.name || 'LLM 監控室').replace(/<[^>]+>/g, '')) : '⚡ LLM 能量站'}</h3>
+      <h3>${SCN && SCN.hub && SCN.hub.noTanks ? esc(String(SCN.hub.name || 'LLM 監控室').replace(/<[^>]+>/g, '')) : '⚡ AI監控中心'}</h3>
       <div style="font-size:12.5px;line-height:1.6" class="muted">${SCN && SCN.hub && SCN.hub.noTanks ? '後牆螢幕：每一塊是一個訂閱帳號，橫條長度 = 最吃緊那個額度的剩餘百分比。每個工作中的 AI Session 是一台機器人，坐在控台前。' : '每座能量槽是一個訂閱帳號，液面高度 = 最吃緊那個額度的剩餘百分比。'}</div>
       <div style="margin-top:10px">${rows || '<div class="said">還沒有訂閱額度資料</div>'}</div>
       ${agentsSection()}`;
@@ -2143,7 +2154,7 @@ async function main() {
     }
     flight = { t0: performance.now(), p0: camera.position.clone(), t0v: controls.target.clone(), p1: pos, t1: tgt };
   }
-  function overview(instant = false, area = city?.bounds) {
+  function overview(instant = false, area = city?.view || city?.bounds) {
     if (!area) return;
     const aspect = stage.clientWidth / Math.max(1, stage.clientHeight);
     const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov/2));
@@ -2158,7 +2169,7 @@ async function main() {
         d = Math.max(d,v.dot(dir)+Math.max(Math.abs(v.dot(right))/(aspect*.88),Math.abs(v.dot(up))/.86)/tan);
       }
     d = Math.min(d,170);
-    if (area === city.bounds) overviewDistance = d;
+    if (area === city.bounds || area === city.view) overviewDistance = d;
     selected = null; refreshSelectionUI();
     controls.minPolarAngle = POLAR_MIN;
     const pos = tgt.clone().add(dir.multiplyScalar(d));
@@ -2474,6 +2485,7 @@ async function main() {
     const hit = ray.intersectObjects([...life.botPickables, ...pickables], false).find(h => h.object.userData.type);
     if (!hit) return deselect();
     const u = hit.object.userData;
+    if (u.type === 'billboard') { const l = city?.billboard?.link(); if (l) window.open(l, '_blank', 'noopener,noreferrer'); return; }
     if (u.type === 'arcade') return games.enterRoom(u.id);
     if (u.type === 'agent') select({ type: 'agent', id: u.id });
     else if (u.type === 'api') select({ type: 'api', sys: u.sys, id: u.id });
@@ -2482,6 +2494,18 @@ async function main() {
     else if (u.type === 'hub') select({ type: 'hub' });
     else select({ type: 'island', sys: u.sys });
   });
+  // 新聞看板：滑鼠停在看板上時暫停輪播；有連結時游標變手指（每 0.1 秒最多判斷一次）
+  let bbHoverAt = 0;
+  renderer.domElement.addEventListener('pointermove', e => {
+    const bb = city?.billboard; if (!bb || e.pointerType === 'touch') return;
+    const t = performance.now(); if (t - bbHoverAt < 100) return; bbHoverAt = t;
+    const r = renderer.domElement.getBoundingClientRect();
+    ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const on = ray.intersectObject(bb.mesh, false).length > 0;
+    bb.setHover(on); renderer.domElement.style.cursor = on && bb.link() ? 'pointer' : '';
+  });
+  renderer.domElement.addEventListener('pointerleave', () => { city?.billboard?.setHover(false); renderer.domElement.style.cursor = ''; });
   let lastActive = performance.now();
   controls.addEventListener('change', () => { dirty = true; lastActive = performance.now(); });
   // 使用者最後一次操作的時間：閒置超過幾秒就把畫面更新降到一半（約 30fps），省下一半的繪製
@@ -2743,10 +2767,10 @@ async function main() {
 
   function scheduleScene() {
     if (!tickId && inView && !document.hidden && !gamesOpen &&
-        !document.body.matches('.dashboard-simple,.no-animation')) tickId = requestAnimationFrame(tick);
+        !document.body.matches('.dashboard-simple,.no-animation,[data-wall]')) tickId = requestAnimationFrame(tick);
   }
   document.addEventListener('visibilitychange',scheduleScene);
-  new MutationObserver(scheduleScene).observe(document.body,{attributes:true,attributeFilter:['class']});
+  new MutationObserver(scheduleScene).observe(document.body,{attributes:true,attributeFilter:['class','data-wall']});
   function tick() {
     tickId = 0;
     scheduleScene();
@@ -2855,6 +2879,7 @@ async function main() {
       dirty = true;
     }
 
+    if (city?.billboard?.tick(performance.now())) dirty = true;
     if (!dirty) return;
     dirty = false;
     // 只有開光暈才走後製；光暈關閉時直接畫到畫面，省下 MSAA 渲染目標與全螢幕複製

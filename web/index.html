@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <title>LLM 能量站</title>
+  <title>AI監控中心</title>
   <link rel="icon" href="station.svg">
   <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="dashboard.css">
   <link rel="stylesheet" href="insights.css">
@@ -23,6 +23,7 @@
   }
   </script>
   <link rel="stylesheet" href="finish.css">
+  <link rel="stylesheet" href="wall.css">
 </head>
 <body class="theme-overview">
   <div class="backdrop" aria-hidden="true"></div>
@@ -52,7 +53,7 @@
     <div class="brand">
       <img class="logo" src="station.svg" alt="" width="37" height="37">
       <div>
-        <h1>LLM 能量站</h1>
+        <h1>AI監控中心</h1>
         <p id="status">連線中…</p>
       </div>
     </div>
@@ -75,6 +76,7 @@
         <a id="demoLink" href="?demo=1">查看示範</a>
       </div>
     </details>
+    <button id="btnWall" class="cmdk-btn" type="button" title="監控牆模式（W）：放在獨立螢幕長時間監看"><span>▦</span>監控牆</button>
     <button id="btnRefresh" data-icon="refresh" class="icon-btn" title="立即重新整理"></button>
   </header>
 
@@ -172,6 +174,7 @@
   <script src="island/garden.js"></script>
   <script src="island/arcade-art.js"></script>
   <script src="island/arcade-center.js"></script>
+  <script src="island/billboard.js"></script>
   <script src="island/radio.js"></script>
   <script src="island/games3d.js"></script>
   <script src="island/rooms/batting.js"></script>
@@ -188,6 +191,7 @@
   <script src="island/scenes/airport.js"></script>
   <script src="island/scenes/park.js"></script>
   <script src="dashboard.js"></script>
+  <script src="wall.js"></script>
   <script src="command-palette.js"></script>
   <script src="controls.js"></script>
 </body>

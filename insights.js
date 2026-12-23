@@ -300,7 +300,7 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
           body: [
             { type: 'TextBlock', text: title, weight: 'Bolder', size: 'Medium', color, wrap: true },
             { type: 'TextBlock', text: body, wrap: true },
-            { type: 'TextBlock', text: `LLM 能量站${version ? ' v' + version : ''} · ${fmtDate(now())}`, isSubtle: true, size: 'Small', wrap: true }
+            { type: 'TextBlock', text: `AI監控中心${version ? ' v' + version : ''} · ${fmtDate(now())}`, isSubtle: true, size: 'Small', wrap: true }
           ]
         }
       }]
@@ -319,7 +319,7 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
 
   function webhookPayload(url, title, body, level, format = 'auto') {
     const kind = detectWebhookKind(url, format);
-    const footer = `LLM 能量站${version ? ' v' + version : ''} · ${fmtDate(now())}`;
+    const footer = `AI監控中心${version ? ' v' + version : ''} · ${fmtDate(now())}`;
     if (kind === 'discord') {
       const color = { bad: 0xef4444, warn: 0xf59e0b, good: 0x22c55e }[level] || 0x38bdf8;
       return { embeds: [{ title, description: body, color, footer: { text: footer } }] };
@@ -610,7 +610,7 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
   }
 
   async function testTeams() {
-    const r = await sendTeams('✅ 測試通知', '如果你在 Teams 看到這則訊息，代表 LLM 能量站的通知設定成功。', 'good');
+    const r = await sendTeams('✅ 測試通知', '如果你在 Teams 看到這則訊息，代表 AI監控中心的通知設定成功。', 'good');
     events.push({ id: require('crypto').randomUUID(), t: now(), kind: 'test', level: r.ok ? 'good' : 'warn', title: 'Teams 測試' + (r.ok ? '成功' : '失敗'), body: r.ok ? '' : r.error, muted: false, acknowledged: false });
     saveEvents();
     return r;

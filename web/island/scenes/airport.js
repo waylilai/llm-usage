@@ -807,6 +807,26 @@
         for (let k = 0; k < 3; k++) P(B, 'box', [-0.2 - k * 0.05, 2.62 - k * 0.012, 0.12], [0.06, 0.05 - k * 0.012, 0.05 - k * 0.012], 0, k % 2 ? WHITE : ORANGE);
       }
     },
+    // 新聞看板：機場航班資訊板風格，頂部黃色標題列，面向鏡頭（+z）
+    billboard: {
+      at: (b, top) => ({ x: (b.min.x + b.max.x) / 2, y: top, z: b.min.z - 1.5, yaw: 0 }),
+      screen: { w: 12, h: 6 },
+      style: { bg: '#05080d', fg: '#ffd34d', accent: '#f2c230', headerFg: '#111111', header: 'DEPARTURES · 即時熱門' },
+      build(P, B) {
+        const FR = '#1c2733', STEEL = '#9aa6b2', SW = 12, SH = 6, CY = 0.9 + SH / 2;
+        for (const s of [-1, 1]) {
+          P(B, 'cyl', [s * SW * 0.34, (CY - SH / 2) / 2, -0.15], [0.18, CY - SH / 2, 0.18], 0, STEEL);     // 不鏽鋼柱
+          P(B, 'cyl', [s * SW * 0.34, 0.04, -0.15], [0.5, 0.08, 0.5], 0, FR);
+          P(B, 'box', [s * SW * 0.34, CY - SH / 2 - 0.2, -0.15], [0.12, 0.4, 0.12], 0, STEEL);
+        }
+        P(B, 'rbox', [0, CY, -0.05], [SW + 0.3, SH + 0.3, 0.18], 0, FR);                        // 外框
+        P(B, 'box', [0, CY, -0.15], [SW, SH, 0.06], 0, '#0a0f16');
+        P(B, 'rbox', [0, CY + SH / 2 + 0.36, -0.05], [SW + 0.3, 0.5, 0.18], 0, '#f2c230');       // 黃色標題列
+        P(B, 'box', [-SW / 2 + 0.5, CY + SH / 2 + 0.36, 0.06], [0.3, 0.3, 0.02], 0, '#111111');  // 飛機圖示底
+        P(B, 'box', [0, CY - SH / 2 - 0.2, 0.05], [SW, 0.05, 0.03], 0, '', 'white');            // 下緣燈條
+        return { x: 0, y: CY, z: 0.05 };
+      }
+    },
     server, bot,
     packet: { geo: 'box', scale: [0.1, 0.075, 0.05], spin: false },
     crew: {

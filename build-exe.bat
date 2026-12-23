@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title 打包 LLM 能量站
+title 打包 AI監控中心
 cd /d "%~dp0"
 
 where node >nul 2>nul

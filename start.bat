@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title LLM 能量站
+title AI監控中心
 cd /d "%~dp0"
 
 where node >nul 2>nul
@@ -23,5 +23,5 @@ if not exist node_modules (
   )
 )
 
-echo  正在啟動 LLM 能量站...（這個黑色視窗可以最小化，關掉它小工具也會關閉）
+echo  正在啟動 AI監控中心...（這個黑色視窗可以最小化，關掉它小工具也會關閉）
 call npm start

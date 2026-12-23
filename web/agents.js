@@ -4,7 +4,7 @@
 // =============================================================
 (function () {
   const cfg = window.WIDGET_CONFIG || {};
-  const BASE_TITLE = (typeof document !== 'undefined' && document.title) || 'LLM 能量站';
+  const BASE_TITLE = (typeof document !== 'undefined' && document.title) || 'AI監控中心';
   let lastBadgeKey = '';
 
   function updateTabBadge(agents) {

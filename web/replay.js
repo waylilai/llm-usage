@@ -89,7 +89,7 @@
       const r = await fetch('/api/agent-log?hours=' + encodeURIComponent($('range').value), { cache: 'no-store' });
       if (!r.ok) throw new Error(r.status);
       build((await r.json()).events || []);
-    } catch { $('lanes').innerHTML = '<p class="empty">連不上桌面版。請先開啟 LLM 能量站，再重新整理這一頁。</p>'; }
+    } catch { $('lanes').innerHTML = '<p class="empty">連不上桌面版。請先開啟 AI監控中心，再重新整理這一頁。</p>'; }
   }
   $('range').onchange = load;
   $('play').onclick = play;

@@ -96,14 +96,36 @@
         }
       }
     },
-    brand: { title: '🏝️ 浮島', blurb: '每座浮島是一個監控分類，最多放 6 支 API。中央是 LLM 能量站：後牆螢幕顯示訂閱額度，每個工作中的 AI Session 是一台機器人，坐在座位上做事。' },
+    brand: { title: '🏝️ 浮島', blurb: '每座浮島是一個監控分類，最多放 6 支 API。中央是 AI監控中心：後牆螢幕顯示訂閱額度，每個工作中的 AI Session 是一台機器人，坐在座位上做事。' },
     agentHome: 'hub',
     layout: { maxApis: 6, spacing: 1.0, links: false },
     hub: {
-      name: '<i>⚡</i>LLM 能量站', noTanks: true,
+      name: '<i>⚡</i>AI監控中心', noTanks: true,
       screens: { max: 4, at: screenAt },
       seats: { count: SEATS, at: seatAt },
       addon
+    },
+    // 新聞看板：從水裡立起的石柱，撐起木框 LED 牌，面向鏡頭（+z）
+    billboard: {
+      at: (b, top) => ({ x: (b.min.x + b.max.x) / 2, y: top, z: b.min.z - 1.7, yaw: 0 }),
+      screen: { w: 12, h: 6 },
+      style: { bg: '#0e1a1c', fg: '#f3efe4', accent: '#3fd2b8', headerFg: '#062521', header: '即時熱門 · 浮島快報' },
+      build(P, B) {
+        const ROCK = '#8b8478', STONE = '#b9b2a6', WOOD = '#a57c52', WOOD_D = '#6f5136', SW = 12, SH = 6, CY = 0.7 + SH / 2;
+        for (const s of [-1, 1]) {
+          P(B, 'ico', [s * SW * 0.32, -0.9, -0.1], [1.3, 1.6, 1.0], 0.4 * s, ROCK);                       // 水中礁石
+          P(B, 'ico', [s * SW * 0.39, -0.7, 0.3], [0.7, 0.9, 0.6], 0, ROCK);
+          P(B, 'cyl', [s * SW * 0.32, (CY - SH / 2) / 2 - 0.1, -0.12], [0.3, CY - SH / 2 + 0.3, 0.3], 0, STONE);   // 石柱
+          P(B, 'cyl', [s * SW * 0.32, CY - SH / 2 - 0.02, -0.12], [0.38, 0.08, 0.38], 0, WOOD_D);
+        }
+        P(B, 'box', [0, CY, -0.14], [SW, SH, 0.06], 0, '#15201f');                              // 背板
+        P(B, 'box', [0, CY + SH / 2 + 0.12, -0.04], [SW + 0.5, 0.24, 0.2], 0, WOOD);               // 上木樑
+        P(B, 'box', [0, CY - SH / 2 - 0.12, -0.04], [SW + 0.5, 0.24, 0.2], 0, WOOD);               // 下木樑
+        for (const s of [-1, 1]) P(B, 'box', [s * (SW / 2 + 0.12), CY, -0.04], [0.24, SH + 0.48, 0.2], 0, WOOD);
+        P(B, 'prism', [0, CY + SH / 2 + 0.45, -0.06], [SW + 0.8, 0.42, 0.5], 0, WOOD_D);            // 小屋頂
+        for (let k = -3; k <= 3; k++) P(B, 'sphere', [k * SW / 7, CY + SH / 2 + 0.05, 0.12], [0.07, 0.07, 0.07], 0, '', 'amber');
+        return { x: 0, y: CY, z: 0.05 };
+      }
     },
     bot
   };

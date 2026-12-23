@@ -735,6 +735,26 @@
         hubFine(P, B);                                                                               // 細節層：屋瓦、斗拱、石獅、台階、流蘇
       }
     },
+    // 新聞看板：夜市霓虹燈箱，彩色燈管邊框，面向鏡頭（+z）
+    billboard: {
+      at: (b, top) => ({ x: (b.min.x + b.max.x) / 2, y: top, z: b.min.z - 1.5, yaw: 0 }),
+      screen: { w: 12, h: 6 },
+      style: { bg: '#120a1a', fg: '#fff3fb', accent: '#ff4fa3', headerFg: '#1a0410', header: '夜市快報 · 即時熱門' },
+      build(P, B) {
+        const BOX = '#141018', POST = '#2a2430', SW = 12, SH = 6, CY = 0.8 + SH / 2;
+        for (const s of [-1, 1]) {
+          P(B, 'rbox', [s * SW * 0.3, (CY - SH / 2) / 2, -0.2], [0.26, CY - SH / 2, 0.26], 0, POST);       // 鐵柱
+          P(B, 'rbox', [s * SW * 0.3, 0.05, -0.2], [0.8, 0.1, 0.7], 0, BOX);
+        }
+        P(B, 'rbox', [0, CY, -0.12], [SW + 0.5, SH + 0.5, 0.36], 0, BOX);                       // 燈箱
+        P(B, 'box', [0, CY + SH / 2 + 0.16, 0.08], [SW + 0.3, 0.06, 0.05], 0, '', 'pink');      // 霓虹燈管
+        P(B, 'box', [0, CY - SH / 2 - 0.16, 0.08], [SW + 0.3, 0.06, 0.05], 0, '', 'cyan');
+        for (const s of [-1, 1]) P(B, 'box', [s * (SW / 2 + 0.16), CY, 0.08], [0.06, SH + 0.3, 0.05], 0, '', 'violet');
+        for (let k = -5; k <= 5; k++) P(B, 'sphere', [k * SW * 0.093, CY + SH / 2 + 0.42, 0.02], [0.08, 0.08, 0.08], 0, '', k % 2 ? 'yellow' : 'orange');
+        P(B, 'box', [0, CY + SH / 2 + 0.42, -0.05], [SW + 0.2, 0.03, 0.03], 0, '#3a3340');       // 燈泡電線
+        return { x: 0, y: CY, z: 0.08 };
+      }
+    },
     server, bot,
     packet: { geo: 'box', scale: [0.1, 0.02, 0.07], spin: true },
     crew: {
