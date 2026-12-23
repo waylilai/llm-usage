@@ -1,5 +1,5 @@
 // =============================================================
-//  LLM 能量站 — Electron 主程式
+//  AI監控中心 — Electron 主程式
 //  負責：帳號清單、背景讀取用量、桌面小窗、系統匣、本地網頁版伺服器、通知
 //  各家服務怎麼讀取，請看 providers.js
 // =============================================================
@@ -21,6 +21,7 @@ const redact = require('./privacy');
 const { TYPES, publicTypes } = require('./providers');
 const createMonitors = require('./monitors');
 const createInsights = require('./insights');
+const createNews = require('./news');
 const Workspaces = require('./web/workspaces');
 const createDock = require('./widget-dock');
 // ---- 收合診斷紀錄：預設關閉。要查收合跑版時，用 set LLM_DOCK_TRACE=1 再啟動 ----
@@ -207,6 +208,7 @@ let manager = null;
 let monitorWin = null;
 let settingsWin = null;
 let insights = null;      // 歷史、預測、告警、Teams（見 insights.js）
+let news = null;
 let monitors = null;      // API 監控（見 monitors.js）
 let lastMonitors = [];
 let lastResults = [];
@@ -999,7 +1001,7 @@ function openManager(focusId) {
   }
   manager = new BrowserWindow({
     width: 560, height: 720, minWidth: 460, minHeight: 520,
-    title: `LLM 能量站 v${VERSION} — 管理帳號`,
+    title: `AI監控中心 v${VERSION} — 管理帳號`,
     icon: path.join(__dirname, 'assets/icon.png'),
     backgroundColor: '#14142a',
     webPreferences: { preload: path.join(__dirname, 'preload.js') }
@@ -1015,7 +1017,7 @@ function openSettingsWindow() {
   if (alive(settingsWin)) { settingsWin.show(); settingsWin.focus(); return; }
   settingsWin = new BrowserWindow({
     width: 560, height: 760, minWidth: 460, minHeight: 520,
-    title: `LLM 能量站 v${VERSION} — 告警與通知`,
+    title: `AI監控中心 v${VERSION} — 告警與通知`,
     icon: path.join(__dirname, 'assets/icon.png'),
     backgroundColor: '#14142a',
     webPreferences: { preload: path.join(__dirname, 'preload.js') }
@@ -1090,7 +1092,7 @@ ipcMain.handle('settings:testTeams', () => insights.testTeams());
 ipcMain.handle('settings:events', () => insights.listEvents(60));
 ipcMain.handle('settings:exportCsv', async () => {
   const d = new Date();
-  const name = `LLM能量站-事件紀錄-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.csv`;
+  const name = `AI監控中心-事件紀錄-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.csv`;
   const r = await dialog.showSaveDialog({ defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: 'CSV', extensions: ['csv'] }] });
   if (r.canceled || !r.filePath) return { ok: false };
   try { fs.writeFileSync(r.filePath, insights.eventsCsv(), 'utf8'); return { ok: true, file: r.filePath }; }
@@ -1106,7 +1108,7 @@ function openMonitorsWindow(focusId) {
   }
   monitorWin = new BrowserWindow({
     width: 600, height: 760, minWidth: 480, minHeight: 520,
-    title: `LLM 能量站 v${VERSION} — API 監控`,
+    title: `AI監控中心 v${VERSION} — API 監控`,
     icon: path.join(__dirname, 'assets/icon.png'),
     backgroundColor: '#14142a',
     webPreferences: { preload: path.join(__dirname, 'preload.js') }
@@ -1666,6 +1668,7 @@ function startServer() {
       const { installed, partial, interactive, claude, codex, agy } = hs;
       return sendJSON(res, { now: Date.now(), agents: view ? questions.attach(agentList()) : agentList(), hooks: { installed, partial, interactive, claude, codex, agy } });
     }
+    if (url.pathname === '/api/news') return sendJSON(res, news ? await news.list() : { updated: 0, items: [] });
     if (url.pathname === '/api/tokens') return sendJSON(res, tokenUsage ? tokenUsage.summary() : { updated: 0 });
     // 回放：最近的 AI 員工事件（只有類型、工具名稱、專案資料夾名稱，沒有內容與路徑）
     if (url.pathname === '/api/agent-log') {
@@ -1879,7 +1882,7 @@ async function toggleAgentHooks(target = 'claude') {
   const removing = st.installed || st.partial;
   const r = await dialog.showMessageBox({
     type: 'question', buttons: [removing ? '移除' : '安裝', '取消'], defaultId: 1, cancelId: 1, title: `${meta.name} 即時事件`,
-    message: removing ? `要移除 LLM 能量站的 ${meta.name} hooks 嗎？` : `要讓 ${meta.name} 即時把工作與待審核狀態送到 3D 島嗎？`,
+    message: removing ? `要移除 AI監控中心的 ${meta.name} hooks 嗎？` : `要讓 ${meta.name} 即時把工作與待審核狀態送到 3D 島嗎？`,
     detail: removing
       ? '只會移除能量站自己加的項目，其他 hooks 不動。'
       : `會在 ${st.settingsFile} 加入 hooks（先備份成 ${meta.backupName}）。\n${meta.installNote}`
@@ -1930,13 +1933,13 @@ function updateTrayTip() {
   const lines = lastResults.map(p => p.ok
     ? `${p.name}：` + (p.windows || []).map(w => `剩 ${Math.max(0, Math.min(100, Math.round(100 - w.used)))}%`).join(' / ')
     : `${p.name}：${p.error}`);
-  tray.setToolTip([`LLM 能量站 v${VERSION}`, ...lines].join('\n').slice(0, 127));
+  tray.setToolTip([`AI監控中心 v${VERSION}`, ...lines].join('\n').slice(0, 127));
 }
 
 function buildTray() {
   if (!tray) {
     tray = new Tray(trayIcon());
-    tray.setToolTip('LLM 能量站');
+    tray.setToolTip('AI監控中心');
     tray.on('click', toggleWidget);
   }
   tray.setContextMenu(Menu.buildFromTemplate([
@@ -2005,6 +2008,7 @@ if (!app.requestSingleInstanceLock()) {
       dailyExtra: () => reportLib.dailyLines({ summary: tokenUsage ? tokenUsage.summary() : null })   // 每日摘要附上 AI 用量與估算花費
     });
     await insights.load();
+    news = createNews({ fetchImpl: (u, i) => net.fetch(u, i) });   // 3D 場景新聞看板（AI 與科技新聞）
     agentLog = createAgentLog({ file: path.join(app.getPath('userData'), 'agent-events.jsonl') });
     monitors = createMonitors({
       app, net, encrypt, decrypt,
@@ -2077,7 +2081,7 @@ if (!app.requestSingleInstanceLock()) {
     }
   }).catch(e => {
     logError(e);
-    try { dialog.showErrorBox('LLM 能量站啟動失敗', '初始化設定或視窗時發生錯誤：\n' + String(e && e.message || e)); } catch { /* 忽略 */ }
+    try { dialog.showErrorBox('AI監控中心啟動失敗', '初始化設定或視窗時發生錯誤：\n' + String(e && e.message || e)); } catch { /* 忽略 */ }
     app.exit(1);
   });
 

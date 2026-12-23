@@ -714,6 +714,28 @@
       tank: { cap: YEL, base: BLUE, metal: 0.35 },
       body: hubBody
     },
+    // 新聞看板：遊樂園嘉年華跑馬燈招牌，邊框一圈燈泡，面向鏡頭（+z）
+    billboard: {
+      at: (b, top) => ({ x: (b.min.x + b.max.x) / 2, y: top, z: b.min.z - 1.5, yaw: 0 }),
+      screen: { w: 12, h: 6 },
+      style: { bg: '#1a0f2e', fg: '#fff8e6', accent: '#ffb52e', headerFg: '#3a0d12', header: '🎡 樂園快報 · 即時熱門' },
+      build(P, B) {
+        const RED = '#c8323c', WHITE = '#f4efe6', GOLD = '#f2b134', SW = 12, SH = 6, CY = 0.7 + SH / 2;
+        for (const s of [-1, 1]) {
+          const h = CY - SH / 2, n = 5;
+          for (let k = 0; k < n; k++) P(B, 'cyl', [s * SW * 0.33, (k + 0.5) * h / n, -0.15], [0.2, h / n, 0.2], 0, k % 2 ? WHITE : RED);   // 紅白條紋柱
+          P(B, 'sphere', [s * SW * 0.33, h + 0.02, -0.15], [0.22, 0.22, 0.22], 0, GOLD);
+        }
+        P(B, 'rbox', [0, CY, -0.06], [SW + 0.7, SH + 0.7, 0.2], 0, RED);                        // 紅色外框
+        P(B, 'box', [0, CY, -0.17], [SW, SH, 0.06], 0, '#1a0f2e');
+        P(B, 'dome', [0, CY + SH / 2 + 0.35, -0.06], [SW * 0.17, 0.7, 0.2], 0, GOLD);                 // 頂部皇冠
+        P(B, 'sphere', [0, CY + SH / 2 + 0.95, -0.06], [0.16, 0.16, 0.16], 0, '', 'yellow');
+        const bx = SW / 2 + 0.2, by = SH / 2 + 0.2;
+        for (let k = 0; k <= 14; k++) { const x = -bx + (2 * bx) * k / 14; P(B, 'sphere', [x, CY + by, 0.08], [0.07, 0.07, 0.07], 0, '', 'yellow'); P(B, 'sphere', [x, CY - by, 0.08], [0.07, 0.07, 0.07], 0, '', 'yellow'); }
+        for (let k = 1; k < 7; k++) { const y = CY - by + (2 * by) * k / 7; for (const s of [-1, 1]) P(B, 'sphere', [s * bx, y, 0.08], [0.07, 0.07, 0.07], 0, '', 'yellow'); }
+        return { x: 0, y: CY, z: 0.05 };
+      }
+    },
     server, bot,
     packet: { geo: 'sphere', scale: [0.1, 0.12, 0.1], spin: false },
     crew: {

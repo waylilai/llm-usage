@@ -81,7 +81,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
   };
   const titleOf = role => (SCN && SCN.crew && SCN.crew.titles && SCN.crew.titles[role]) || ROLE_TITLE[role];
   const islandWord = () => (SCN && SCN.terms && SCN.terms.system) || '島';
-  const hubWord = () => (SCN && SCN.terms && SCN.terms.hub) || 'LLM 能量站';
+  const hubWord = () => (SCN && SCN.terms && SCN.terms.hub) || 'AI監控中心';
 
   // 固定種子亂數（和 island.js 同一套，這裡自己留一份）
   function mulberry32(a) {

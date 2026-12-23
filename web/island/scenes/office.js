@@ -611,6 +611,25 @@
         }
       }
     },
+    // 新聞看板：立在辦公室後方的牆面寬螢幕（深灰細框＋底座支架），面向鏡頭（+z）
+    billboard: {
+      at: (b, top) => ({ x: (b.min.x + b.max.x) / 2, y: top, z: b.min.z - 1.4, yaw: 0 }),
+      screen: { w: 12, h: 6 },
+      style: { bg: '#101722', fg: '#f4efe6', accent: '#e0a458', headerFg: '#1b1510', header: '即時熱門 · OFFICE NEWS' },
+      build(P, B) {
+        const FR = '#2b3038', ST = '#4a515c', SW = 12, SH = 6, CY = 0.7 + SH / 2;
+        for (const s of [-1, 1]) {
+          P(B, 'rbox', [s * SW * 0.32, (CY - SH / 2) / 2 + 0.05, -0.12], [0.28, CY - SH / 2 + 0.1, 0.22], 0, ST);   // 立柱
+          P(B, 'rbox', [s * SW * 0.32, 0.05, -0.12], [0.9, 0.1, 0.8], 0, FR);                                       // 底座
+        }
+        P(B, 'rbox', [0, CY, -0.04], [SW + 0.3, SH + 0.3, 0.16], 0, FR);                 // 外框
+        P(B, 'box', [0, CY, -0.14], [SW, SH, 0.06], 0, '#1a1f27');                       // 背板
+        P(B, 'box', [0, CY - SH / 2 - 0.22, 0.05], [1.8, 0.1, 0.05], 0, ST);             // 下緣銘牌
+        P(B, 'box', [0, CY + SH / 2 + 0.17, 0.05], [SW, 0.04, 0.03], 0, '', 'amber');    // 上緣暖光燈條
+        for (const s of [-1, 1]) P(B, 'cyl', [s * (SW / 2 - 0.2), CY + SH / 2 + 0.22, 0.08], [0.08, 0.08, 0.08], 0, '', 'amber');
+        return { x: 0, y: CY, z: 0.05 };
+      }
+    },
     server, bot,
     packet: { geo:'box', scale:[.105,.071,.038], spin:false },
     crew: {

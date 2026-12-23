@@ -78,6 +78,14 @@
       }
     }
 
+    // 監控牆：放在獨立螢幕長時間監看
+    if (window.__wall) {
+      out.push(
+        { group: '監控牆', icon: '▦', title: window.__wall.isOn() ? '離開監控牆' : '切換監控牆', sub: '一頁顯示額度、API 燈號、AI 員工與最近事件（快捷鍵 W）', kw: 'wall 監控牆 切換監控牆 看板 螢幕', priority: -1, run: () => window.__wall.toggle() },
+        { group: '監控牆', icon: '⛶', title: '切換全螢幕', sub: '把整個頁面放到全螢幕（快捷鍵 F，限監控牆模式）', kw: 'fullscreen 全螢幕 切換全螢幕', run: () => window.__wall.toggleFullscreen() }
+      );
+    }
+
     // 3. 3D 場景與視角
     const ia = window.__islandActions;
     if (ia && ia.scenes) {
