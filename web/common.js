@@ -49,7 +49,8 @@
     if (countdownTimer) return;
     countdownTimer = setInterval(() => {
       if (pageHidden()) return;
-      document.querySelectorAll('[data-reset]').forEach(el => {
+      const container = document.body.classList.contains('wall-mode') ? document.querySelector('#watchDetail[open]') : document;
+      container?.querySelectorAll('[data-reset]').forEach(el => {
         const next = countdown(el.dataset.reset || null);
         if (el.textContent !== next) el.textContent = next;
       });
@@ -78,10 +79,18 @@
   }
 
   // 找出所有額度中剩餘最少的那一個（電電俠的能量就看它）
-  function bottleneck(providers) {
+  const validWindow = w => w && w.used != null && w.used !== '' && Number.isFinite(Number(w.used)) && w.used >= 0 && w.used <= 100;
+  const quotaStale = (p, now = Date.now()) => {
+    const timestamp = p.lastSuccess || p.updated;
+    return !!timestamp && now - (parseResetTs(timestamp) || 0) > staleLimit(p);
+  };
+  const usableQuota = (p, now = Date.now()) => !!p?.ok && !quotaStale(p, now)
+    && Array.isArray(p.windows) && p.windows.length > 0 && p.windows.every(validWindow);
+
+  function bottleneck(providers, now = Date.now()) {
     let best = null;
     for (const p of providers || []) {
-      if (!p.ok) continue;
+      if (!usableQuota(p, now)) continue;
       for (const w of p.windows) {
         const left = leftOf(w);
         if (!best || left < best.left) best = { left, provider: p, win: w };
@@ -92,7 +101,7 @@
 
   // 智慧派工建議：綜合各平台剩餘額度與重置倒數，推薦最適合優先派工的服務並提示吃緊平台
   function dispatchAdvice(providers, nowMs = Date.now()) {
-    const okList = (providers || []).filter(p => p && p.ok && Array.isArray(p.windows) && p.windows.length);
+    const okList = (providers || []).filter(p => usableQuota(p, nowMs));
     if (!okList.length) return null;
     const scored = okList.map(p => {
       const wins = p.windows;
@@ -107,10 +116,10 @@
       return { p, minLeft, shortLeft, minsToReset, score: minLeft + surplusBonus };
     }).sort((a, b) => b.score - a.score);
     const best = scored[0];
-    const warnAt = cfg.warnAt || 20;
+    const warnAt = cfg.warnAt ?? 20;
     const tight = scored.filter(x => x.minLeft <= warnAt);
     if (scored.length === 1) {
-      if (best.minsToReset != null && best.minsToReset <= 60 && best.shortLeft >= 55) {
+      if (best.minLeft > warnAt && best.minsToReset != null && best.minsToReset <= 60 && best.shortLeft >= 55) {
         return { icon: '🎁', tone: 'ok', bestId: best.p.id, text: `${best.p.name} 還剩 ${Math.round(best.shortLeft)}% 且 ${best.minsToReset} 分鐘後重置，適合把握時間跑批次任務` };
       }
       if (best.minLeft <= warnAt) {
@@ -118,7 +127,7 @@
       }
       return null;
     }
-    if (best.minLeft <= (cfg.dangerAt || 10)) {
+    if (best.minLeft <= warnAt) {
       return { icon: '🪫', tone: 'bad', bestId: best.p.id, text: `各平台額度皆偏低（最高為 ${best.p.name} 剩 ${Math.round(best.minLeft)}%），建議先派輕量任務` };
     }
     const resetNote = best.minsToReset != null && best.minsToReset <= 90 ? `，${best.minsToReset} 分鐘後重置` : '';
@@ -143,9 +152,13 @@
 
   const connections = {};
   const setConnection = (key, online, error = '') => {
-    connections[key] = { online, checkedAt: Date.now(), error };
+    const checkedAt = Date.now();
+    connections[key] = { online, checkedAt, lastGood: online ? checkedAt : connections[key]?.lastGood, error };
     window.dispatchEvent(new CustomEvent('connection-state', { detail: connections }));
   };
+  // 推播開著但沒有事件時，也要定期確認快照。失敗後改用一般輪詢頻率。
+  const needsPoll = key => !pageHidden() && (!window.__sseLive || !connections[key]?.online
+    || Date.now() - connections[key].checkedAt >= 60000);
   function applySettings(settings) {
     if (!settings || typeof settings !== 'object') return;
     window.__widgetSettings = settings;
@@ -171,14 +184,17 @@
     }
     if (location.protocol.startsWith('http') && !new URLSearchParams(location.search).has('demo')) {
       mode = 'server';
-      let polling = false;
+      let polling = false, version = 0;
       const poll = async () => {
         if (polling) return;
         polling = true;
+        const started = version;
         try {
           const [data, status] = await Promise.all([fetchJSON('/api/usage'), fetchJSON('/api/status')]);
+          if (started !== version) return;
+          if (!Array.isArray(data)) throw new Error('額度格式錯誤');
           applySettings(status.settings); setConnection('usage', true); onData(data);
-        } catch(e) { setConnection('usage', false, e.message); }
+        } catch(e) { if (started === version) setConnection('usage', false, e.message); }
         finally { polling = false; }
       };
       await poll();
@@ -188,7 +204,7 @@
         events.onerror = () => { window.__sseLive = false; };
         events.onmessage = event => { try { applySettings(JSON.parse(event.data)); } catch { /* 輪詢仍可恢復設定 */ } };
         events.addEventListener('usage', event => {
-          try { const d = JSON.parse(event.data); setConnection('usage', true); onData(d); } catch { /* 忽略 */ }
+          try { const d = JSON.parse(event.data); if (!Array.isArray(d)) return; version++; setConnection('usage', true); onData(d); } catch { /* 忽略 */ }
         });
         events.addEventListener('monitors', event => {
           try { window.dispatchEvent(new CustomEvent('sse-monitors', { detail: JSON.parse(event.data) })); } catch { /* 忽略 */ }
@@ -203,8 +219,9 @@
         window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
       }
       // SSE 即時推播正常連線時降頻作為保險輪詢；斷線或背景切回時立即補抓
-      setInterval(() => (pageHidden() || window.__sseLive) ? undefined : poll(), (cfg.webPollSeconds || 30) * 1000);
+      setInterval(() => needsPoll('usage') ? poll() : undefined, (cfg.webPollSeconds || 30) * 1000);
       onVisible(poll);
+      window.addEventListener?.('snapshot-refresh', poll);
       return mode;
     }
     mode = 'demo'; onData(cfg.demoData()); return mode;
@@ -233,19 +250,25 @@
   // ---------- API 監控資料 ----------
   async function connectMonitors(onData) {
     if (location.protocol.startsWith('http') && !new URLSearchParams(location.search).has('demo')) {
-      let monPolling = false;
+      let monPolling = false, version = 0;
       const poll = async () => {
         if (monPolling) return;
         monPolling = true;
-        try { const d = await fetchJSON('/api/monitors'); setConnection('monitors', true); onData(d, 'server'); }
-        catch(e) { setConnection('monitors', false, e.message); }
+        const started = version;
+        try {
+          const d = await fetchJSON('/api/monitors');
+          if (started !== version) return;
+          if (!Array.isArray(d)) throw new Error('API 格式錯誤');
+          setConnection('monitors', true); onData(d, 'server');
+        } catch(e) { if (started === version) setConnection('monitors', false, e.message); }
         finally { monPolling = false; }
       };
-      await poll();
       if (typeof window.addEventListener === 'function') {
-        window.addEventListener('sse-monitors', e => { if (Array.isArray(e.detail)) { setConnection('monitors', true); onData(e.detail, 'server'); } });
+        window.addEventListener('sse-monitors', e => { if (Array.isArray(e.detail)) { version++; setConnection('monitors', true); onData(e.detail, 'server'); } });
+        window.addEventListener('snapshot-refresh', poll);
       }
-      setInterval(() => (pageHidden() || window.__sseLive) ? undefined : poll(), 15000);
+      await poll();
+      setInterval(() => needsPoll('monitors') ? poll() : undefined, 15000);
       onVisible(poll);
       return;
     }
@@ -262,8 +285,19 @@
   const recovered = m => !!m && (m.level === 'red' || m.level === 'yellow') && m.current === 'green' && (m.streak || 0) >= (m.recoverStreak || RECOVER_STREAK);
   const settleLevels = list => (Array.isArray(list) ? list : []).map(m => recovered(m) ? { ...m, level: 'green', hourLevel: m.level } : m);
 
+  // 即時狀態和一小時統計分開。舊快照即使顯示綠燈，逾期也不能報正常。
+  function monitorLevel(m, now = Date.now(), demo = false) {
+    if (m.enabled === false || m.current === 'paused' || m.level === 'paused') return 'paused';
+    const expiry = Math.max(120000, ((Number(m.intervalSec) || 60) + (Number(m.timeoutSec) || 10)) * 2000);
+    if (m.stale || (!demo && m.last?.t && now - m.last.t > expiry)) return 'unknown';
+    const current = m.current || m.level;
+    if (current === 'green' && ['red', 'yellow'].includes(m.level) && !recovered(m)) return 'recovering';
+    return ['red', 'yellow', 'green'].includes(current) ? current : 'unknown';
+  }
+
   window.UsageCommon = {
-    connectMonitors, connections, applySettings, fetchJSON, settleLevels,
+    connectMonitors, connections, setConnection, applySettings, fetchJSON, settleLevels, monitorLevel,
+    usableQuota, quotaStale, parseResetTs,
     esc, cfg, leftOf, levelOf, colorOf, countdown, startCountdowns, staleLimit,
     animateNumber, bottleneck, dispatchAdvice, connect, refresh,
     getMode: () => mode, modeLabel

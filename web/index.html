@@ -23,7 +23,8 @@
   }
   </script>
   <link rel="stylesheet" href="finish.css">
-  <link rel="stylesheet" href="wall.css">
+  <link rel="stylesheet" href="board.css">
+  <link rel="stylesheet" href="inbox.css">
 </head>
 <body class="theme-overview">
   <div class="backdrop" aria-hidden="true"></div>
@@ -57,7 +58,8 @@
         <p id="status">連線中…</p>
       </div>
     </div>
-    <button id="btnCmdK" class="cmdk-btn" type="button" title="全域快速搜尋與命令面板（Ctrl+K）"><span>⌘K</span>快速指令</button>
+    <button id="btnCmdK" class="cmdk-btn" type="button" title="全域快速搜尋與命令面板（Ctrl+K）"><span aria-hidden="true">⌘</span>快速指令</button>
+    <button id="btnInbox" class="inbox-btn" type="button" data-icon="messages" title="待決策匣（快捷鍵 I）"><span>待決策</span><b id="inboxCount" hidden></b></button>
     <details class="preferences">
       <summary title="顯示與桌面設定" data-icon="settings"><span>偏好設定</span></summary>
       <div class="pref-menu">
@@ -66,7 +68,7 @@
         <label class="palette-label">介面配色<select id="pagePalette"></select></label>
         <button id="motionMode">關閉動畫</button>
         <hr>
-        <h2>即時事件 Hooks</h2>
+        <h2>即時事件掛鉤</h2>
         <div id="prefHooks" class="pref-hooks">連線桌面版後可一鍵安裝</div>
         <hr>
         <button id="prefDetect" type="button" data-icon="search">一鍵偵測本機帳號</button>
@@ -76,9 +78,55 @@
         <a id="demoLink" href="?demo=1">查看示範</a>
       </div>
     </details>
-    <button id="btnWall" class="cmdk-btn" type="button" title="監控牆模式（W）：放在獨立螢幕長時間監看"><span>▦</span>監控牆</button>
     <button id="btnRefresh" data-icon="refresh" class="icon-btn" title="立即重新整理"></button>
   </header>
+
+  <section id="watch" aria-label="全站監控">
+    <header class="wall-head">
+      <img src="station.svg" alt="" width="36" height="36">
+      <h2><span>AI監控中心</span><span>常駐看板</span></h2>
+      <span id="wallSource" role="status"></span>
+      <div class="wall-time"><span>台北</span><time id="wallClock"></time></div>
+      <nav aria-label="看板操作">
+        <button id="wallInbox" data-icon="messages" title="待決策匣（快捷鍵 I）"><span>待決策</span></button>
+        <button id="wallWake" data-icon="sun" aria-pressed="false" title="讓此看板保持亮屏"><span>保持亮屏</span></button>
+        <button id="wallFull" data-icon="expand" title="全螢幕"><span>全螢幕</span></button>
+        <button id="wallExit" data-icon="back" title="返回儀表板"><span>返回</span></button>
+      </nav>
+    </header>
+    <div id="watchStats" role="group" aria-label="全站摘要，點選查看明細"></div>
+    <div class="wall-body">
+      <section class="wall-panel systems" aria-label="API 健康度">
+        <header><h3 data-icon="pulse">API 健康度</h3><span id="systemCount"></span>
+          <button id="wallFilter" aria-pressed="false">只看異常</button>
+          <div class="wall-pages"></div>
+        </header>
+        <div class="system-grid wall-columns"><span>系統 / API</span><span>目前狀態</span><span>最近 30 次檢查</span><span>成功率</span><span>最慢 P95</span></div>
+        <div class="wall-rows" id="systemRows"></div>
+        <footer><span class="wall-key"><i></i>成功<i></i>失敗</span><span>成功率與 P95 統計近 1 小時</span></footer>
+      </section>
+      <section class="wall-panel quotas" aria-label="訂閱額度">
+        <header><h3 data-icon="energy">訂閱額度</h3><span>各帳號最低餘額</span><div class="wall-pages"></div></header>
+        <div class="wall-rows" id="quotaRows"></div>
+        <footer id="wallAdvice"><span data-icon="idea"></span><span></span></footer>
+      </section>
+      <section class="wall-panel sessions" aria-label="AI 工作階段">
+        <header><h3 data-icon="messages">AI 工作階段</h3><span id="sessionCount"></span><div class="wall-pages"></div></header>
+        <div class="wall-rows" id="agentRows"></div>
+      </section>
+    </div>
+    <footer class="wall-foot">
+      <span id="wallSync" role="status"></span>
+      <button id="wallRetry" data-icon="refresh" title="重新讀取桌面資料">重新讀取</button>
+      <button id="wallCycle" hidden></button>
+    </footer>
+    <div id="wallFeedback" class="launch-feedback" role="status" hidden></div>
+  </section>
+  <dialog id="watchDetail" aria-labelledby="detailHeading">
+    <header><h2 id="detailHeading"></h2><button data-icon="close" title="關閉"></button></header>
+    <div class="watch-detail-body"></div>
+    <div class="watch-feedback" role="status"></div>
+  </dialog>
 
   <div class="layout">
     <!-- 左側：3D 監控島 ＋ 下方 API 監控燈號 -->
@@ -88,7 +136,7 @@
       <div class="isl-stage" id="islStage"></div>
 
       <div class="isl-brand">
-        <div class="eyebrow">LIVE · SYSTEM ISLANDS</div>
+        <div class="eyebrow">即時 · 系統島</div>
         <h2 id="islBrandTitle">系統監控島</h2>
         <details><summary>場景說明</summary><p id="islBrandBlurb">每座島是一個系統別，每棟建物是一支 API。燈號即時反映最近 1 小時的狀況。</p></details>
       </div>
@@ -166,6 +214,7 @@
   <script src="insights.js"></script>
   <script src="tokens.js"></script>
   <script src="agents.js"></script>
+  <script src="decision-forms.js"></script>
   <script src="island/crew-model.js"></script>
   <script src="island/crew-model-f.js"></script>
   <script src="island/local.js"></script>
@@ -190,9 +239,12 @@
   <script src="island/scenes/market.js"></script>
   <script src="island/scenes/airport.js"></script>
   <script src="island/scenes/park.js"></script>
+  <script src="watch-model.js"></script>
   <script src="dashboard.js"></script>
-  <script src="wall.js"></script>
   <script src="command-palette.js"></script>
   <script src="controls.js"></script>
+  <script src="watch-detail.js"></script>
+  <script src="board.js"></script>
+  <script src="inbox.js"></script>
 </body>
 </html>

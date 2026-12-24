@@ -4,6 +4,7 @@
 //  每種類型可以有：
 //    label      顯示名稱
 //    home       登入時開啟的網址
+//    loginHome  用量頁面空白時的備援入口，沿用原帳號的 Session
 //    usageUrl   背景讀取時載入的網址（預設 = home）
 //    fields     帳號設定欄位（secret: true 的欄位會加密存放）
 //    page(acct) 回傳「在網頁裡執行」的函式與參數 → 回傳原始資料
@@ -1167,6 +1168,7 @@ const TYPES = {
   claude: {
     label: 'Claude 個人版（Pro / Max）',
     home: 'https://claude.ai/settings/usage',
+    loginHome: 'https://claude.ai/',
     fields: [{ key: 'org', label: '組織名稱', placeholder: '可留空；同一帳號有多個組織時才需要' }],
     api: (a, ses) => claudeApi(ses, a),
     page: claudePage,
@@ -1175,6 +1177,7 @@ const TYPES = {
   'claude-enterprise': {
     label: 'Claude 企業版（Team / Enterprise）',
     home: 'https://claude.ai/settings/usage',
+    loginHome: 'https://claude.ai/',
     note: '用公司信箱或 SSO 單一登入。企業版若沒有設定固定額度，可能讀不到資料。',
     fields: [{ key: 'org', label: '組織名稱', placeholder: '多組織帳號請填公司完整組織名稱' }],
     api: (a, ses) => claudeApi(ses, a),
@@ -1185,6 +1188,7 @@ const TYPES = {
   codex: {
     label: 'ChatGPT / Codex（Plus / Pro / Team）',
     home: 'https://chatgpt.com/codex/settings/usage',
+    loginHome: 'https://chatgpt.com/',
     api: (a, ses) => codexApi(ses),
     page: () => inject(codexUsage),
     parse: parseCodex

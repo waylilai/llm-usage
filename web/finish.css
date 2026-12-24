@@ -826,6 +826,15 @@ body[data-tone="light"] .pf-chip.on{color:#fff}
   background:color-mix(in srgb,var(--base) 82%,transparent);color:var(--muted);font:500 11.5px var(--font-sans);cursor:pointer;
 }
 .island-wrap .isl-proj-bar button.on{border-color:var(--mint);color:var(--mint);font-weight:600}
+@container (max-width:620px){
+  .island-wrap .isl-proj-bar{
+    grid-area:5/1;max-width:100%;min-width:0;margin:5px 0;
+    flex-wrap:nowrap;overflow-x:auto;padding:3px 0;
+  }
+  .island-wrap .isl-proj-bar button{flex:none;white-space:nowrap}
+  .island-wrap .isl-hud{grid-area:6/1}
+  .island-wrap .isl-legend{grid-area:7/1}
+}
 body[data-tone="light"] .island-wrap .isl-proj-bar button{
   background:color-mix(in srgb,var(--glass) 90%,transparent);box-shadow:0 6px 18px rgba(15,23,42,.1);
 }
@@ -904,6 +913,7 @@ body[data-tone="light"] .isl-card .row .row-vs{
   background:rgba(255,255,255,.09);color:#cbd5e1;
 }
 .robot-form .rf-cd.urg{background:rgba(239,68,68,.25);color:#fecaca}
+.robot-form .rf-cd:empty{display:none}
 .robot-form fieldset{border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:8px 10px;margin:6px 0}
 .robot-form legend{padding:0 5px;font-size:12.5px;font-weight:700;line-height:1.45;white-space:pre-wrap;word-break:break-word}
 .robot-form .rf-opt{
@@ -947,3 +957,89 @@ body[data-tone="light"] .robot-form .rf-note{background:#fff;color:#0f172a;borde
 body[data-tone="light"] .robot-form .rf-acts button{color:#1e293b;background:rgba(15,23,42,.06);border-color:rgba(15,23,42,.18)}
 body[data-tone="light"] .robot-form .rf-acts .rf-send,body[data-tone="light"] .robot-form .rf-acts .rf-allow{background:#0f766e;border-color:#0f766e;color:#fff}
 body[data-tone="light"] .robot-form .rf-acts .rf-deny{background:#fee2e2;border-color:#ef4444;color:#991b1b}
+
+/* 機器人頭上的決策泡泡：放在最後，蓋過遠景時的精簡標籤 */
+.island-wrap .isl-stage .isl-bot.waiting.deciding{
+  display:flex;flex-flow:row wrap;justify-content:center;gap:5px;width:250px;max-width:250px;padding:8px 10px;
+  border-radius:12px;animation:none;scale:1;cursor:default;z-index:9999!important;
+}
+.island-wrap .isl-stage .isl-bot.deciding .st{flex-basis:auto;font-size:12.5px;padding:2px 8px;margin:0;animation:none}
+.island-wrap .isl-stage .isl-bot.deciding .pj{display:inline-block;font-size:12.5px;max-width:110px}
+.isl-bot .bot-q{
+  flex-basis:100%;max-height:112px;overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;
+  font:600 12.5px/1.45 var(--font-sans);color:#fff;
+}
+.isl-bot .bot-picks{flex-basis:100%;display:flex;flex-wrap:wrap;gap:5px}
+.isl-bot .bot-picks button{
+  flex:1 1 calc(50% - 5px);min-height:32px;padding:5px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.35);
+  background:rgba(255,255,255,.12);color:#fff;font:700 12.5px/1.3 var(--font-sans);white-space:normal;overflow-wrap:anywhere;cursor:pointer;
+}
+.isl-bot .bot-picks button:hover,.isl-bot .bot-picks button:focus-visible{background:rgba(255,255,255,.26);border-color:#fff}
+.isl-bot .bot-picks .allow{background:#0f766e;border-color:#2dd4bf}
+.isl-bot .bot-picks .allow:hover{background:#0d9488}
+.isl-bot .bot-picks .deny{background:#991b1b;border-color:#f87171}
+.isl-bot .bot-picks .deny:hover{background:#b91c1c}
+
+/* 決策選項圖卡：左側卡片、浮動卡與常駐看板共用 */
+form.robot-form fieldset:has(.rf-tile){border:0;padding:0;margin:8px 0}
+form.robot-form fieldset:has(.rf-tile) legend{padding:0;margin-bottom:8px;font-size:14px}
+form.robot-form button[type=button].rf-tile{
+  display:flex;align-items:center;gap:12px;width:100%;min-height:60px;margin:0 0 8px;padding:10px 12px;text-align:left;
+  border:1px solid var(--line-strong);border-radius:12px;background:rgba(255,255,255,.06);color:var(--text);
+  font:700 14px/1.4 var(--font-sans);white-space:normal;overflow-wrap:anywhere;cursor:pointer;transition:background .15s,border-color .15s;
+}
+form.robot-form .rf-tile b{
+  flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:10px;font-size:15px;
+  background:color-mix(in srgb,var(--mint) 20%,transparent);color:var(--mint);
+}
+form.robot-form .rf-tile span{min-width:0}
+form.robot-form .rf-tile small{font-size:12px;font-weight:500;line-height:1.45}
+form.robot-form button[type=button].rf-tile:is(:hover,:focus-visible){border-color:var(--mint);background:color-mix(in srgb,var(--mint) 15%,transparent)}
+form.robot-form button[type=button].rf-tile.rf-allow{border-color:color-mix(in srgb,var(--mint) 60%,transparent)}
+form.robot-form button[type=button].rf-tile.rf-deny{border-color:rgba(239,68,68,.55)}
+form.robot-form .rf-tile.rf-deny b{background:rgba(239,68,68,.18)}
+form.robot-form button[type=button].rf-tile.rf-deny:is(:hover,:focus-visible){border-color:#ef4444;background:rgba(239,68,68,.16)}
+form.robot-form .rf-msg:empty{min-height:0;margin:0}
+.isl-card .agent-more{margin-top:10px}
+.isl-card .agent-more summary{cursor:pointer;color:var(--muted);font-size:12.5px;padding:6px 0}
+
+/* ---------- 版面總修：泡泡、圖卡、淺色主題對比 ---------- */
+/* 3D 畫面上的泡泡兩種主題都用深底，和其他標籤一致，白字才讀得到 */
+.island-wrap .isl-stage .isl-bot.waiting.deciding{
+  width:228px;max-width:228px;padding:9px 10px 10px;gap:6px;
+  background:rgba(11,18,31,.96);border:1.5px solid #f472b6;box-shadow:0 10px 28px rgba(0,0,0,.5);
+}
+.island-wrap .isl-stage .isl-bot.deciding .st{background:none;color:#f9a8d4;padding:0}
+.island-wrap .isl-stage .isl-bot.deciding .pj{color:#e2e8f0}
+.isl-bot .st.answer{animation-name:islStAsk}
+@keyframes islStAsk{50%{background:#be185d;box-shadow:0 0 12px #f472b6}}
+/* 圖卡：高度跟著內容，不撐出空白；淺色主題的關閉鈕與小標要看得見 */
+.island-wrap .isl-card{bottom:auto;overflow-y:auto}
+.island-wrap .isl-card:has(.robot-form){width:min(360px,80%)}
+.island-wrap .isl-card .eyebrow{color:var(--mint);font:600 11.5px var(--font-sans);letter-spacing:.04em}
+.island-wrap .isl-card .close{color:var(--text)}
+.isl-card .robot-form:has(.rf-tile){border:0;background:none;padding:0;margin:12px 0 4px}
+.island-wrap .isl-card:not([hidden])~.isl-zoom{opacity:1}
+body[data-tone="light"] form.robot-form button[type=button].rf-tile{background:#fff;border-color:rgba(15,23,42,.18);box-shadow:0 1px 2px rgba(15,23,42,.06);color:var(--text)}
+body[data-tone="light"] form.robot-form button[type=button].rf-tile:is(:hover,:focus-visible){background:color-mix(in srgb,var(--mint) 8%,#fff);border-color:var(--mint)}
+body[data-tone="light"] form.robot-form button[type=button].rf-tile.rf-deny{border-color:rgba(220,38,38,.4)}
+body[data-tone="light"] form.robot-form button[type=button].rf-tile.rf-deny:is(:hover,:focus-visible){background:#fef2f2;border-color:#dc2626}
+body[data-tone="light"] .robot-form small{color:#475569}
+@container (max-width:600px){
+  .island-wrap .isl-card{top:auto;bottom:6px;width:auto}
+  .island-wrap .isl-card:has(.robot-form){width:auto;max-height:78%}
+}
+.dp-txt{text-wrap:pretty}
+body[data-tone="light"] .island-wrap .isl-zoom{background:rgba(255,255,255,.96);border-color:rgba(15,23,42,.16)}
+body[data-tone="light"] .island-wrap .isl-zoom button{color:#0f172a;background:rgba(15,23,42,.05);border-color:rgba(15,23,42,.14)}
+body[data-tone="light"] .island-wrap .isl-zoom span{color:#334155}
+body[data-tone="light"] .island-wrap .isl-zoom .isl-zoom-bar{background:rgba(15,23,42,.12)}
+.dp-item{white-space:nowrap}
+.island-wrap .isl-card:not([hidden])~.isl-zoom{background:color-mix(in srgb,var(--base) 96%,transparent)}
+@container (min-width:680px){
+  .island-wrap .isl-tools{grid-template-columns:repeat(9,minmax(0,1fr))}
+}
+body[data-tone="light"] :is(.arcade-sign,.next-track){background:rgba(255,255,255,.96);color:#0f3d3a;border-color:rgba(15,23,42,.2)}
+/* 一直重複的陰影、濾鏡動畫改成分段：每秒約 6～10 次，不再跟著 165／240Hz 螢幕逐幀重繪 */
+.api-card.y .api-light i,.quota-row[data-band="crit"] .quota-meter i,.pano-col[data-band="crit"] .pano-pct,
+.isl-agents.waiting,.isl-bot.waiting,.isl-bot .st.waiting,.isl-bot .st.answer{animation-timing-function:steps(5,end)!important}

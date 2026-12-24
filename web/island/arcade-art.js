@@ -130,7 +130,7 @@ window.arcadeStage = function(host,id,parts){
     const g=c.getContext('2d');
     const rect=(x,y,a,b,color,r=0)=>{g.fillStyle=color;g.beginPath();g.roundRect(x,y,a,b,r);g.fill()};
     const dot=(x,y,r,c)=>{g.fillStyle=c;g.beginPath();g.arc(x,y,r,0,2*pi);g.fill()};
-    const text=(s,x,y,size,color,width=w)=>{g.textAlign='center';g.fillStyle=color;g.font='1000 '+size+'px "Arial Black",sans-serif';g.fillText(s,x,y,width)};
+    const text=(s,x,y,size,color,width=w)=>{g.textAlign='center';g.fillStyle=color;g.font='1000 '+size+'px "Microsoft JhengHei",sans-serif';g.fillText(s,x,y,width)};
     const grad=(a,b)=>{const l=g.createLinearGradient(0,0,0,h);l.addColorStop(0,a);l.addColorStop(1,b);return l};
     paint({g,rect,dot,text,grad,w,h});
     const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;return tex;
@@ -172,7 +172,7 @@ window.arcadeStage = function(host,id,parts){
       for(let i=0;i<6;i++){
         const x=i*256,c=i%2?mint:gold;
         rect(x+3,294,250,76,c,6);
-        text((bat?['★ SLUGGER','HOME RUN']:['★ ALL STAR','DUNK  23'])[i%2],x+128,348,40,navy,226);
+        text((bat?['★ 強打者','全壘打']:['★ 全明星','灌籃 23'])[i%2],x+128,348,40,navy,226);
       }
     });
     const lights=art(512,128,({rect,dot,g})=>{
@@ -245,11 +245,11 @@ window.arcadeStage = function(host,id,parts){
     panel(scene,0,1.42,-2.09,2.42,.46,art(600,114,({rect,text})=>{
       rect(0,0,600,114,navy,22);rect(4,4,592,106,'#303e69',20);
       for(let i=0;i<=20;i++)rect(50+i*25,36,3,12,white);
-      text('POWER',133,101,30,white);text('▲  放開',400,102,31,mint);
+      text('力道',133,101,30,white);text('▲  放開',400,102,31,mint);
     }));
     const emblem=art(512,512,({dot,text})=>{
       dot(256,256,250,navy);dot(256,256,236,gold);dot(256,256,228,'#343e76');
-      text('★',256,343,305,'#525da3');text('23',256,310,185,white);text('SKYLINE',256,395,53,gold);
+      text('★',256,343,305,'#525da3');text('23',256,310,185,white);text('星光',256,395,53,gold);
     });
     for(const s of [-1,1]){
       const m=panel(scene,s*3.28,.025,-2.66,2,2,emblem);m.rotation.x=-pi/2;

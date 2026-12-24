@@ -51,8 +51,8 @@ check('DEMO_ITEMS 沒有連結', () => {
   assert(L.DEMO_ITEMS.length >= 3);
   assert(L.DEMO_ITEMS.every(x => L.safeLink(x.link) === ''));
 });
-check('常數：12 秒、600 ms、10 分鐘', () => {
-  assert.equal(L.INTERVAL, 12000); assert.equal(L.FADE, 600); assert.equal(L.POLL, 300000);
+check('常數：12 秒、600 ms、6 分鐘', () => {
+  assert.equal(L.INTERVAL, 12000); assert.equal(L.FADE, 600); assert.equal(L.POLL, 360000);
 });
 check('接線：index.html 載入 billboard.js；island.js 建立、更新、釋放、點擊看板', () => {
   const html = read('web/index.html'), isl = read('web/island/island.js');

@@ -49,7 +49,7 @@
   }
 
   function scoreboard(ctx,text,accent){
-    const title=accent==='#7cfac5'?'POWER  HITTER':accent==='#ffbe59'?'SKYLINE  23':'CANDY  CLUB';
+    const title=accent==='#7cfac5'?'王牌打擊':accent==='#ffbe59'?'星光籃球':'糖果娃娃';
     ctx.clearRect(0,0,512,128);
     const glass=ctx.createLinearGradient(0,0,0,128);
     glass.addColorStop(0,'#334265');glass.addColorStop(1,'#080e26');

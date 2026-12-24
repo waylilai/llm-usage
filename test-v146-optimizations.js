@@ -186,7 +186,7 @@ const check = async (name, fn) => { await fn(); count++; console.log('✓', name
     const cacheRaw = fs.readFileSync(cacheFile, 'utf8');
     assert(!cacheRaw.includes('top-secret-parent') && !cacheRaw.includes('TopSecretParent'), '快取檔絕不可寫入完整路徑');
 
-    // 模擬重開桌面版 LLM 能量站：檔案大小與 mtime 完全沒變，仍應透過 peekCwdOnce 補回記憶體路徑
+    // 模擬重開桌面版 AI監控中心：檔案大小與 mtime 完全沒變，仍應透過 peekCwdOnce 補回記憶體路徑
     const tu2 = createTokenUsage({ roots: { agy: path.join(tmp, 'agy'), codex: path.join(tmp, 'codex'), claude: path.join(tmp, 'claude') }, cacheFile, now: () => NOW });
     await tu2.scan();
     assert.equal(tu2.cwdOf('agy:conv-agy-1'), agyProjDir, '重啟後 AGY 仍可取得專案路徑');
@@ -214,7 +214,9 @@ const check = async (name, fn) => { await fn(); count++; console.log('✓', name
     assert(!listJson.includes('top-secret-parent') && !listJson.includes('TopSecretParent'), '/api/agents 清單絕不可外洩完整路徑');
 
     const mainSrc = read('main.js');
-    assert(mainSrc.includes('tokenUsage.ensureCwd(aid)') && mainSrc.includes('await openProjectTarget(dir, target, aid)'));
+    assert(mainSrc.includes('tokenUsage.ensureCwd(aid)'));
+    assert(mainSrc.includes("await openProjectTarget(dir, target, aid, url.searchParams.get('editor') === 'code')"));
+    assert(read('web/board.js').includes("query.set('editor', 'code')"));
     assert(mainSrc.includes("'-w', 'new'") && mainSrc.includes("'/n,'") && mainSrc.includes('start ""'));
     assert(mainSrc.includes('focusLiveSessionWindow') && mainSrc.includes('buildSessionResumeEncoded') && mainSrc.includes("mode: 'focused'"));
     for (const hf of ['hooks/claude-hook.js', 'hooks/codex-hook.js', 'hooks/agy-hook.js']) {

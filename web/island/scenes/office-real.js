@@ -414,7 +414,7 @@
       hdri: 'island/assets/pbr/sky_1k.hdr',
       ao: true,
       envIntensity: 0.56,
-      ground: { day: '#6f7f5c', night: '#2b3a2e', deepDay: '#4f5f44', deepNight: '#1a241c' },
+      ground: { day: '#93ad72', night: '#2b3a2e', deepDay: '#7f9a68', deepNight: '#1a241c' },
       groundTex: { scale: 0.12, draw: lawn }
     },
     pad: {

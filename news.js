@@ -8,7 +8,8 @@ const SOURCES = [
   { id: 'ettoday', name: 'ETtoday', url: 'https://feeds.feedburner.com/ettoday/realtime' },
   { id: 'ltn', name: '自由時報', url: 'https://news.ltn.com.tw/rss/all.xml' }
 ];
-const TTL = 5 * 60e3, KEEP = 2 * 3600e3, TIMEOUT = 10e3, MAX_BYTES = 2 * 1024 * 1024, MAX_ITEMS = 8, MAX_TITLE = 120;
+// 網頁每 6 分鐘來拿一次；快取稍短一點，確保每次來都是重新抓的
+const TTL = 6 * 60e3 - 15e3, RETRY = 30e3, KEEP = 2 * 3600e3, TIMEOUT = 10e3, MAX_BYTES = 2 * 1024 * 1024, MAX_ITEMS = 8, MAX_TITLE = 120;
 const UA = 'AI-Monitor-Center RSS reader';
 
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
@@ -85,9 +86,10 @@ function createNews({ fetchImpl, now = Date.now, sources = SOURCES } = {}) {
       lastGood = { updated: t, items };
       cache = { at: t, value: errors.length ? { ...lastGood, error: errors.join('；') } : lastGood };
     } else if (lastGood && t - lastGood.updated <= KEEP) {
-      cache = { at: t, value: { ...lastGood, error: errors.join('；') || '沒有新聞' } };
+      cache = { at: t - TTL + RETRY,   // 全部來源都失敗：30 秒後就能重試，不必等滿一輪
+        value: { ...lastGood, error: errors.join('；') || '沒有新聞' } };
     } else {
-      cache = { at: t, value: { updated: t, items: [], error: errors.join('；') || '沒有新聞' } };
+      cache = { at: t - TTL + RETRY, value: { updated: t, items: [], error: errors.join('；') || '沒有新聞' } };
     }
     return cache.value;
   }

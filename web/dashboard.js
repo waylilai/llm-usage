@@ -2,10 +2,11 @@
   const C=window.UsageCommon, esc=C.esc;
   const storage={get:(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f;}catch{return f;}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch{}}};
   const tools=document.createElement('nav');tools.className='dashboard-tools';tools.setAttribute('aria-label','儀表板工具');
-  tools.innerHTML=`<h2>監控總覽</h2>
+  tools.innerHTML=`<h2>全站總覽</h2>
     <label class="search" data-icon="search"><input id="dashboardSearch" type="search" aria-label="搜尋帳號或系統" placeholder="搜尋帳號、API 或系統"></label>
     <select id="dashboardFilter" aria-label="篩選狀態"><option value="all">全部狀態</option><option value="bad">異常或低額度</option><option value="favorite">收藏</option></select>
-    <button id="viewMode">精簡表格</button>`;
+    <button id="viewMode">精簡表格</button>
+    <button id="wallMode" data-icon="wall" title="開啟全站常駐看板"><span>常駐看板</span></button>`;
   document.querySelector('.topbar').after(tools);
   const preferences=document.querySelector('.preferences');
   const demoLink=document.getElementById('demoLink');
@@ -18,11 +19,13 @@
     document.addEventListener('keydown',e=>{if(e.key==='Escape' && preferences.open){preferences.open=false;preferences.querySelector('summary').focus();}});
   }
   const banner=document.createElement('div');banner.className='connection-banner';banner.setAttribute('role','status');banner.hidden=true;tools.after(banner);
-  const simple=document.createElement('section');simple.className='simple-view';banner.after(simple);
+  const simple=document.createElement('section');simple.className='simple-view';
+  (document.getElementById('watch') || banner).after(simple);
   let simpleMode=new URLSearchParams(location.search).has('simple') || storage.get('llm-simple',false), noMotion=storage.get('llm-no-motion',matchMedia('(prefers-reduced-motion: reduce)').matches), islandLoaded=false;
   let activeScene = 'manual', currentProfile = null, profileSignature = '', sceneReady = C.getMode() === 'demo';
   let transientAlert = '', transientUntil = 0;
-  const levelText={green:'正常',yellow:'注意',red:'異常',paused:'暫停',unknown:'等待／過期'};
+  const levelText={green:'正常',yellow:'注意',red:'異常',paused:'暫停',unknown:'等待／過期',recovering:'恢復中'};
+  const wallActive = () => document.body.classList.contains('wall-mode');
   let usage=window.__usageData || [], monitors=window.__monitorsData?.list || [], sources=C.connections || {};
   async function loadIsland(){if(islandLoaded)return;islandLoaded=true;
     const script=document.createElement('script');script.src='island/island.js';
@@ -53,7 +56,7 @@
     document.getElementById('viewMode').textContent=simpleMode?'儀表板':'精簡表格';
     document.getElementById('motionMode').textContent=noMotion?'恢復動畫':'關閉動畫';
     const island=document.getElementById('islandWrap');island.style.display=noMotion?'none':'';
-    if(!simpleMode&&!noMotion)loadIsland();
+    if(!simpleMode&&!noMotion&&!wallActive())loadIsland();
     storage.set('llm-simple',simpleMode);storage.set('llm-no-motion',noMotion);
     if(activeScene === 'manual' && sceneReady) rememberManual();
     window.dispatchEvent(new Event('resize'));
@@ -69,7 +72,7 @@
     }
     transientAlert = '';
     banner.hidden=!bad.length;
-    banner.textContent=bad.map(([k,v])=>`${k==='usage'?'額度':'API'}來源連線中斷：${v.error}。目前保留上次資料，請啟動桌面程式並重新整理。`).join('\n');
+    banner.textContent=bad.length ? bad.map(([k])=>({usage:'額度',monitors:'API',agents:'AI'}[k])).join('、')+' 來源連線中斷，已保留上次資料。請確認桌面程式正在執行，系統會自動重試。' : '';
   }
   document.querySelectorAll('[data-open]').forEach(b=>b.onclick=async()=>{
     if (preferences) preferences.open=false;
@@ -87,10 +90,11 @@
     ];
     hooksBox.innerHTML = rows.map(([k, label, st]) => {
       const on = !!(st && st.installed), part = !!(st && st.partial), inter = !!(st && st.interactive);
-      const cls = on && inter ? 'on' : (on || part) ? 'part' : 'off';
-      const txt = on && inter ? '已啟用 3D 回覆' : on ? '需升級互動' : part ? '部分' : '未安裝';
-      const mode = on && !inter ? 'install' : 'toggle';
-      const btnTxt = on && !inter ? '升級 3D 回覆' : (on || part ? '移除' : '一鍵安裝');
+      const old = on && !!st.outdated;
+      const cls = on && inter && !old ? 'on' : (on || part) ? 'part' : 'off';
+      const txt = old ? '有新版可更新' : on && inter ? '已啟用 3D 回覆' : on ? '需升級互動' : part ? '部分' : '未安裝';
+      const mode = old || (on && !inter) ? 'install' : 'toggle';
+      const btnTxt = old ? '更新' : on && !inter ? '升級 3D 回覆' : (on || part ? '移除' : '一鍵安裝');
       return `<div class="hk-row"><span><i class="hk-dot ${cls}"></i>${esc(label)} <small>${txt}</small></span>
         <button type="button" data-hook="${k}" data-hook-mode="${mode}">${btnTxt}</button></div>`;
     }).join('');
@@ -139,19 +143,23 @@
   function selected(name, bad, favorite, system){if(system !== undefined && currentProfile?.system && String(system).toLowerCase() !== currentProfile.system.toLowerCase()) return false;const q=document.getElementById('dashboardSearch').value.trim().toLowerCase(),f=document.getElementById('dashboardFilter').value;return String(name || '').toLowerCase().includes(q)&&(f!=='bad'||bad)&&(f!=='favorite'||favorite);}
   function render(){
     connection();
-    const now=Date.now(), stale=p=>!p.ok||(p.lastSuccess&&now-p.lastSuccess>C.staleLimit(p));
+    if (wallActive()) return;
+    const now=Date.now(), stale=p=>sources.usage?.online===false||!C.usableQuota(p,now);
+    const needsAttention=p=>stale(p)||p.windows.some(w=>C.leftOf(w)<=C.cfg.warnAt);
+    const level=m=>C.monitorLevel(m,now,C.getMode()==='demo');
     const accountsById=new Map(usage.map(p=>[String(p.id),p]));
-    const matching=monitors.filter(m=>selected(m.name+' '+m.system,['red','yellow'].includes(m.current)||['red','yellow'].includes(m.level),m.favorite,m.system));
+    const matching=monitors.filter(m=>selected(m.name+' '+m.system,!['green','paused'].includes(level(m)),m.favorite,m.system));
     window.dispatchEvent(new CustomEvent('monitor-filter',{detail:matching.map(m=>m.id)}));
-    document.querySelectorAll('.prov').forEach(el=>{const p=accountsById.get(el.dataset.prov);if(p){el.classList.toggle('data-stale',p.ok && !!stale(p));el.classList.toggle('filtered-out',!selected(p.name,!p.ok||p.windows?.some(w=>C.leftOf(w)<=C.cfg.warnAt),p.favorite));}});
+    document.querySelectorAll('.prov').forEach(el=>{const p=accountsById.get(el.dataset.prov);if(p){el.classList.toggle('data-stale',p.ok && !!stale(p));el.classList.toggle('filtered-out',!selected(p.name,needsAttention(p),p.favorite));}});
     const quota=document.getElementById('scene');
     if (quota) quota.classList.toggle('no-results', usage.length>0 && !quota.querySelector('.prov:not(.filtered-out)'));
     if(!simpleMode)return;
-    const rows=usage.filter(p=>selected(p.name,!p.ok||p.windows?.some(w=>C.leftOf(w)<=C.cfg.warnAt),p.favorite)).flatMap(p=>(p.windows?.length?p.windows:[{}]).map(w=>`<tr><td>${esc(p.name)}</td><td>${esc(w.label||'—')}</td><td class="num">${p.ok&&!stale(p)?Math.round(C.leftOf(w))+'%':'資料不可用／過期'}</td><td>${esc(w.resetAt?new Date(w.resetAt).toLocaleString():'未知')}</td><td><span class="st-chip ${p.error||stale(p)?'bad':C.leftOf(w)<=C.cfg.dangerAt?'bad':C.leftOf(w)<=C.cfg.warnAt?'warn':'ok'}">${esc(p.error || (stale(p) ? '資料過期' : C.leftOf(w) <= C.cfg.warnAt ? '額度偏低' : '正常'))}</span></td></tr>`));
-    const mr=matching.map(m=>{const cur=m.current||m.level,hr=m.hourLevel||m.level;return `<tr><td>${esc(m.system)} / ${esc(m.name)}</td><td><span class="st-chip ${cur==='red'?'bad':cur==='yellow'?'warn':cur==='green'?'ok':'mute'}">${esc(levelText[cur]||levelText.unknown)}</span></td><td><span class="st-chip ${hr==='red'?'bad':hr==='yellow'?'warn':hr==='green'?'ok':'mute'}">${esc(levelText[hr]||levelText.unknown)}</span></td><td class="num">${m.checks ?? 0} 次</td><td class="num">${m.uptime == null?'—':m.uptime+'%'}</td><td class="num">${m.p95Ms == null?'—':m.p95Ms+' ms'}</td></tr>`;});
+    const rows=usage.filter(p=>selected(p.name,needsAttention(p),p.favorite)).flatMap(p=>(p.windows?.length?p.windows:[{}]).map(w=>`<tr><td>${esc(p.name)}</td><td>${esc(w.label||'—')}</td><td class="num">${p.ok&&!stale(p)?Math.round(C.leftOf(w))+'%':'資料不可用／過期'}</td><td>${esc(w.resetAt?new Date(w.resetAt).toLocaleString():'未知')}</td><td><span class="st-chip ${p.error||stale(p)?'bad':C.leftOf(w)<=C.cfg.dangerAt?'bad':C.leftOf(w)<=C.cfg.warnAt?'warn':'ok'}">${esc(p.error || (stale(p) ? '資料過期' : C.leftOf(w) <= C.cfg.warnAt ? '額度偏低' : '正常'))}</span></td></tr>`));
+    const mr=matching.map(m=>{const cur=level(m),hr=m.hourLevel||m.level;return `<tr><td>${esc(m.system)} / ${esc(m.name)}</td><td><span class="st-chip ${cur==='red'?'bad':['yellow','recovering'].includes(cur)?'warn':cur==='green'?'ok':'mute'}">${esc(levelText[cur]||levelText.unknown)}</span></td><td><span class="st-chip ${hr==='red'?'bad':hr==='yellow'?'warn':hr==='green'?'ok':'mute'}">${esc(levelText[hr]||levelText.unknown)}</span></td><td class="num">${m.checks ?? 0} 次</td><td class="num">${m.uptime == null?'—':m.uptime+'%'}</td><td class="num">${m.p95Ms == null?'—':m.p95Ms+' ms'}</td></tr>`;});
     simple.innerHTML='<h2>訂閱額度</h2><div class="table-scroll"><table><thead><tr><th>帳號</th><th>額度</th><th class="num">剩餘</th><th>重置時間</th><th>狀態</th></tr></thead><tbody>'+(rows.join('')||'<tr><td colspan="5">沒有符合的帳號</td></tr>')+'</tbody></table></div><h2>API 監控</h2><div class="table-scroll"><table><thead><tr><th>系統／API</th><th>目前狀態</th><th>一小時健康度</th><th class="num">樣本數</th><th class="num">檢查成功率</th><th class="num">P95</th></tr></thead><tbody>'+(mr.join('')||'<tr><td colspan="6">沒有符合的監控</td></tr>')+'</tbody></table></div>';
   }
   tools.oninput=()=>{if(activeScene === 'manual' && sceneReady) rememberManual();render();};
+  window.addEventListener('wall-change',()=>{modes();render();});
   window.addEventListener('settings-data',e=>applyWorkspace(e.detail));
   window.addEventListener('theme-change',()=>{if(activeScene === 'manual' && sceneReady)rememberManual();render();});
   window.addEventListener('hashchange',()=>{if(activeScene === 'manual' && sceneReady) rememberManual();});

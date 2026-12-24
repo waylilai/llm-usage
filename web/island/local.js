@@ -47,7 +47,7 @@
   }
   async function refresh(){
     tick();
-    if(document.hidden||busy||Date.now()-last<60000)return;
+    if(document.hidden||busy||Date.now()-last<60000||new URLSearchParams(location.search).get('board')==='1')return;
     if(saved&&Date.now()-saved.time*1000<ttl&&display(saved))return;
     busy=true;last=Date.now();
     try{

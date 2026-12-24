@@ -407,6 +407,32 @@
 
   const decorate = (P, isl, rnd, idx, isHub, H) => (H.SHAPE && H.SHAPE.type === 'rect' ? decorateRect : decorateHex)(P, isl, rnd, idx, isHub, H);
 
+  // ---------- 空格子：還沒有系統的區域也鋪地板、放擺設，不留整塊空色塊 ----------
+  const assemble = (P, ctx, H) => {
+    const { TOP, mulberry32 } = H;
+    for (const c of ctx.emptyCells) {
+      const { x, z } = c, rnd = mulberry32(Math.round(x * 13 + z * 7) + 5);
+      if (ctx.addFloor) ctx.addFloor(x, z, false);
+      const at = (kind, px, py, pz, s, rot, col, glow) => P(null, kind, [x + px, TOP + py, z + pz], s, rot, col, glow);
+      const plant = (px, pz, s) => {
+        at('cyl', px, 0.11 * s, pz, [0.24 * s, 0.22 * s, 0.24 * s], 0, POT);
+        for (let l = 0; l < 7; l++) at('ico', px + (rnd() - 0.5) * 0.24 * s, (0.32 + rnd() * 0.24) * s, pz + (rnd() - 0.5) * 0.24 * s, [0.2 * s, 0.24 * s, 0.2 * s], rnd() * 3, LEAF[l % LEAF.length]);
+      };
+      at('cyl', 0, 0.004, 0, [2.7, 0.006, 2.7], 0, '#c9a877'); at('cyl', 0, 0.007, 0, [2.5, 0.006, 2.5], 0, '#e3cfa8');   // 編織圓毯
+      for (const [tx, tz, n] of [[-0.62, -0.5, 3], [0.68, -0.38, 3], [0.05, 0.72, 4]]) {
+        at('cyl', tx, 0.015, tz, [0.3, 0.03, 0.3], 0, DARK); at('cyl', tx, 0.2, tz, [0.04, 0.38, 0.04], 0, DARK);
+        at('cyl', tx, 0.4, tz, [0.58, 0.03, 0.58], 0, CREAM);
+        at('cyl', tx + 0.08, 0.435, tz, [0.07, 0.05, 0.07], 0, '#ffffff'); at('cyl', tx - 0.1, 0.42, tz + 0.05, [0.13, 0.012, 0.13], 0, '#ffffff'); at('ico', tx - 0.1, 0.445, tz + 0.05, [0.07, 0.05, 0.07], 0, COPPER);
+        for (let k = 0; k < n; k++) {
+          const a = k / n * Math.PI * 2 + tx, sx = tx + Math.cos(a) * 0.46, sz = tz + Math.sin(a) * 0.46;
+          at('cyl', sx, 0.12, sz, [0.05, 0.22, 0.05], 0, DARK); at('cyl', sx, 0.24, sz, [0.24, 0.035, 0.24], 0, WOOD_L);
+          at('rbox', sx + Math.cos(a) * 0.11, 0.38, sz + Math.sin(a) * 0.11, [0.22, 0.2, 0.025], -a + Math.PI / 2, WOOD);
+        }
+      }
+      for (const [px, pz] of [[-1.45, -1.4], [1.45, -1.4], [-1.45, 1.4], [1.45, 1.4]]) plant(px, pz, 1.15);
+    }
+  };
+
   // ---------- 城市外圍的街景：一圈店家、行道樹與路燈 ----------
   const backdrop = (P, rnd, H) => {
     const { THREE } = H, M = (x, y, z, rot, s) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
@@ -533,7 +559,7 @@
       hdri: 'island/assets/pbr/sky_1k.hdr',
       ao: true,
       envIntensity: 0.54,
-      ground: { day: '#646a72', night: '#1f2633', deepDay: '#494f58', deepNight: '#121824' },
+      ground: { day: '#b3aca0', night: '#1f2633', deepDay: '#969188', deepNight: '#121824' },
       groundTex: { scale: 0.14, draw: (g) => {
         g.fillStyle = '#808080'; g.fillRect(0, 0, 256, 256);
         for (let y = 0; y < 256; y += 32) {
@@ -568,6 +594,7 @@
       seam: 0.01, lip: WOOD_D, plazaEdge: BRASS, glow: '#f2c88b', roughness: 0.74,
       underside: { type: 'none' }
     },
+    assemble,
     apiArch: ARCH, core, decorate,
     flag: { geo: 'sphere', scale: [0.2, 0.2, 0.2], y: 1.62 },
     beacon: { geo: 'sphere', scale: [0.11, 0.11, 0.11], lift: 0.14 },

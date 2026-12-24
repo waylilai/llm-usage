@@ -79,7 +79,7 @@ const read = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
   });
   await check('轉接器：只送事件類型、工具名稱、資料夾、類別；不送 tool_input 內容', () => {
     const p = payloadFor({ hook_event_name: 'PreToolUse', session_id: 'S', cwd: 'C:\\w\\proj', tool_name: 'Bash', tool_input: { command: 'echo SECRET-TOKEN > x.py' } });
-    assert.deepEqual(Object.keys(p).sort(), ['cwd', 'event', 'job', 'session', 'source', 'tool']);
+    assert.deepEqual(Object.keys(p).sort(), ['cwd', 'event', 'job', 'ref', 'session', 'source', 'tool']); assert.match(p.ref, /^[0-9a-f]{16}$/);
     assert(!JSON.stringify(p).includes('SECRET'));
     assert.equal(payloadFor({ hook_event_name: 'Notification', notification_type: 'permission_prompt', session_id: 'S' }).event, 'waiting');
     assert.equal(payloadFor({ hook_event_name: 'Notification', notification_type: 'idle_prompt', session_id: 'S' }), null);
@@ -156,7 +156,7 @@ const read = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
     assert.deepEqual(pWait, { source: 'codex', session: 'cx1', cwd: 'C:\\w\\app', event: 'waiting' });
     assert(!JSON.stringify(pWait).includes('SECRET'));
     const pPatch = codexHook.payloadFor({ hook_event_name: 'PreToolUse', session_id: 'cx1', cwd: 'C:\\w\\app', tool_name: 'apply_patch', tool_input: { input: '*** Update File: src/app.ts\n@@' } });
-    assert.deepEqual(pPatch, { source: 'codex', session: 'cx1', cwd: 'C:\\w\\app', event: 'tool', tool: 'apply_patch', job: 'code' });
+    assert.match(pPatch.ref, /^[0-9a-f]{16}$/); assert.deepEqual(pPatch, { ref: pPatch.ref, source: 'codex', session: 'cx1', cwd: 'C:\\w\\app', event: 'tool', tool: 'apply_patch', job: 'code' });
 
     const got = [];
     const srv = http.createServer((req, res) => { let b = ''; req.on('data', c => b += c); req.on('end', () => { got.push(JSON.parse(b)); res.end('{}'); }); });

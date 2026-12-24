@@ -74,7 +74,7 @@
     g.fillStyle = 'rgba(60,70,90,.12)';                                                                    // 行李輪與鞋底的刮痕
     for (let i = 0; i < 18; i++) g.fillRect(r() * 250, r() * 250, 6 + r() * 14, 1 + r() * 1.5);
     g.fillStyle = 'rgba(60,70,90,.55)'; g.font = 'bold 14px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';   // 地貼標示
-    g.fillText('GATE', 192, 224);
+    g.fillText('登機門', 192, 224);
     speckle(g, 256, 220, 22, 0.1);
   };
   const hazard = (g) => {                                 // 步道：黃黑警示斜紋、邊框、鉚釘、磨損
@@ -538,6 +538,28 @@
     put(-2.52, -0.5, Math.PI / 2, 'ux'); put(-2.52, 0.5, Math.PI / 2, 'ui');
     put(2.52, -0.5, -Math.PI / 2, 'wm'); put(2.52, 0.5, -Math.PI / 2, 'mkt');
   };
+  // ---------- 空格子：還沒有系統的區域也鋪地板、放擺設，不留整塊空色塊 ----------
+  const assemble = (P, ctx, H) => {
+    const { TOP, mulberry32 } = H;
+    for (const c of ctx.emptyCells) {
+      const { x, z } = c, rnd = mulberry32(Math.round(x * 13 + z * 7) + 5);
+      if (ctx.addFloor) ctx.addFloor(x, z, false);
+      const at = (kind, px, py, pz, s, rot, col, glow) => P(null, kind, [x + px, TOP + py, z + pz], s, rot, col, glow);
+      for (const [i, tz] of [[0, -0.95], [1, 0.05], [2, 1.05]]) {                                             // 三列行李拖車
+        at('rbox', -1.1, 0.17, tz, [0.52, 0.2, 0.36], 0, YEL); at('rbox', -1.2, 0.33, tz, [0.24, 0.16, 0.32], 0, GLASS, 'glass'); at('box', -1.2, 0.42, tz, [0.28, 0.02, 0.36], 0, WHITE);
+        for (const wx of [-1.26, -0.94]) for (const s of [-1, 1]) at('cyl', wx, 0.05, tz + s * 0.15, [0.1, 0.1, 0.05], 0, DARK);
+        for (let k = 0; k < 3; k++) {
+          const cx = -0.45 + k * 0.72;
+          at('box', cx - 0.33, 0.08, tz, [0.14, 0.02, 0.03], 0, DARK); at('rbox', cx, 0.1, tz, [0.56, 0.04, 0.4], 0, STEEL);
+          for (const s of [-1, 1]) for (const wx of [-0.18, 0.18]) at('cyl', cx + wx, 0.04, tz + s * 0.16, [0.08, 0.08, 0.04], 0, DARK);
+          for (let b = 0; b < 5; b++) at('rbox', cx - 0.17 + (b % 3) * 0.17, 0.19 + (b > 2 ? 0.13 : 0), tz + (rnd() - 0.5) * 0.12, [0.14, 0.13, 0.26], (rnd() - 0.5) * 0.2, ['#2f5d8c', '#a8443a', '#3b3f46', '#c98b3a', '#4d7a5c'][(b + k + i) % 5]);
+        }
+      }
+      for (const lz of [-1.45, -0.45, 0.55, 1.5]) at('box', 0.05, 0.006, lz, [3.1, 0.006, 0.035], 0, YEL);    // 停放格線
+      for (const lz of [-1.45, 1.5]) for (let k = 0; k < 4; k++) { at('cone', -1.35 + k * 0.95, 0.11, lz, [0.13, 0.22, 0.13], 0, '#e0662b'); at('cyl', -1.35 + k * 0.95, 0.12, lz, [0.085, 0.035, 0.085], 0, WHITE); }
+    }
+  };
+
   // ---------- 城市外圍：機庫、客機、跑道邊燈、航廈玻璃大樓 ----------
   const backdrop = (P, rnd, H) => {
     const { THREE } = H;
@@ -728,7 +750,7 @@
       hdri: 'island/assets/pbr/sky_1k.hdr',
       ao: true,
       envIntensity: 0.58,
-      ground: { day: '#6a727c', night: '#1c2432', deepDay: '#4f5762', deepNight: '#121924' },
+      ground: { day: '#a3abb2', night: '#1c2432', deepDay: '#8b949d', deepNight: '#121924' },
       groundTex: { scale: 0.1, draw: groundTex },
       backdrop
     },
@@ -753,6 +775,7 @@
       seam: 0.01, lip: '#444c58', plazaEdge: '#b8bec6', glow: '#b8d8f5', roughness: 0.64,
       underside: { type: 'none' }
     },
+    assemble,
     apiArch: ARCH, core, decorate,
     flag: { geo: 'sphere', scale: [0.2, 0.2, 0.2], y: 1.62 },
     beacon: { geo: 'sphere', scale: [0.11, 0.11, 0.11], lift: 0.14 },
@@ -811,7 +834,7 @@
     billboard: {
       at: (b, top) => ({ x: (b.min.x + b.max.x) / 2, y: top, z: b.min.z - 1.5, yaw: 0 }),
       screen: { w: 12, h: 6 },
-      style: { bg: '#05080d', fg: '#ffd34d', accent: '#f2c230', headerFg: '#111111', header: 'DEPARTURES · 即時熱門' },
+      style: { bg: '#05080d', fg: '#ffd34d', accent: '#f2c230', headerFg: '#111111', header: '出境資訊 · 即時熱門' },
       build(P, B) {
         const FR = '#1c2733', STEEL = '#9aa6b2', SW = 12, SH = 6, CY = 0.9 + SH / 2;
         for (const s of [-1, 1]) {

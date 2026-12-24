@@ -87,6 +87,10 @@
       : '<p class="ins-empty">還沒有事件。額度跌破門檻、預測會提早用完、或 API 亮紅燈時會記在這裡。</p>';
   }
 
+  function publishPredictions(list) {
+    window.__quotaPredictions = Array.isArray(list) ? list : [];
+    window.dispatchEvent(new CustomEvent('predictions-data', { detail: window.__quotaPredictions }));
+  }
   let offline = false, reqSeq = 0;
   async function load() {
     if (new URLSearchParams(location.search).has('demo') || location.protocol === 'file:') {
@@ -95,15 +99,18 @@
     }
     const seq = ++reqSeq;
     try {
-      const r = await fetch('/api/insights?days=' + days, { cache: 'no-store' });
+      const wall = document.body.classList.contains('wall-mode');
+      const r = await fetch(wall ? '/api/insights?predictions=1' : '/api/insights?days=' + days, { cache: 'no-store' });
       if (!r.ok) throw new Error(r.status);
       const json = await r.json();
       if (seq !== reqSeq) return;
       offline = false;
-      render(json);
+      publishPredictions(json.predictions);
+      if (!wall && !document.body.classList.contains('wall-mode')) render(json);
     } catch {
       if (seq !== reqSeq || offline) return;
       offline = true;
+      publishPredictions([]);
       chartsEl.innerHTML = '<p class="ins-empty">這一區需要桌面版在執行才有資料（歷史、預測與事件都由桌面版記錄）。</p>';
       eventsEl.innerHTML = '';
     }
@@ -118,6 +125,7 @@
   });
 
   window.__insights = { render };     // 方便測試與自訂
+  window.addEventListener('wall-change', () => { if (!document.body.classList.contains('wall-mode')) load(); });
   load();
   setInterval(() => { if (!document.hidden) load(); }, 30e3);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });

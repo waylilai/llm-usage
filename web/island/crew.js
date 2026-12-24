@@ -5,7 +5,7 @@
 //  名字、台詞、什麼算「異常」都可以在 web/config.js 的 island 區塊修改；
 //  在 3D 島上點人物也能直接改名（記在這台電腦的瀏覽器裡）
 // =============================================================
-window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera, cfg, models }) {
+window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera, cfg, models, BGU }) {
   const C = (cfg && cfg.island) || {};
   const ROLES = ['PM', 'SA', 'RD', 'UX', 'UI', 'WM', 'MKT'];
   const ROLE_TITLE = {
@@ -75,6 +75,37 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
 
   // ---------- 場景包（咖啡廳、辦公室…）：換台詞、職稱、主機外觀、AI 員工外型 ----------
   let SCN = null, SCN_H = null;
+  // 把群組裡不會單獨動的不透明零件併成一個網格（顏色寫進頂點），十幾次繪製變一次
+  const bakedMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.52, metalness: 0.14 });
+  bakedMat.userData.shared = true;
+  function bakeStatic(root, keep) {
+    if (!BGU) return;
+    root.updateMatrixWorld(true);
+    const inv = root.matrixWorld.clone().invert(), skip = new Set(keep.filter(Boolean)), parts = [], geos = [];
+    root.traverse(o => {
+      for (let x = o; x && x !== root; x = x.parent) if (skip.has(x)) return;
+      const m = o.material;
+      if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || o.children.length || !o.visible || Array.isArray(m) || !m.isMeshStandardMaterial || m.map || m.transparent || m.vertexColors) return;
+      if (m.emissiveIntensity > 0 && m.emissive.r + m.emissive.g + m.emissive.b > 0.03) return;
+      parts.push(o);
+    });
+    if (parts.length < 2) return;
+    for (const o of parts) {
+      const src = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone(), g = new THREE.BufferGeometry();
+      g.setAttribute('position', src.attributes.position); g.setAttribute('normal', src.attributes.normal);
+      g.applyMatrix4(inv.clone().multiply(o.matrixWorld));
+      const n = g.attributes.position.count, c = new Float32Array(n * 3), { r, g: gr, b } = o.material.color;
+      for (let i = 0; i < n; i++) { c[i * 3] = r; c[i * 3 + 1] = gr; c[i * 3 + 2] = b; }
+      g.setAttribute('color', new THREE.BufferAttribute(c, 3)); geos.push(g);
+    }
+    const merged = BGU.mergeGeometries(geos, false);
+    geos.forEach(g => g.dispose());
+    if (!merged) return;
+    const mesh = new THREE.Mesh(merged, bakedMat);
+    mesh.castShadow = parts.some(o => o.castShadow); mesh.receiveShadow = true; mesh.userData.noInstance = true;
+    parts.forEach(o => o.removeFromParent());
+    root.add(mesh);
+  }
   const linesFor = role => {
     const base = LINES[role], over = SCN && SCN.crew && SCN.crew.lines && SCN.crew.lines[role];
     return over ? { ...base, ...over } : base;
@@ -673,14 +704,15 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     }
     if (!parts) parts = buildDefaultRack();
     const leds = parts.leds || [], fan = parts.fan || null, tip = parts.tip || null;
+    if (bakeStatic) bakeStatic(rack, [...leds, fan, tip]);            // 不會單獨動的零件併成一次繪製
 
     // 粒子
     const smoke = [], fire = [];
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 10; i++) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: smokeTex, color: '#8d929c', transparent: true, depthWrite: false, opacity: 0 }));
       s.visible = false; g.add(s); smoke.push({ s, life: rnd(), speed: 0.18 + rnd() * 0.1, dx: (rnd() - 0.5) * 0.12 });
     }
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < 12; i++) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex, color: '#ffffff', transparent: true, depthWrite: false,
         blending: THREE.AdditiveBlending, opacity: 0 }));
       s.visible = false; g.add(s); fire.push({ s, life: rnd(), speed: 0.35 + rnd() * 0.25, x: (rnd() - 0.5) * 0.3, z: (rnd() - 0.5) * 0.26 });
@@ -1074,10 +1106,11 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
         // 超過這個距離，島民在畫面上只剩幾個像素，整個藏起來省下繪製呼叫與骨架更新。
         // （每個角色被材質拆成約 12 個網格，藏一個人就少 12 次繪製呼叫）
         if (camDist > crewCull) {
-          if (c.root.visible) { c.root.visible = false; c.sayObj.visible = false; c.tagObj.visible = false; }
+          if (c.root.visible) { c.root.matrixWorldAutoUpdate = false;   // 藏起來的角色連骨架矩陣都不必算
+            c.root.visible = false; c.sayObj.visible = false; c.tagObj.visible = false; }
           continue;
         }
-        if (!c.root.visible) c.root.visible = true;
+        if (!c.root.visible) { c.root.visible = true; c.root.matrixWorldAutoUpdate = true; }
         // 近處每幀、中距離每 2 幀、遠處每 4 幀更新動畫（dt 會累加，速度不會變慢）
         const every = camDist < 18 ? 1 : camDist < 45 ? 2 : 4;
         c.animAcc = (c.animAcc || 0) + dt;
@@ -1253,7 +1286,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     return `
       <button class="close" data-act="close" title="關閉（Esc）">✕</button>
       <button class="back" data-sys="${escapeHTML(sys)}">← ${escapeHTML(sys)}</button>
-      <div class="eyebrow">CREW · ${c.role}</div>
+      <div class="eyebrow">居民 · ${c.role}</div>
       <h3><span class="crew-badge" style="background:${ROLE_COLOR[c.role]}">${c.role}</span>${escapeHTML(c.name)}</h3>
       <div style="font-size:12.5px;color:#7a6a61">${titleOf(c.role)} · ${escapeHTML(sys)} ${islandWord()} · ${moodText}
         · 島上共 ${isl.chars.length} 人</div>
@@ -1292,7 +1325,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     return `
       <button class="close" data-act="close" title="關閉（Esc）">✕</button>
       <button class="back" data-sys="${escapeHTML(sys)}">← ${escapeHTML(sys)}</button>
-      <div class="eyebrow">SERVER · ${escapeHTML(sys)}</div>
+      <div class="eyebrow">伺服器 · ${escapeHTML(sys)}</div>
       <h3>${st[0]} 主機${st[1]}</h3>
       <div style="font-size:12.5px;line-height:1.6;color:#7a6a61">有黃燈 → 震動冒煙；出現紅燈 → 著火。目前異常 <b>${bad.length}</b> 支。</div>
       ${bad.map(m => `<button class="row" data-api="${escapeHTML(m.id)}" style="--lc:#ef4444">
@@ -1526,6 +1559,19 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     label.style.setProperty('--proj', projColor(a.project));
     label.addEventListener('click', ev => {
       ev.stopPropagation();
+      const pickBtn = ev.target && ev.target.closest && ev.target.closest('[data-bot-pick]');
+      if (pickBtn) {
+        const cur = bots.get(a.id), d = cur && cur.agent.decision;
+        // 題目剛好換掉時不送出，避免把舊按鈕的選擇套到新題目
+        if (!d || d.id !== pickBtn.dataset.decision || cur.picked === d.id || !api.onDecide) return;
+        cur.picked = d.id; cur.pickMsg = '傳送中…';
+        api.onDecide(cur.agent, Number(pickBtn.dataset.botPick)).then(r => {
+          if (cur.picked !== d.id) return;
+          cur.pickMsg = r.text;
+          if (r.retry) setTimeout(() => { if (cur.picked === d.id) { cur.picked = null; cur.pickMsg = ''; } }, 2500);
+        });
+        return;
+      }
       const quick = ev.target && ev.target.closest && ev.target.closest('[data-open-quick]');
       const isDemo = !!(window.__agentsData && window.__agentsData.demo);
       if (quick) {
@@ -1789,14 +1835,17 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
       const answer = a.state === 'waiting' && a.wait === 'answer';
       const stKey = b.leaving ? 'gone' : a.state === 'waiting' ? (answer ? 'answer' : 'waiting') : a.state === 'idle' ? 'idle' : a.state === 'thinking' ? 'thinking' : 'busy';
       const stMap = { waiting: '🖐️ 等你批准', answer: '🙋 等你回答', thinking: '💭 思考中', busy: '⚙️ 工作中', idle: '💤 休息中', gone: '👋 下班' };
-      const stTxt = stKey === 'answer' && a.decision ? '🙋 點我回答' : stMap[stKey];
+      const stTxt = stKey === 'answer' && a.decision ? cardOpen(b) ? '🙋 請在圖卡選擇' : (a.decision.kind === 'approve' ? '🛡️ 等你核准' : '🙋 請選擇')
+        : a.stuck && (stKey === 'busy' || stKey === 'thinking') ? '🌀 可能卡住' : stMap[stKey];
       const isDemo = !!(window.__agentsData && window.__agentsData.demo);
       const vsChip = !b.leaving
         ? `<span class="bot-acts${!isDemo ? '' : ' off'}"><button type="button" class="bot-vs" data-open-quick="terminal" title="${!isDemo ? '直接切回此對話視窗（已關閉則自動續接）' : '示範模式無法開啟'}">${escapeHTML(b.termMsg || '⌨️ 對話視窗')}</button><button type="button" class="bot-vs" data-open-quick="vscode" title="${!isDemo ? `一鍵以編輯器開啟「${escapeHTML(a.project)}」` : '示範模式無法開啟'}">${escapeHTML(b.vsMsg || '💻 VS Code')}</button></span>`
         : '';
-      const html = `<span class="st ${stKey}">${stTxt}</span><span class="ic">${icon}</span><span class="pj">${escapeHTML(a.project)}</span>${dist < 26 || isWait ? `<small>${escapeHTML(text)}${duty ? ` · ${duty[0]} ${escapeHTML(b.worker.name)} 代表上場` : ''}</small>` : ''}${vsChip}`;
+      const choose = decisionHtml(b);
+      const html = `<span class="st ${a.stuck && stKey !== 'gone' ? 'waiting' : stKey}">${stTxt}</span><span class="ic">${icon}</span><span class="pj">${escapeHTML(a.project)}</span>${choose || (dist < 26 || isWait ? `<small>${escapeHTML(text)}${duty ? ` · ${duty[0]} ${escapeHTML(b.worker.name)} 代表上場` : ''}</small>` : '')}${choose ? '' : vsChip}`;
       if (b.labelHtml !== html) { b.label.innerHTML = html; b.labelHtml = html; }
-      const nextCls = 'isl-bot ' + (b.leaving ? 'gone' : (a.state || '') + (answer ? ' answer' : ''));
+      const nextCls = 'isl-bot ' + (b.leaving ? 'gone' : (a.state || '') + (answer ? ' answer' : '') + (choose ? ' deciding' : ''));
+      b.labelObj.center.set(0.5, choose ? 1 : 0.5);      // 決策泡泡往上長，不蓋住機器人
       if (b.label.className !== nextCls) b.label.className = nextCls;
       b.labelObj.visible = b.root.visible && (isWait || dist < 90);
       if (b.beacon.visible !== isWait) b.beacon.visible = isWait;
@@ -1817,15 +1866,36 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
       if (isWait) {
         const s = 1 + Math.sin(time * 6) * 0.18;
         b.bangSp.position.y = BANG_Y + Math.abs(Math.sin(time * 4)) * 0.14;
-        b.bangSp.scale.set(BANG_SIZE * s, BANG_SIZE * s, 1);
-        b.beamMat.opacity = 0.4 + Math.sin(time * 5) * 0.12;
+        const near = THREE.MathUtils.clamp(dist / 14, 0.5, 1);
+        b.bangSp.scale.set(BANG_SIZE * s * near, BANG_SIZE * s * near, 1);
+        b.beamMat.opacity = (0.4 + Math.sin(time * 5) * 0.12) * THREE.MathUtils.clamp((dist - 3) / 12, 0.18, 1);   // 近看時變淡，不遮住場景
         b.beacon.scale.setScalar(THREE.MathUtils.clamp(dist / 20, 1, 1.7) > 1 ? 1 / Math.min(1.7, Math.max(1, dist / 20)) : 1);   // root 會依距離放大，信標抵銷以免過粗
       }
-      const showing = time < b.sayUntil && (dist < 60 || isWait);       // 等你回應的提醒，遠處也看得到
+      const showing = time < b.sayUntil && (dist < 60 || isWait) && !choose;       // 等你回應的提醒，遠處也看得到
       if (!showing && b.sayEl.classList.contains('show')) b.sayEl.classList.remove('show');
       b.sayObj.visible = showing;
       reactions(b, time);
     }
+  }
+
+  // 左側卡片已經打開這位 AI 的選項時，頭上就不再重複顯示
+  const cardOpen = b => !!(api.isCardOpen && api.isCardOpen(b.agent.id));
+
+  // 機器人頭上的決策區：直接顯示題目與選項，點了就送出
+  function decisionHtml(b) {
+    const d = b.agent.decision, T = window.DecisionText;
+    if (!d || !T || b.leaving || cardOpen(b)) return '';
+    if (b.picked === d.id) return `<span class="bot-q">${escapeHTML(b.pickMsg)}</span>`;
+    if (!T.quick(d)) return `<span class="bot-q">${escapeHTML(d.questions[0].question)}</span><span class="bot-picks"><button type="button">📋 打開完整題目${d.questions.length > 1 ? `（共 ${d.questions.length} 題）` : ''}</button></span>`;
+    const q = d.questions[0];
+    return `<span class="bot-q">${escapeHTML(T.question(d, q))}</span><span class="bot-picks">${q.options.map((o, i) =>
+      `<button type="button" class="${d.kind === 'approve' ? (i ? 'deny' : 'allow') : ''}" data-bot-pick="${i}" data-decision="${escapeHTML(d.id)}" title="${escapeHTML(d.kind === 'approve' ? T.phrase(o.description) : o.description || o.label)}">${escapeHTML(o.label)}</button>`).join('')}</span>`;
+  }
+
+  // 決策泡泡現在是否真的看得到（避讓排不下時會被設成 hidden）
+  function decisionShown(id) {
+    const b = bots.get(id), el = b && b.label;
+    return !!el && el.isConnected && el.classList.contains('deciding') && el.style.display !== 'none' && el.style.visibility !== 'hidden';
   }
 
   function agentCard(id) {
@@ -1842,10 +1912,12 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
       <button class="close" data-act="close" title="關閉（Esc）">✕</button>
       <div class="eyebrow">AI · ${escapeHTML(b.pl.name)}</div>
       <h3><span class="crew-badge" style="background:${b.pl.color}">AI</span>${escapeHTML(a.project)}</h3>
-      <div style="font-size:12.5px;line-height:1.6;color:#7a6a61">${icon} ${escapeHTML(text)}${a.tool ? `（${escapeHTML(a.tool)}）` : ''}<br>在 ${where} · 上班 ${mins} 分鐘${a.sub ? ` · 小幫手 ${a.sub} 位` : ''}</div>
+      ${a.stuck ? `<div class="said">🌀 可能卡住：${escapeHTML(a.stuck.why.map(w => w.text).join('；'))}</div>` : ''}
+      ${a.decision ? '<details class="agent-more"><summary>工作詳情</summary>' : ''}
+      <div style="font-size:12.5px;line-height:1.6;color:#7a6a61">${icon} ${escapeHTML(text)}${a.tool ? `（${escapeHTML(window.DecisionText ? window.DecisionText.tool(a.tool) : a.tool)}）` : ''}<br>在 ${where} · 上班 ${mins} 分鐘${a.sub ? ` · 小幫手 ${a.sub} 位` : ''}</div>
       <div class="tiles">
         <div class="tile"><b>${a.tools || '—'}</b><span>工具呼叫</span></div>
-        <div class="tile"><b>${t ? fmtN(tot) : '—'}</b><span>tokens</span></div>
+        <div class="tile"><b>${t ? fmtN(tot) : '—'}</b><span>詞元</span></div>
         <div class="tile"><b>${t ? fmtN(t[1]) : '—'}</b><span>輸出</span></div>
         <div class="tile" title="依公開單價換算的估算，不等於實際帳單"><b>${Number.isFinite(a.costUsd) ? (a.costUsd >= 1 ? '$' + a.costUsd.toFixed(2) : '$' + a.costUsd.toFixed(3)) : '—'}</b><span>估算花費</span></div>
       </div>
@@ -1860,7 +1932,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
       <div style="font-size:12px;color:#7a6a61;margin-top:10px;line-height:1.6">
         ${a.via === 'log' ? '這位是從本機紀錄檔看出來的（沒有裝 Claude Code 即時事件，或是 Codex），只知道忙不忙。' : (a.state==='waiting'&&!a.decision?'此請求沒有可回傳的選項，請回原視窗處理。':'選擇題只在本機暫存，未回答時會交回原視窗。')}
         「代表上場」是依檔案類型猜的演出，偶爾會派錯人；真正做事的只有這位 AI。
-      </div>`;
+      </div>${a.decision ? '</details>' : ''}`;
   }
   let filterProject = '';
   function syncBotProjectFilter() {
@@ -1927,6 +1999,7 @@ window.createIslandLife = function (THREE, { CSS2DObject, TOP, ISLE = 1, camera,
     setSelected: sys => { selectedSys = sys; },
     _char: charOf, // 除錯／截圖用
     serverState: sys => islands.get(sys) && islands.get(sys).server.state,
+    decisionShown,
     onPick: null
   };
   return api;

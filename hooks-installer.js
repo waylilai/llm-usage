@@ -1,9 +1,9 @@
 // =============================================================
-//  把 LLM 能量站的 Claude Code hooks 加進使用者設定（~/.claude/settings.json），或移除。
+//  把 AI監控中心的 Claude Code hooks 加進使用者設定（~/.claude/settings.json），或移除。
 //    - 安裝前一定先備份 settings.json（settings.json.bak-llm-energy）
 //    - 只新增／移除指向 llm-energy-claude-hook.js 的項目，其他設定與 hooks 一律不動
 //    - hooks 以 async（背景）方式執行，不會拖慢 Claude
-//    - 轉接器會複製到資料夾（預設 %APPDATA%\LLM 能量站\hooks\）再執行：打包後程式在 asar 裡，Node 讀不到
+//    - 轉接器會複製到資料夾（預設 使用者資料目錄的 hooks 子資料夾）再執行：打包後程式在 asar 裡，Node 讀不到
 //  不依賴 Electron：桌面程式的系統匣選單與命令列（install-claude-hooks.js）都用這支。
 // =============================================================
 const fs = require('fs'), path = require('path'), os = require('os'), cp = require('child_process');
@@ -258,10 +258,19 @@ function removeTarget(target, opts) {
   if (target === 'agy') return removeAgy(opts);
   return remove(opts);
 }
+// 已安裝的轉接器是不是舊版：和這版附帶的檔案內容不同就提示更新
+function outdated(hookDir, mark, name) {
+  try { return !fs.readFileSync(path.join(hookDir, mark)).equals(fs.readFileSync(path.join(__dirname, 'hooks', name))); } catch { return false; }
+}
 function statusAll(opts = {}) {
   const claude = status(opts.claude);
   const codex = codexStatus(opts.codex);
   const agy = agyStatus(opts.agy);
+  if (opts.hookDir) {
+    for (const [st, mark, name] of [[claude, MARK, 'claude-hook.js'], [codex, CODEX_MARK, 'codex-hook.js'], [agy, AGY_MARK, 'agy-hook.js']]) {
+      if (st.installed || st.partial) st.outdated = outdated(opts.hookDir, mark, name);
+    }
+  }
   return {
     ...claude,
     claude, codex, agy

@@ -36,10 +36,10 @@ function buildReport({ summary, events = [], days = 7, now = Date.now(), title =
     lines.push('## 用量總覽', '', '| 平台 | 今天 | 7 天 | 7 天估算花費 |', '|---|---|---|---|');
     for (const x of srcs) lines.push(`| ${srcName(x)} | ${fmtN(total((t.today || {})[x]))} | ${fmtN(total((t.week || {})[x]))} | ${fmtUsd((c.week || {})[x])} |`);
     lines.push('', `本月累計估算花費：**${fmtUsd(c.month)}**　今天：**${fmtUsd(c.todayTotal)}**`, '');
-  } else lines.push('這段期間沒有本機 token 用量紀錄。', '');
+  } else lines.push('這段期間沒有本機詞元用量紀錄。', '');
   const list = (s.days || []).slice(-days);
   if (list.length) {
-    lines.push(`## 最近 ${list.length} 天`, '', '| 日期 | token | 估算花費 |', '|---|---|---|');
+    lines.push(`## 最近 ${list.length} 天`, '', '| 日期 | 詞元 | 估算花費 |', '|---|---|---|');
     for (const d of list) lines.push(`| ${d.date} | ${fmtN(Object.values(d.src || {}).reduce((a, b) => a + total(b), 0))} | ${fmtUsd(d.usd)} |`);
     lines.push('');
   }

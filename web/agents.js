@@ -11,7 +11,7 @@
     if (typeof document === 'undefined') return;
     const list = Array.isArray(agents) ? agents : [];
     const waiting = list.filter(a => a && a.state === 'waiting').length;
-    const busy = list.filter(a => a && a.state && a.state !== 'idle').length;
+    const busy = list.filter(a => a && ['working', 'thinking'].includes(a.state)).length;
     const key = waiting + '|' + busy;
     if (key === lastBadgeKey) return;
     lastBadgeKey = key;
@@ -48,6 +48,7 @@
 
   const emit = (agents, extra = {}) => {
     window.__agentsData = { agents, ...extra };
+    if (!extra.demo) window.UsageCommon.setConnection('agents', true);
     updateTabBadge(agents);
     window.dispatchEvent(new CustomEvent('agents-data', { detail: window.__agentsData }));
   };
@@ -56,25 +57,36 @@
     demo(); setInterval(demo, 5000);
     return;
   }
-  let busy = false;
+  let busy = false, version = 0, queued = false;
   async function poll() {
     if (busy || document.hidden) return;
     busy = true;
+    const started = version;
     try {
-      const r = await fetch('/api/agents', { cache: 'no-store', headers:{'x-widget-action':'robot-questions'} });
-      if (!r.ok) throw new Error(r.status);
-      const d = await r.json();
-      emit(Array.isArray(d.agents) ? d.agents : [], { hooks: d.hooks, now: d.now });
-    } catch { /* 桌面版沒開：島上的 AI 員工維持原樣，等下次 */ }
-    finally { busy = false; }
+      const d = await window.UsageCommon.fetchJSON('/api/agents', { headers:{'x-widget-action':'robot-questions'} });
+      if (started !== version) return;
+      if (!Array.isArray(d.agents)) throw new Error('AI 工作階段格式錯誤');
+      emit(d.agents, { hooks: d.hooks, now: d.now });
+    } catch (e) {
+      if (started === version) window.UsageCommon.setConnection('agents', false, e.message);
+    } finally {
+      busy = false;
+      if (queued) { queued = false; poll(); }
+    }
   }
   window.addEventListener('sse-agents', e => {
     const d = e.detail;
     if (!d || !Array.isArray(d.agents)) return;
     // 若有等待決策或選擇題（decision），立即補打一次帶 x-widget-action 的 /api/agents 取得完整題目
-    if (d.hasDecision || d.agents.some(a => a.state === 'waiting')) poll();
-    else emit(d.agents, { hooks: d.hooks, now: d.now });
+    if (d.hasDecision || d.agents.some(a => a.state === 'waiting')) {
+      if (busy) queued = true;
+      else poll();
+    } else {
+      version++;
+      emit(d.agents, { hooks: d.hooks, now: d.now });
+    }
   });
+  window.addEventListener('snapshot-refresh', poll);
   window.addEventListener('robot-refresh', poll);
   poll();
   // 每 5 秒（SSE 連線中則每 10 秒）保持 view() 活躍，讓本機 Hooks 知道 3D 頁面正開著可以接收互動提問

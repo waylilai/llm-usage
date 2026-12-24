@@ -36,7 +36,7 @@ window.WIDGET_CONFIG = {
 
     // AI 員工（Claude Code／Codex 正在工作的對話）要去哪座島：
     // 依序比對專案資料夾名稱，第一個符合的算數；都不符合時，資料夾名稱裡有島名（或島名裡有資料夾名稱）就去那座島，
-    // 再不然就留在中央的 LLM 能量站。
+    // 再不然就留在中央的 AI監控中心。
     agentRules: [
       // { match: 'cms', sys: 'OneCMS' },
       // { match: 'rag', sys: 'BrainHub' }
@@ -52,9 +52,9 @@ window.WIDGET_CONFIG = {
   demoAgents() {
     const now = Date.now(), M = 60e3;
     return [
-      { id: 'claude:demo-1', source: 'claude', project: 'onecms-admin', state: 'working', kind: 'edit', tool: 'Edit', job: 'code', since: now - 18 * M, last: now, tools: 42, sub: 0, tokens: [120000, 18000, 2400000, 90000, 61] },
+      { id: 'claude:demo-1', source: 'claude', project: 'onecms-admin', state: 'working', kind: 'edit', tool: 'Edit', job: 'code', since: now - 18 * M, last: now, stuck: { why: [{ code: 'same-fail', text: '同一個動作 15 分鐘內失敗 3 次' }] }, tools: 42, sub: 0, tokens: [120000, 18000, 2400000, 90000, 61] },
       { id: 'claude:demo-2', source: 'claude', project: 'brainhub-rag', state: 'waiting', wait:'answer', kind: '', tool: 'AskUserQuestion',
-        decision:{id:'demo-choice',questions:[{question:'要先檢查哪個項目？',options:[{label:'執行測試',description:'檢查現有功能'},{label:'檢查畫面',description:'比較桌面與手機版'}]}]}, job: 'test', since: now - 7 * M, last: now, tools: 9, sub: 0 },
+        decision:{id:'demo-choice',kind:'ask',risk:{level:'ask',why:''},questions:[{question:'要先檢查哪個項目？',options:[{label:'執行測試',description:'檢查現有功能'},{label:'檢查畫面',description:'比較桌面與手機版'}]}]}, job: 'test', since: now - 7 * M, last: now, tools: 9, sub: 0 },
       { id: 'codex:demo-3', source: 'codex', project: 'quarterly-report', state: 'working', kind: '', tool: '', job: '', since: now - 3 * M, last: now, tools: 0, sub: 0, via: 'log' }
     ];
   },

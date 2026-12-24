@@ -613,9 +613,9 @@
     },
     // 新聞看板：立在辦公室後方的牆面寬螢幕（深灰細框＋底座支架），面向鏡頭（+z）
     billboard: {
-      at: (b, top) => ({ x: (b.min.x + b.max.x) / 2, y: top, z: b.min.z - 1.4, yaw: 0 }),
+      at: (b, top) => ({ x: (b.min.x + b.max.x) / 2, y: top, z: b.min.z - 6.4, yaw: 0 }),
       screen: { w: 12, h: 6 },
-      style: { bg: '#101722', fg: '#f4efe6', accent: '#e0a458', headerFg: '#1b1510', header: '即時熱門 · OFFICE NEWS' },
+      style: { bg: '#101722', fg: '#f4efe6', accent: '#e0a458', headerFg: '#1b1510', header: '即時熱門 · 辦公室快報' },
       build(P, B) {
         const FR = '#2b3038', ST = '#4a515c', SW = 12, SH = 6, CY = 0.7 + SH / 2;
         for (const s of [-1, 1]) {

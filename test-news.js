@@ -48,14 +48,14 @@ const resp = text => ({ ok: true, status: 200, headers: { get: () => null }, tex
     assert(r.items.length > 0);
     assert(r.items.every(x => x.source === 'A'));
   });
-  await check('list：5 分鐘內不重抓；同時兩次呼叫只抓一次', async () => {
+  await check('list：約 6 分鐘內不重抓；同時兩次呼叫只抓一次', async () => {
     let t = 1e12, calls = 0;
     const news = createNews({ sources: TWO, now: () => t, fetchImpl: async () => { calls++; return resp(okFeed); } });
     await Promise.all([news.list(), news.list()]);
     assert.equal(calls, 2);
     await news.list(); assert.equal(calls, 2);
-    assert.equal(createNews.TTL, 5 * 60e3);
-    t += 5 * 60e3 + 1000; await news.list(); assert.equal(calls, 4);
+    assert.equal(createNews.TTL, 6 * 60e3 - 15e3);
+    t += 6 * 60e3; await news.list(); assert.equal(calls, 4);
   });
   await check('list：全部失敗時保留舊資料 2 小時，之後回傳空清單並帶 error', async () => {
     let t = 1e12, fail = false;

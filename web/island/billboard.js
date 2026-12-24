@@ -4,7 +4,7 @@
 //  看板外型由各場景包的 billboard.build(P, B) 用場景零件畫；這裡只畫「螢幕」。
 // =============================================================
 (function () {
-  const INTERVAL = 12000, FADE = 600, POLL = 300000;
+  const INTERVAL = 12000, FADE = 600, POLL = 360000, RETRY = 30000;   // 每 6 分鐘更新一次；失敗時 30 秒後重試
 
   const safeLink = link => (typeof link === 'string' && /^https?:\/\//i.test(link) ? link : '');
   const keyOf = it => (it && (it.link || it.title)) || '';
@@ -70,7 +70,7 @@
     { title: '示範新聞：開源模型社群釋出新的程式碼助理工具', source: '示範', t: 0, link: '' }
   ];
 
-  const logic = { INTERVAL, FADE, POLL, safeLink, createRotator, wrapLines, DEMO_ITEMS };
+  const logic = { INTERVAL, FADE, POLL, RETRY, safeLink, createRotator, wrapLines, DEMO_ITEMS };
   if (typeof module !== 'undefined' && module.exports) module.exports = logic;
   if (typeof window !== 'undefined') window.BillboardLogic = logic;
   if (typeof document === 'undefined') return;
@@ -78,24 +78,36 @@
   // ---------------- 新聞來源：全頁只有一個，所有場景的看板共用 ----------------
   const isDemo = () => new URLSearchParams(location.search).has('demo') || location.protocol === 'file:';
   const IslandNews = (() => {
-    let items = [], started = false;
+    let items = [], started = false, note = '新聞載入中…', loadedAt = 0, timer = 0;
     const subs = new Set();
     async function load() {
+      let ok = true;
+      clearTimeout(timer);
       if (isDemo()) items = DEMO_ITEMS.slice();
       else {
         try {
           const r = await fetch('/api/news', { cache: 'no-store' });
-          if (!r.ok) throw new Error(r.status);
+          if (r.status === 404) throw new Error('請重新開啟桌面程式以啟用新聞');
+          if (!r.ok) throw new Error('新聞暫時無法取得，稍後重試');
           const j = await r.json();
-          items = (Array.isArray(j.items) ? j.items : []).filter(x => x && typeof x.title === 'string' && x.title);
-        } catch { items = []; }
+          const next = (Array.isArray(j.items) ? j.items : []).filter(x => x && typeof x.title === 'string' && x.title);
+          if (!next.length) throw new Error('新聞來源沒有回應，稍後重試');
+          items = next;
+        } catch (e) {
+          ok = false;
+          note = /新聞/.test(e.message) ? e.message : '桌面程式未連線，稍後重試';
+          if (Date.now() - loadedAt > 2 * 3600e3) items = [];   // 短暫失敗時保留上一批新聞
+        }
       }
+      if (ok) loadedAt = Date.now();
+      timer = setTimeout(load, ok ? POLL : RETRY);
       for (const fn of subs) { try { fn(items); } catch (e) { console.warn('[看板] 更新失敗', e); } }
     }
     return {
       items: () => items,
+      note: () => note,
       subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
-      start() { if (started) return; started = true; load(); setInterval(load, POLL); }
+      start() { if (started) return; started = true; load(); }
     };
   })();
   window.IslandNews = IslandNews;
@@ -121,7 +133,7 @@
 
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
     const g = cv.getContext('2d');
-    const tex = new T.CanvasTexture(cv); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 4;
+    const tex = new T.CanvasTexture(cv); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 16;
     const mat = new T.MeshBasicMaterial({ map: tex, toneMapped: false });
     const mesh = new T.Mesh(new T.PlaneGeometry(sw, sh), mat);
     mesh.position.set(c.x, c.y, (c.z || 0) + 0.01).applyMatrix4(B);
@@ -139,20 +151,20 @@
       const it = rot.current(), link = safeLink(it && it.link);
       g.globalAlpha = 1;
       g.fillStyle = S.bg; g.fillRect(0, 0, W, H);
-      g.fillStyle = S.accent; g.fillRect(0, 0, W, 78);
-      g.fillStyle = S.headerFg; g.font = '700 40px ' + S.font; g.textBaseline = 'middle';
-      g.fillText(S.header, PAD, 40);
-      if (link && hover) { g.textAlign = 'right'; g.font = '600 30px ' + S.font; g.fillText('點擊開啟 ↗', W - PAD, 40); g.textAlign = 'left'; }
+      g.fillStyle = S.accent; g.fillRect(0, 0, W, 96);
+      g.fillStyle = S.headerFg; g.font = '700 54px ' + S.font; g.textBaseline = 'middle';
+      g.fillText(S.header, PAD, 50);
+      if (link && hover) { g.textAlign = 'right'; g.font = '600 36px ' + S.font; g.fillText('點擊開啟 ↗', W - PAD, 50); g.textAlign = 'left'; }
       if (!it) {
         g.fillStyle = S.fg; g.globalAlpha = 0.7; g.font = '600 48px ' + S.font; g.textAlign = 'center';
-        g.fillText('新聞暫時無法取得', W / 2, H / 2 + 30); g.textAlign = 'left'; g.globalAlpha = 1;
+        g.fillText(IslandNews.note(), W / 2, H / 2 + 30); g.textAlign = 'left'; g.globalAlpha = 1;
       } else {
         g.globalAlpha = alpha;
-        g.fillStyle = S.fg; g.font = '700 62px ' + S.font; g.textBaseline = 'top';
-        const lines = wrapLines(it.title, W - PAD * 2, 2, t => g.measureText(t).width);
-        lines.forEach((ln, i) => g.fillText(ln, PAD, 128 + i * 84));
-        g.globalAlpha = alpha * 0.72; g.font = '500 34px ' + S.font;
-        g.fillText([it.source, timeText(it.t)].filter(Boolean).join(' · '), PAD, 128 + 2 * 84 + 26);
+        g.fillStyle = S.fg; g.font = '700 76px ' + S.font; g.textBaseline = 'top';
+        const lines = wrapLines(it.title, W - PAD * 2, 3, t => g.measureText(t).width);
+        lines.forEach((ln, i) => g.fillText(ln, PAD, 124 + i * 94));
+        g.globalAlpha = alpha * 0.8; g.font = '500 44px ' + S.font;
+        g.fillText([it.source, timeText(it.t)].filter(Boolean).join(' · '), PAD, 424);
         g.globalAlpha = 1;
         g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(0, H - 14, W, 14);
         g.fillStyle = S.accent; g.fillRect(0, H - 14, W * rot.progress(now), 14);

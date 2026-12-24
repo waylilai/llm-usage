@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'">
+  <title>AI監控中心</title>
+  <style>
+    * { box-sizing:border-box }
+    body { margin:0; background:#101c29; color:#e9f0f7; font:15px/1.65 "Segoe UI","Microsoft JhengHei UI",sans-serif }
+    header { display:flex; align-items:center; gap:12px; background:#162533; padding:0 16px; height:48px; border-bottom:1px solid #304052 }
+    header img { width:24px }
+    #domain { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-weight:600; margin-right:auto }
+    #hint { font-size:13px; color:#b4c3cf }
+    button { color:#bbf9e8; font:inherit; font-size:13px; font-weight:600; padding:4px 12px; background:#1d3b42; border:1px solid #346359; border-radius:7px; white-space:nowrap; cursor:pointer }
+    button:hover { background:#25534e }
+    button:focus-visible { outline:2px solid #76f5d1; outline-offset:3px }
+    button:disabled { opacity:.55; cursor:wait }
+    main { height:calc(100vh - 48px); display:grid; place-content:center; padding:24px; text-align:center }
+    main[hidden] { display:none }
+    h1 { font-size:22px; margin:18px 0 4px }
+    p { margin:0 auto; max-width:445px; color:#b4c3cf }
+    #code { font:13px/1.6 Consolas,monospace; color:#f7c480; margin:14px 0 }
+    #mark { width:42px; height:42px; line-height:40px; margin:auto; font-weight:700; font-size:24px; border:3px solid #314957; border-top-color:#67e8c5; border-radius:50%; animation:spin 1s linear infinite }
+    body[data-state="error"] #mark { animation:none; border:2px solid #f7c480; color:#f7c480 }
+    #again { margin:6px auto; background:#72e7c7; border:0; color:#102b27; padding:8px 24px; font-size:15px }
+    #again:hover { background:#97f5db }
+    @keyframes spin { to { transform:rotate(360deg) } }
+    @media(prefers-reduced-motion:reduce){ #mark { animation:none } }
+    @media(max-width:680px){ #hint { display:none } }
+  </style>
+</head>
+<body data-state="loading">
+  <header>
+    <img src="../web/station.svg" alt="AI監控中心">
+    <span id="domain">登入帳號</span>
+    <span id="hint">登入完成後，關閉視窗即可更新額度</span>
+    <button id="home" hidden>開啟首頁</button>
+    <button id="retry" disabled>重新連線</button>
+  </header>
+  <main role="status" aria-live="polite">
+    <div id="mark" aria-hidden="true"></div>
+    <h1 id="message">正在開啟登入頁面</h1>
+    <p id="description">正在連線到服務網站，請稍候。</p>
+    <div id="code"></div>
+    <button id="again" hidden>重試登入</button>
+  </main>
+</body>
+</html>

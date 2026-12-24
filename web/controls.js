@@ -12,6 +12,20 @@
     settings:'M4 7h7m5 0h4M4 17h4m5 0h7M11 4.5h5v5h-5zM8 14.5h5v5H8z',
     clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2',
     grid:'M3 4h18v16H3z M3 10h18M3 15h18 M10 4v16',
+    wall:'M3 4h18v14H3z M8 21h8 M12 18v3 M6 12h2l2-5 3 8 2-5 1 2h2',
+    expand:'M9 4H4v5 M15 4h5v5 M4 15v5h5 M15 20h5v-5',
+    shrink:'M4 9h5V4 M20 9h-5V4 M4 15h5v5 M20 15h-5v5',
+    sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5 19 19 M19 5l-1.5 1.5 M6.5 17.5 5 19',
+    alert:'M12 3 2 20h20L12 3z M12 9v4m0 3v.5',
+    energy:'M14 2 5 14h6l-1 8 9-13h-6l1-7z',
+    messages:'M3 4h18v13H9l-5 4v-4H3z M8 9h8 M8 12h5',
+    code:'M7 6l-6 6 6 6 M17 6l6 6-6 6 M14 3l-4 18',
+    arrow:'m9 5 7 7-7 7',
+    back:'M20 12H4m6-6-6 6 6 6',
+    close:'M5 5l14 14M5 19 19 5',
+    idea:'M10 21h4 M9 17c0-3-4-3-4-8a7 7 0 1 1 14 0c0 5-4 5-4 8z',
+    play:'M6 4v16l13-8z',
+    pause:'M8 5v14 M16 5v14',
     more:'M5 12h.1 M12 12h.1 M19 12h.1'
   };
   window.stationIcon = name => `<svg aria-hidden="true" class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${name === 'more' ? 3 : 1.7}" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`;

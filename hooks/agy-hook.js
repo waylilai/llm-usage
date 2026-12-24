@@ -1,13 +1,14 @@
 // =============================================================
-//  AGY (Google Antigravity) 轉接器：把 AGY hooks 事件轉成 LLM 能量站的「通用事件」，送到本機。
+//  AGY (Google Antigravity) 轉接器：把 AGY hooks 事件轉成 AI監控中心的「通用事件」，送到本機。
 //
 //  AGY（~/.gemini/config/hooks.json）使用 camelCase protojson 透過 stdin 送入事件：
 //    { hookEventName, conversationId, cwd, workspacePaths, toolCall: { id, name, args }, invocationNum, ... }
-//  一般事件只送出「事件類型、工具名稱、專案資料夾、工作類別代號」，不送對話、參數或程式碼內容。
+//  一般事件只送出「事件類型、工具名稱、專案資料夾、工作類別代號、動作代號（雜湊）」，不送對話、參數或程式碼內容。
 //  AGY hooks 為同步執行並以嚴格 protojson 解析 stdout：固定輸出 "{}" 保持完全被動，不干擾原生權限判斷。
-//  只用 Node 內建模組，安裝時會複製到 %APPDATA%\LLM 能量站\hooks\ 執行。
+//  只用 Node 內建模組，安裝時會複製到 使用者資料目錄的 hooks 子資料夾 執行。
 // =============================================================
 const http = require('http');
+const crypto = require('crypto');
 const path = require('path');
 
 const PORT = Number(process.env.LLM_ENERGY_PORT) || 3939;
@@ -52,6 +53,15 @@ function needsApproval(toolName, args) {
   return false;
 }
 
+// 動作對象的代號：同一個檔案或指令每次都算出同一個代號，用來發現「一直重複同一件事」。
+// 只送雜湊值，不送檔名與指令；AI監控中心只放在記憶體。
+function refOf(tool, input) {
+  const inp = input && typeof input === 'object' ? input : {};
+  const patch = /^\*\*\* (?:Update|Add) File: (.+)$/m.exec(String(inp.input || inp.patch || inp.command || ''));
+  const target = inp.file_path || inp.notebook_path || inp.TargetFile || inp.AbsolutePath || (patch && patch[1]) || JSON.stringify(inp);
+  return crypto.createHash('sha256').update(String(tool || '').toLowerCase() + '\0' + target).digest('hex').slice(0, 16);
+}
+
 function payloadFor(data) {
   if (!data || typeof data !== 'object') return null;
   const name = String(data.hookEventName || data.hook_event_name || '');
@@ -72,7 +82,7 @@ function payloadFor(data) {
     if (needsApproval(tool, args)) {
       return { source: 'agy', session, cwd, event: 'waiting' };
     }
-    const p = { source: 'agy', session, cwd, event: 'tool', tool };
+    const p = { source: 'agy', session, cwd, event: 'tool', tool, ref: refOf(tool, args) };
     const job = jobFor(tool, args, cwd);
     if (job) p.job = job;
     return p;

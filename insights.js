@@ -526,6 +526,14 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
     return true;
   }
 
+  // AI 員工可能卡住或繞圈（agent-stuck.js 判斷，同一組原因只送來一次）
+  function agentStuck({ project, source } = {}, why = []) {
+    if (settings.agentAlerts === false || !why.length) return false;
+    const srcLabel = ({ claude: 'Claude Code', codex: 'Codex', agy: 'AGY' })[source] || source || 'AI';
+    alert({ kind: 'agent-stuck', level: 'warn', title: '🌀 AI 員工可能卡住了', body: `「${project || '任務'}」（${srcLabel}）${why.map(w => w.text).join('；')}` });
+    return true;
+  }
+
   // AI 員工久候二次輕提醒：持續停在 waiting 超過 3 分鐘仍未處理時補提醒一次（同一段等待不重複打擾）
   const longWaiting = new Map();
   function checkLongWaiting(agentList = []) {
@@ -617,7 +625,7 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
   }
 
   return {
-    load, flush, tick, onUsage, onApiNotify, alert, checkCost, agentWaiting, checkLongWaiting,
+    load, flush, tick, onUsage, onApiNotify, alert, checkCost, agentWaiting, checkLongWaiting, agentStuck,
     publicSettings, saveSettings, prepareSettings: input => saveSettings(input, false), settings: () => settings,
     predictions: () => predict(lastResults), historyFor, listEvents, eventsCsv,
     overall, testTeams, inQuiet,

@@ -520,6 +520,32 @@
     P(null, 'cyl', [0.1, TOP + 0.014, -0.1], [0.26, 0.004, 0.26], 0, '#5a5a62');
   };
 
+  // ---------- 空格子：還沒有系統的區域也鋪地板、放擺設，不留整塊空色塊 ----------
+  const assemble = (P, ctx, H) => {
+    const { TOP, mulberry32 } = H;
+    for (const c of ctx.emptyCells) {
+      const { x, z } = c, rnd = mulberry32(Math.round(x * 13 + z * 7) + 5);
+      if (ctx.addFloor) ctx.addFloor(x, z, false);
+      const at = (kind, px, py, pz, s, rot, col, glow) => P(null, kind, [x + px, TOP + py, z + pz], s, rot, col, glow);
+      for (const [tx, tz] of [[-0.85, -0.75], [0.85, -0.75], [-0.85, 0.75], [0.85, 0.75]]) {
+        at('cyl', tx, 0.18, tz, [0.05, 0.36, 0.05], 0, '#8d9299'); at('cyl', tx, 0.37, tz, [0.7, 0.025, 0.7], 0, '#d3d7db');   // 不鏽鋼圓桌
+        at('cyl', tx - 0.12, 0.405, tz, [0.17, 0.05, 0.17], 0, '#f3efe6'); at('cyl', tx - 0.12, 0.432, tz, [0.13, 0.008, 0.13], 0, '#c0642c');
+        at('cyl', tx + 0.14, 0.42, tz + 0.08, [0.06, 0.08, 0.06], 0, '#e9b23c'); at('box', tx + 0.05, 0.387, tz - 0.16, [0.2, 0.01, 0.015], 0.4, '#7a4b2a');
+        for (let k = 0; k < 4; k++) {
+          const a = k * Math.PI / 2 + 0.6, sx = tx + Math.cos(a) * 0.52, sz = tz + Math.sin(a) * 0.52;
+          at('cyl', sx, 0.1, sz, [0.16, 0.2, 0.16], 0, k % 2 ? '#a83a30' : '#33608f'); at('cyl', sx, 0.21, sz, [0.22, 0.03, 0.22], 0, k % 2 ? '#c9483c' : '#4176ab');
+        }
+      }
+      for (const s of [-1, 1]) for (const t of [-1, 1]) at('cyl', s * 1.55, 0.7, t * 1.55, [0.05, 1.4, 0.05], 0, '#4b3627');
+      for (const t of [-1, 0, 1]) {                                                                           // 三排燈籠
+        at('box', 0, 1.38, t * 1.5, [3.1, 0.012, 0.012], 0, '#2a2422');
+        for (let k = 0; k < 6; k++) at('sphere', -1.25 + k * 0.5, 1.27, t * 1.5, [0.16, 0.19, 0.16], 0, '', k % 2 ? 'orange' : 'red');
+      }
+      for (const s of [-1, 1]) at('box', s * 1.55, 1.38, 0, [0.012, 0.012, 3.1], 0, '#2a2422');
+      at('box', 0, 0.01, 0, [0.5, 0.012, 2.6], 0, '#7d4a3a');
+    }
+  };
+
   // ---------- 城市外圍：台灣街屋、霓虹招牌、燈籠串與電線桿 ----------
   const backdrop = (P, rnd, H) => {
     const { THREE } = H, M = (x, y, z, rot) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
@@ -664,7 +690,7 @@
       hdri: 'island/assets/pbr/sky_1k.hdr',
       ao: true,
       envIntensity: 0.44,
-      ground: { day: '#555860', night: '#1f222c', deepDay: '#3e414a', deepNight: '#12151e' },
+      ground: { day: '#8f8f92', night: '#1f222c', deepDay: '#77797f', deepNight: '#12151e' },
       groundTex: { scale: 0.12, draw: roadTexF },
       backdrop
     },
@@ -702,6 +728,7 @@
         return { size: 0.48, cells };
       }
     },
+    assemble,
     apiArch: ARCH, core, decorate,
     flag: { geo: 'sphere', scale: [0.2, 0.2, 0.2], y: 1.62 },
     beacon: { geo: 'sphere', scale: [0.11, 0.11, 0.11], lift: 0.14 },

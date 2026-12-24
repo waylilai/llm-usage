@@ -16,6 +16,19 @@ async function scenario({fail=false,search='',protocol='http:',usage=[]}={}){
   s.setFail(true);for(const poll of s.callbacks)await poll();assert.equal(s.data.length,1);assert(!s.C.connections.usage.online);console.log('✓ later failures retain cached data and explicitly mark source offline');
   s=await scenario({search:'?demo=1'});assert.equal(s.C.getMode(),'demo');assert(s.data[0][0].demo);assert(s.monitorData[0][0].demo);console.log('✓ explicit demo mode uses demo data for both sources');
   s=await scenario({protocol:'file:'});assert.equal(s.C.getMode(),'demo');console.log('✓ standalone HTML remains an explicit demonstration');
+  {
+    const live=await scenario();
+    live.context.window.__sseLive=true;
+    for(const poll of live.callbacks)await poll();
+    assert.equal(live.data.length,1);assert.equal(live.monitorData.length,1);
+    for(const src of Object.values(live.C.connections))src.checkedAt-=61000;
+    for(const poll of live.callbacks)await poll();
+    assert.equal(live.data.length,2);assert.equal(live.monitorData.length,2);
+    live.C.setConnection('monitors',false);
+    for(const poll of live.callbacks)await poll();
+    assert.equal(live.monitorData.length,3);assert.equal(live.data.length,2);
+    console.log('✓ silent push streams get a fallback snapshot and disconnected sources retry independently');
+  }
   {  // API 恢復後的燈號：連續成功 2 次就回綠燈；其他情況維持原本的 level，也不改動傳進來的資料
     const {C}=await scenario();
     const mk=o=>({id:'x',level:'red',current:'green',streak:2,fails:3,...o});

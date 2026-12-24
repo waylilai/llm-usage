@@ -1,28 +1,31 @@
-// 問題只保存在等待中的 HTTP 連線，與事件紀錄分離。
+// 等待中的問題只保存在 HTTP 連線；結束後交給 onFinish 存成決策紀錄（decision-log.js），不進 AI 事件紀錄。
 // 支援 Claude Code（AskUserQuestion／PermissionRequest）、AGY（ask_question／沙箱外授權／計畫審核）與 Codex（PermissionRequest／request_user_input）。
 const crypto = require('crypto');
+const riskOf = require('./decision-risk');
 const SOURCES = new Set(['claude', 'agy', 'codex']);
 const ASK_TOOLS = { claude: new Set(['AskUserQuestion']), agy: new Set(['ask_question']), codex: new Set(['request_user_input']) };
 
-module.exports = function createQuestions({ port, now = Date.now, ttl = 90000, isViewed = null }) {
+module.exports = function createQuestions({ port, now = Date.now, ttl = 90000, isViewed = null, onFinish = null }) {
   const pending = new Map();
   let lastView = -Infinity;
 
-  function finish(item, picks = null, note = '') {
+  // outcome：answered 已回覆、deferred 交回終端機、timeout 逾時、cancelled AI 已繼續或中斷
+  function finish(item, outcome, picks = null, note = '') {
     if (pending.get(item.agent) !== item) return;
     pending.delete(item.agent);
     clearTimeout(item.timer);
+    if (onFinish) { try { onFinish({ id: item.id, agent: item.agent, cwd: item.cwd, kind: item.kind, questions: item.questions, risk: item.risk, waitMs: now() - item.at, outcome, picks, note }); } catch { /* 紀錄失敗不影響回覆 */ } }
     if (!item.res.destroyed) {
       const payload = note ? { picks, note } : { picks };
       item.res.end(JSON.stringify(payload));
     }
   }
-  function cancel(agent) { const item = pending.get(agent); if (item) finish(item); }
+  function cancel(agent) { const item = pending.get(agent); if (item) finish(item, 'cancelled'); }
   function attach(list) {
     return list.map(a => {
       const item = pending.get(a.id);
       return item
-        ? { ...a, state: 'waiting', wait: 'answer', decision: { id: item.id, kind: item.kind, questions: item.questions, until: item.until } }
+        ? { ...a, state: 'waiting', wait: 'answer', decision: { id: item.id, kind: item.kind, questions: item.questions, until: item.until, at: item.at, risk: item.risk } }
         : a;
     });
   }
@@ -42,7 +45,7 @@ module.exports = function createQuestions({ port, now = Date.now, ttl = 90000, i
     if (pending.has(agent) || pending.size >= 32) return false;
     const kind = ev.kind === 'approve' || isApprove ? 'approve' : 'ask';
     const item = {
-      agent, res, kind, id: crypto.randomUUID(), until: now() + ttl,
+      agent, res, kind, id: crypto.randomUUID(), at: now(), until: now() + ttl, cwd: String(ev.cwd || ''),
       questions: qs.map(q => ({
         question: q.question,
         multiSelect: q.multiSelect === true,
@@ -50,9 +53,10 @@ module.exports = function createQuestions({ port, now = Date.now, ttl = 90000, i
         options: q.options.map(o => ({ label: o.label, description: o.description || '' }))
       }))
     };
+    item.risk = riskOf(item);
     pending.set(agent, item);
-    item.timer = setTimeout(() => finish(item), ttl);
-    res.on('close', () => finish(item));
+    item.timer = setTimeout(() => finish(item, 'timeout'), ttl);
+    res.on('close', () => finish(item, 'cancelled'));
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.flushHeaders();
     return true;
@@ -81,7 +85,7 @@ module.exports = function createQuestions({ port, now = Date.now, ttl = 90000, i
         });
         if (!okRows) return fail(400);
       }
-      finish(item, picks, note);
+      finish(item, picks === null ? 'deferred' : 'answered', picks, note);
       res.writeHead(204); res.end();
     } catch { return fail(400); }
   }

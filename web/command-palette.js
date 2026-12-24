@@ -25,10 +25,13 @@
 
   function collectItems() {
     const out = [];
+    out.push({ group: '快速操作', icon: '▣', title: '開啟全站常駐看板', kw: 'wall monitor 常駐 看板 全螢幕', run: () => document.getElementById('wallMode')?.click() });
     // 1. 常用快捷動作
     out.push(
+      { group: '快速操作', icon: '🗳️', title: '開啟待決策匣', sub: '快捷鍵 I', kw: 'inbox decision 決策 核准 批准 待決策 卡住', run: () => window.__inbox?.open('todo') },
+      { group: '快速操作', icon: '📒', title: '查詢決策紀錄', kw: 'decision log history 決策 紀錄 歷史 理由', run: () => window.__inbox?.open('log') },
       { group: '快速操作', icon: '🔄', title: '立即重抓所有訂閱額度', kw: 'refresh reload 重新整理 額度', run: () => document.getElementById('btnRefresh')?.click() },
-      { group: '快速操作', icon: '⚡', title: '立即重掃本機 Token 用量（Claude／Codex／AGY）', kw: 'token scan 重掃 統計 agy', run: () => window.__tokens?.rescan?.() },
+      { group: '快速操作', icon: '⚡', title: '立即重掃本機詞元用量（Claude／Codex／AGY）', kw: 'token scan 重掃 統計 agy', run: () => window.__tokens?.rescan?.() },
       { group: '快速操作', icon: '🔍', title: '一鍵自動偵測本機 AI 帳號', kw: 'detect account 偵測 帳號 agy gemini', run: () => document.getElementById('prefDetect')?.click() },
       { group: '快速操作', icon: '📋', title: '切換 精簡表格／3D 儀表板', kw: 'simple table 精簡 表格 3d', run: () => document.getElementById('viewMode')?.click() },
       { group: '快速操作', icon: '🎬', title: '開啟 AI 員工工作回放', kw: 'replay 回放 時間軸', run: () => window.open('replay.html', '_blank', 'noopener') },
@@ -44,7 +47,7 @@
         group: 'AI 員工定位',
         icon: wait ? '🙋' : '🤖',
         title: `${a.source.toUpperCase()} · ${a.project}`,
-        sub: `${badge}${a.tool ? ' · ' + a.tool : ''}`,
+        sub: `${badge}${a.tool ? ' · ' + window.DecisionText.tool(a.tool) : ''}`,
         kw: `agent ai 員工 ${a.source} ${a.project} ${a.state}`,
         priority: wait ? -10 : 0,
         run: () => {
@@ -76,14 +79,6 @@
           }
         });
       }
-    }
-
-    // 監控牆：放在獨立螢幕長時間監看
-    if (window.__wall) {
-      out.push(
-        { group: '監控牆', icon: '▦', title: window.__wall.isOn() ? '離開監控牆' : '切換監控牆', sub: '一頁顯示額度、API 燈號、AI 員工與最近事件（快捷鍵 W）', kw: 'wall 監控牆 切換監控牆 看板 螢幕', priority: -1, run: () => window.__wall.toggle() },
-        { group: '監控牆', icon: '⛶', title: '切換全螢幕', sub: '把整個頁面放到全螢幕（快捷鍵 F，限監控牆模式）', kw: 'fullscreen 全螢幕 切換全螢幕', run: () => window.__wall.toggleFullscreen() }
-      );
     }
 
     // 3. 3D 場景與視角
@@ -219,6 +214,7 @@
   });
 
   window.addEventListener('keydown', e => {
+    if (document.body.classList.contains('wall-mode') || document.getElementById('watchDetail')?.open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       dlg.open ? closePalette() : openPalette();

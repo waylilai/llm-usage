@@ -7,6 +7,14 @@
   const T = window.UsageThemes;
   const $ = s => document.querySelector(s);
   const scene = $('#scene');
+  // 監控牆已併入常駐看板：舊書籤 ?wall=1 自動改開常駐看板
+  const here = new URL(location.href);
+  if (here.searchParams.has('wall')) {
+    if (here.searchParams.get('wall') === '1') here.searchParams.set('board', '1');
+    here.searchParams.delete('wall');
+    history.replaceState(null, '', here);
+  }
+  document.body.classList.toggle('wall-mode', new URLSearchParams(location.search).get('board') === '1');
   // 只暫停看不到的插圖，資料與重設倒數照常更新。
   const visibility = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries=>{
     for(const item of entries)item.target.classList.toggle('resting',!item.isIntersecting);
@@ -57,6 +65,7 @@
   }
 
   function render() {
+    if (document.body.classList.contains('wall-mode')) return;
     const t = T[theme];
     if (!data.length) {
       visibility?.disconnect();
@@ -151,8 +160,8 @@
 
   let dispatchBar = null;
   function renderDispatch() {
-    if (!C.dispatchAdvice) return;
-    const adv = C.dispatchAdvice(data);
+    if (!C.dispatchAdvice || document.body.classList.contains('wall-mode')) return;
+    const adv = C.connections.usage?.online === false ? null : C.dispatchAdvice(data);
     if (!adv) { if (dispatchBar) dispatchBar.hidden = true; return; }
     if (!dispatchBar) {
       dispatchBar = document.createElement('div');
@@ -163,7 +172,7 @@
     }
     dispatchBar.hidden = false;
     dispatchBar.dataset.tone = adv.tone || 'ok';
-    dispatchBar.innerHTML = `<span class="dp-ico">${adv.icon || '💡'}</span><span class="dp-txt"><b>派工建議：</b>${C.esc(adv.text)}</span>`;
+    dispatchBar.innerHTML = `<span class="dp-ico">${adv.icon || '💡'}</span><span class="dp-txt"><b>派工建議：</b>${C.esc(adv.text).replace(/[^；、：，（）]*（剩 [^）]*）/g, s => `<span class="dp-item">${s}</span>`)}</span>`;
   }
 
   scene.addEventListener('click', async e => {
@@ -185,13 +194,17 @@
     finally { b.disabled = false; b.textContent = orig; }
   });
 
-  window.addEventListener('settings-data', () => render());
+  window.addEventListener('settings-data', () => { render(); renderDispatch(); });
+  window.addEventListener('wall-change', () => { render(); renderDispatch(); });
+  window.addEventListener('connection-state', () => { if (C.connections.usage?.online === false) renderDispatch(); });
+  setInterval(() => { if (!document.hidden) renderDispatch(); }, 30000);
   function onData(d) {
     data = Array.isArray(d) ? d : [];
     window.__usageData = data;
-    window.dispatchEvent(new CustomEvent('usage-data', { detail: data })); // 給 3D 能量站的能量槽
     render();
     renderDispatch();
+    // 先完成節點增刪，篩選才能在這一輪就套用到新帳號。
+    window.dispatchEvent(new CustomEvent('usage-data', { detail: data }));
     const latest = Math.max(0, ...data.map(p => p.lastSuccess || p.updated || 0));
     $('#status').textContent = C.getMode() === 'demo' ? '示範資料' : latest ? '更新於 ' + new Date(latest).toLocaleTimeString('zh-TW',{hour12:false}) : '等待資料更新';
   }

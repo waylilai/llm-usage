@@ -72,7 +72,7 @@ const check = async (name, fn) => { await fn(); count++; console.log('✓', name
   await check('效能：3D 島沒開光暈不走後製、閒置降頻、面板不模糊；頁面型帳號最多 5 分鐘抓一次；監控只重算一支；token 掃描鎖定時暫停', () => {
     const island = read('web/island/island.js'), css = read('web/island/island.css'), main = read('main.js');
     assert(island.includes('bloomPass && bloomPass.enabled') && island.includes('composer.render()') && island.includes('composer.setSize(1, 1)'));
-    assert(island.includes("idle > 20000 || !document.hasFocus()") && island.includes('rafCount % stride'));
+    assert(island.includes("idle > 20000 || !document.hasFocus()") && island.includes('function frameWait()') && island.includes('nowT - lastPaint < want'));
     const blurs = css.match(/backdrop-filter:\s*blur/g) || [];
     assert(blurs.length <= 1, '只有小遊戲遮罩（3D 停住時）可以用模糊');
     assert(main.includes('PAGE_REFRESH_MIN_MS = 5 * 60 * 1000') && main.includes('t.reload && Date.now() - (pageFetchAt.get(a.id) || 0) < PAGE_REFRESH_MIN_MS'));

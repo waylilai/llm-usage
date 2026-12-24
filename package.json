@@ -1,6 +1,6 @@
 {
   "name": "llm-usage-widget",
-  "productName": "LLM 能量站",
+  "productName": "AI監控中心",
   "version": "1.45.0",
   "description": "監控 Claude 與 Codex（ChatGPT Plus）訂閱額度的桌面小工具 + 網頁版",
   "main": "main.js",
@@ -9,10 +9,10 @@
   "scripts": {
     "start": "electron .",
     "dist": "node vendor-assets.js && electron-builder --win nsis portable",
-    "test": "node test-providers.js && node test-claude-org.js && node test-api-mode.js && node test-autoquality.js && node test-insights.js && node test-games.js && node test-reliability.js && node test-connections.js && node test-main.js && node test-workspaces.js && node test-workspace-display.js && node test-v137.js && node test-v142.js && node test-v143.js && node test-v144.js && node test-v145.js && node test-weather.js && node test-arcade.js && node test-agent-questions.js && node test-v146-optimizations.js && node test-wall.js && node test-news.js && node test-billboard.js && node test-rename.js",
+    "test": "node test-providers.js && node test-claude-org.js && node test-api-mode.js && node test-autoquality.js && node test-insights.js && node test-games.js && node test-reliability.js && node test-connections.js && node test-watch-model.js && node test-main.js && node test-workspaces.js && node test-workspace-display.js && node test-v137.js && node test-v142.js && node test-v143.js && node test-v144.js && node test-v145.js && node test-weather.js && node test-arcade.js && node test-agent-questions.js && node test-decisions.js && node test-v146-optimizations.js && node test-news.js && node test-billboard.js && node test-motion.js && node test-rename.js",
     "vendor": "node vendor-assets.js",
     "postinstall": "node vendor-assets.js",
-    "test:ui": "electron test-ui.js"
+    "test:ui": "electron test-ui.js && electron test-decision-ui.js && electron test-inbox-ui.js"
   },
   "devDependencies": {
     "electron": "^45.2.3",
@@ -21,7 +21,7 @@
   },
   "build": {
     "appId": "local.wen.llm-usage-widget",
-    "productName": "LLM 能量站",
+    "productName": "AI監控中心",
     "electronLanguages": ["zh-TW", "en-US"],
     "compression": "maximum",
     "directories": {
@@ -29,10 +29,13 @@
     },
     "files": [
       "main.js",
+      "profile-dir.js",
+      "login-window.js",
       "preload.js",
       "providers.js",
       "monitors.js",
       "insights.js",
+      "news.js",
       "web/**",
       "widget/**",
       "assets/**",
@@ -51,6 +54,9 @@
       "token-usage.js",
       "cost.js",
       "agent-log.js",
+      "agent-stuck.js",
+      "decision-log.js",
+      "decision-risk.js",
       "report.js",
       "hooks-installer.js",
       "hooks/**"
@@ -65,11 +71,11 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "shortcutName": "LLM 能量站",
-      "artifactName": "LLM-Energy-Station-Setup-${version}.${ext}"
+      "shortcutName": "AI監控中心",
+      "artifactName": "AI監控中心-Setup-${version}.${ext}"
     },
     "portable": {
-      "artifactName": "LLM-Energy-Station-Portable-${version}.${ext}"
+      "artifactName": "AI監控中心-Portable-${version}.${ext}"
     }
   }
 }

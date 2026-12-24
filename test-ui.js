@@ -2,8 +2,23 @@
 // No real account logins, API probes or Teams messages are sent.
 const { app, BrowserWindow, ipcMain, session, safeStorage } = require('electron');
 const fs=require('fs'),path=require('path'),os=require('os'),http=require('http'),assert=require('assert/strict');
-const temp=fs.mkdtempSync(path.join(os.tmpdir(),'llm-ui-'));app.setPath('userData',temp);
+const temp=fs.mkdtempSync(path.join(os.tmpdir(),'llm-ui-'));
+const legacyProfile=path.join(temp,'LLM 能量站');
+const newProfile=path.join(temp,'AI監控中心');
+const {profileDir,useExistingProfile}=require('./profile-dir');
+assert.equal(profileDir(temp),newProfile);
+fs.mkdirSync(legacyProfile);
+fs.mkdirSync(newProfile);
+app.setPath('appData',temp);
+app.setPath('userData',newProfile);
+app.setPath('sessionData',newProfile);
+useExistingProfile(app);
+assert.equal(app.getPath('userData'),legacyProfile);
+assert.equal(app.getPath('sessionData'),legacyProfile);
+console.log('✓ 新安裝使用 AI監控中心，舊安裝保留設定和登入分區目錄');
 const root=__dirname, errors=[], windows=[];let server;
+// 登入測試會關閉最後一扇視窗再建立下一扇，整套驗證完成後才退出。
+app.on('window-all-closed', event => event.preventDefault());
 const settings={thresholds:[20,5],predict:true,usageRefreshSec:60,snoozeUntil:0,maintenanceUntil:0,quiet:{on:false,from:'22:00',to:'08:00'},teams:{on:false,usage:true,api:true,daily:false,urlSet:false},daily:{on:false,time:'09:00'},shortcut:{on:true,key:'Control+Alt+L'}};
 const usage=[{id:'a',type:'claude',name:'Claude 個人版',ok:true,lastSuccess:Date.now(),updated:Date.now(),monthlyCost:500,currency:'TWD',windows:[{label:'5 小時額度',used:35,resetAt:Date.now()+3600000}]}];
 const monitors=[{id:'m',name:'登入狀態',system:'會員服務',url:'https://example.test/health',method:'HEAD',enabled:false,level:'paused',current:'paused',intervalSec:60,yellowFrom:1,redAbove:5,checks:0,fails:0,recent:[],periods:[],timeline:[],headersSet:false}];
@@ -33,6 +48,8 @@ handle('monitors:test',async()=>{probeCount++;await sleep(60);return {ok:true,st
 handle('monitors:get',()=>({monitors,summaries:monitors}));handle('monitors:save',(_,m)=>m);
 ipcMain.on('refresh',e=>{e.sender.send('usage-update',usage);e.sender.send('config-update',settings);});
 ipcMain.on('monitors-request',e=>e.sender.send('monitors-update',monitors));
+let openedWall=0;
+ipcMain.on('open-wall',()=>{openedWall++;});
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function open(url,preload=true){
   const width=!preload?1360:url.endsWith('index.html')?360:url.endsWith('monitors.html')?600:560;
@@ -50,6 +67,11 @@ async function check(w,code){const result=await w.webContents.executeJavaScript(
 app.whenReady().then(async()=>{
   session.defaultSession.webRequest.onBeforeRequest((details,cb)=>cb({cancel:/^https?:/.test(details.url)&&!details.url.startsWith('http://127.0.0.1:')}));
   try{
+    assert.equal(session.defaultSession.getStoragePath(),legacyProfile);
+    const partition=session.fromPartition('persist:claude').getStoragePath();
+    assert.equal(path.relative(legacyProfile,partition),path.join('Partitions','claude'));
+    console.log('✓ Electron 工作階段及持久登入分區位於原使用者資料目錄');
+    await require('./test-login-ui')({sleep,capture});
     if(await safeStorage.isAsyncEncryptionAvailable()){
       const encrypted=await safeStorage.encryptStringAsync('測試資料');
       assert.equal((await safeStorage.decryptStringAsync(encrypted)).result,'測試資料');
@@ -60,6 +82,10 @@ app.whenReady().then(async()=>{
     await check(w,"document.querySelectorAll('.app-nav button').length === 4 && document.querySelectorAll('.acct').length === 1");
     await check(w,"document.querySelector('.onboarding').hidden");
     await check(w,"document.getElementById('listSearch').value='missing'; document.getElementById('listSearch').dispatchEvent(new Event('input',{bubbles:true})); document.querySelector('.acct').classList.contains('filtered-out')");
+    const openLogin=new Promise(resolve=>ipcMain.once('login',(_,id)=>resolve(id)));
+    await w.webContents.executeJavaScript("document.getElementById('listSearch').value='';document.getElementById('listSearch').dispatchEvent(new Event('input'));document.querySelector('[data-act=login]').click()");
+    assert.equal(await Promise.race([openLogin,sleep(1200)]),'a');
+    console.log('✓ 管理帳號的登入按鈕送出正確的帳號 ID');
     await check(w,"document.getElementById('btnAdd').click(); !document.getElementById('editor').hidden && !!document.getElementById('edCost')");
     await capture(w,'account-editor');
     await check(w,"document.getElementById('edCancel').click(); document.getElementById('editor').hidden");
@@ -107,11 +133,21 @@ app.whenReady().then(async()=>{
     usage.push({...usage[0],id:'b',type:'codex',name:'Codex',windows:[{label:'5 小時額度',used:21,resetAt:Date.now()+7200000},{label:'每週額度',used:82,resetAt:Date.now()+2*86400e3}]});
     w=await open(require('url').pathToFileURL(path.join(root,'widget/index.html')).href);
     await capture(w,'widget');
+    await check(w,"document.title.includes('AI監控中心') && document.querySelector('.title').textContent.trim()==='AI監控中心'");
     await check(w,"document.getElementById('workspaceSelect').value === 'work'");
+    await check(w,"document.getElementById('btnWall').click(); document.getElementById('btnWall').getBoundingClientRect().right<=innerWidth");
+    await sleep(70);assert.equal(openedWall,1);
     await check(w,"document.getElementById('heroPct').textContent==='18' && document.querySelectorAll('.gauge').length===4 && document.getElementById('apiStrip').innerText.includes('暫停')");
     w.setContentSize(360,420);await sleep(180);
     await check(w,"document.querySelector('.shortcuts').getBoundingClientRect().bottom<=innerHeight && document.getElementById('gauges').clientHeight>0");
     await capture(w,'widget-compact');
+    await check(w,"document.querySelector('#gauges').scrollHeight<=document.querySelector('#gauges').clientHeight+1");
+    w.webContents.send('usage-update',[usage[0],{...usage[1],lastSuccess:Date.now()-600000}]);
+    w.webContents.send('monitors-update',[{...monitors[0],enabled:true,level:'yellow',current:'red',last:{t:Date.now(),ok:false}}]);
+    await sleep(130);
+    await check(w,"heroPct.textContent==='38' && apiStrip.dataset.level==='red' && apiStrip.innerText.includes('登入狀態') && dockHealth.textContent==='異常'");
+    await capture(w,'widget-alert');
+    w.webContents.send('monitors-update',monitors);
     w.webContents.send('usage-update',[]);await sleep(100);
     await check(w,"document.getElementById('heroPct').textContent==='--' && !document.querySelector('.gauge') && !document.getElementById('heroCd').textContent");
     w.webContents.send('usage-update',usage);
@@ -128,8 +164,11 @@ app.whenReady().then(async()=>{
       if(!file.startsWith(path.join(root,'web')+path.sep)){res.writeHead(403);res.end();return;}
       fs.readFile(file,(err,data)=>{if(err){res.writeHead(404);res.end();return;}if(file.endsWith('.html'))data=data.toString().replaceAll('https://cdn.jsdelivr.net/npm/three@0.160.0/','/vendor/three/');res.setHeader('Content-Type',({'.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.glb':'model/gltf-binary','.json':'application/json','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.hdr':'application/octet-stream'})[path.extname(file)]||'text/html');res.end(data);});
     });await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-    w=await open(`http://127.0.0.1:${server.address().port}/?simple=1`,false);
+    const origin=`http://127.0.0.1:${server.address().port}`;
+    await require('./test-wall-ui')({origin,open,capture,check,sleep});
+    w=await open(`${origin}/?simple=1`,false);
     await capture(w,'dashboard-simple');
+    await check(w,"watchStats.getBoundingClientRect().bottom<=document.querySelector('.simple-view').getBoundingClientRect().top");
     await check(w,"document.body.classList.contains('dashboard-simple') && document.querySelector('.simple-view').textContent.includes('Claude 個人版')");
     await check(w,"document.querySelector('.simple-view').textContent.includes('會員服務')");
     await check(w,"window.UsageCommon.cfg.warnAt === 20 && window.UsageCommon.getMode() === 'server'");
@@ -159,9 +198,17 @@ app.whenReady().then(async()=>{
     }
     await check(w,"document.querySelector('.preferences summary').click(); !document.querySelector('.preferences').open");
     await check(w,"[...document.querySelectorAll('#scene .prov')].every(p=>getComputedStyle(p).opacity==='1' && p.clientHeight>0)");
+    await sleep(420);
     await capture(w,'dashboard');
+    await check(w,"wallMode.click(); document.body.classList.contains('wall-mode') && !document.querySelector('.layout').getClientRects().length");
+    await sleep(220);
+    await w.webContents.executeJavaScript('window.frameBefore = window.__islandDebug.renderer.info.render.frame');
+    await sleep(300);
+    await check(w,"window.frameBefore===window.__islandDebug.renderer.info.render.frame");
+    await check(w,"wallExit.click(); !document.body.classList.contains('wall-mode') && !location.search.includes('board=1')");
     w.setContentSize(390,840);await sleep(1100);
     await capture(w,'dashboard-mobile');
+    await check(w,"document.querySelector('.isl-proj-bar').getBoundingClientRect().top>=document.querySelector('.isl-tools').getBoundingClientRect().bottom");
     await check(w,"document.documentElement.scrollWidth<=innerWidth && document.querySelector('#islStage canvas').clientWidth<=innerWidth");
     await check(w,`(()=>{
       const badge=document.querySelector('#islStage .isl-bot.waiting');
@@ -175,11 +222,13 @@ app.whenReady().then(async()=>{
     })()`);
     // 回歸驗證：窄螢幕同時出現 3 筆等待回覆提示，皆須可見且不遮擋任何系統編號
     await w.webContents.executeJavaScript(`
-      window.dispatchEvent(new CustomEvent('agents-data', { detail: { demo: true, agents: [
+      // 讓 5 秒一次的示範更新也沿用測試資料，避免截圖前被還原成單一提示。
+      window.WIDGET_CONFIG.demoAgents = () => [
         { id: 'w1', source: 'claude', project: 'brainhub', state: 'waiting', wait: 'answer', tool: 'AskUserQuestion', since: Date.now() - 5000 },
         { id: 'w2', source: 'codex', project: 'onecms-api', state: 'waiting', wait: 'approve', tool: 'Bash', since: Date.now() - 4000 },
         { id: 'w3', source: 'claude', project: 'proart-web', state: 'waiting', wait: 'approve', tool: 'Edit', since: Date.now() - 3000 }
-      ] } }));
+      ];
+      window.dispatchEvent(new CustomEvent('agents-data', { detail: { demo: true, agents: window.WIDGET_CONFIG.demoAgents() } }));
       window.__islandDebug.setDirty();
     `);
     await sleep(600);

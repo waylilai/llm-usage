@@ -12,8 +12,85 @@ const electron={app:{userAgentFallback:'Electron/test',requestSingleInstanceLock
   net:{},screen:{},shell:{},session:{fromPartition:()=>({clearStorageData:async()=>{}})},globalShortcut:{},dialog:{}};
 const context={require:name=>name==='electron'?electron:name==='http'?{createServer:fn=>{route=fn;return {listen(){return this;},on(){return this;}};}}:require(name),__dirname:root,process:{on(){}},console,Buffer,structuredClone,URL,setTimeout,clearTimeout,setInterval,clearInterval,crypto:require('crypto')};
 const source=fs.readFileSync(path.join(root,'main.js'),'utf8')+`\nbuildTray=()=>{};globalThis.fixture={startServer,setAccounts:v=>accounts=v,getAccounts:()=>accounts,getResults:()=>lastResults,refreshOne,refreshAll,loadAccounts,secretsOf,decrypt,setFetcher:fn=>fetchAccount=fn,encrypt,setInsights:v=>insights=v,setRefresh:fn=>refreshAll=fn};`;
+const windows=[];
+const nativeRequire=context.require;
+context.require=name=>name!=='./login-window'?nativeRequire(name):{
+  ...require('./login-window'),
+  createLoginWindow(options){
+    const win=new (require('node:events').EventEmitter)();
+    win.isDestroyed=()=>!!win.closed;
+    win.destroy=()=>{win.closed=true;win.emit('closed');};
+    const entry={options,win,focusCount:0,focus(){entry.focusCount++;}};
+    windows.push(entry);
+    return entry;
+  }
+};
 vm.createContext(context);vm.runInContext(source,context);const fixture=context.fixture;const realRefreshAll=fixture.refreshAll;fixture.setRefresh(()=>{});
 (async()=>{try{
+  {
+    const savedSessions=electron.session.fromPartition;
+    const originalFetcher=vm.runInContext('fetchAccount',context);
+    const providers=[
+      {id:'claude',type:'claude',options:{}},
+      {id:'enterprise',type:'claude-enterprise',options:{}},
+      {id:'codex',type:'codex',options:{}}
+    ];
+    const partitions=['persist:claude','persist:acct-enterprise','persist:chatgpt'];
+    const sessions=new Map();
+    electron.session.fromPartition=key=>sessions.get(key);
+    fixture.setAccounts(providers);
+    for (const [i,a] of providers.entries()) {
+      const ops=[];
+      const ses={
+        async forceReloadProxyConfig(){ops.push('proxy');},
+        async clearHostResolverCache(){ops.push('dns');},
+        async closeAllConnections(){ops.push('sockets');},
+        async fetch(url){
+          ops.push('get');
+          if (ops.length===1) throw Error('net::ERR_NETWORK_CHANGED');
+          if (url.endsWith('/organizations'))return Response.json([{uuid:'org',capabilities:['team']}]);
+          if (url.endsWith('/session'))return Response.json({accessToken:'fixture'});
+          return Response.json(a.type==='codex'?{rate_limit:{primary_window:{used_percent:20}}}:{five_hour:{utilization:20}});
+        }
+      };
+      sessions.set(partitions[i],ses);
+      const r=await originalFetcher(a);
+      assert.equal(r.ok,true,JSON.stringify(r));
+      assert.deepEqual(ops,['get','proxy','dns','sockets','get','get']);
+      ops.length=0;
+      ses.fetch=async()=>{ops.push('get');return Response.json({},{status:401});};
+      await originalFetcher(a);
+      assert.deepEqual(ops,['get']);
+    }
+    console.log('✓ Claude 個人、企業與 Codex 用量連線失敗時僅修復對應分區一次，401 不重試');
+    const first=sessions.get(partitions[0]);
+    let attempts=0;
+    first.fetch=async()=>{attempts++;throw Error('offline');};
+    await fixture.refreshOne(providers[0],true);
+    assert.equal(attempts,2);
+    assert.equal(fixture.getResults()[0].code,'NETWORK');
+    const fetches=[];
+    fixture.setFetcher(async a=>{fetches.push(a.id);return {id:a.id,ok:true,windows:[]};});
+    vm.runInContext("openLogin('claude');openLogin('claude');openLogin('codex')",context);
+    assert.equal(windows.length,2);
+    assert.equal(windows[0].options.reconnect,true);
+    assert.equal(windows[0].focusCount,1);
+    assert.equal(windows[0].options.ses,first);
+    assert.equal(windows[1].options.ses,sessions.get(partitions[2]));
+    assert.equal(windows[0].options.home,'https://claude.ai/');
+    assert.equal(windows[1].options.home,'https://chatgpt.com/');
+    await realRefreshAll(true);
+    assert.deepEqual(fetches,['enterprise']);
+    windows[0].win.destroy();await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(fetches,['enterprise','claude']);
+    vm.runInContext("closeLogin('codex'); lastResults=[]; retryState.clear();",context);
+    assert(windows[1].win.closed);
+    assert.deepEqual(fetches,['enterprise','claude']);
+    fixture.setAccounts([]);
+    fixture.setFetcher(originalFetcher);
+    electron.session.fromPartition=savedSessions;
+    console.log('✓ 登入中暫停同帳號輪詢且不重複開窗，正常關窗只更新該帳號，結束程式不重抓');
+  }
   encryption=false;
   await assert.rejects(()=>handlers['accounts:save'](null,{type:'copilot',name:'New',values:{username:'u',token:'secret'}}), /系統加密不可用/);
   assert.equal(fixture.getAccounts().length,0);
@@ -115,6 +192,67 @@ vm.createContext(context);vm.runInContext(source,context);const fixture=context.
   assert.equal((await request('/%E0%A4%A')).status,400);
   assert.equal((await request('/..%5cmain.js')).status,403);
   const status=await request('/api/status');assert.equal(status.status,200);assert(JSON.parse(status.body).settings.thresholds);
+  const wallInsights=JSON.parse((await request('/api/insights?predictions=1')).body);
+  assert.deepEqual(Object.keys(wallInsights),['predictions']);assert.ok(Array.isArray(wallInsights.predictions));
+  console.log('✓ wall requests predictions without loading full account history');
+  {
+    const headers={host:'127.0.0.1:3939',origin:'http://127.0.0.1:3939','x-widget-action':'open-agent'};
+    const base='/api/agent-open?id=agy%3Awall&target=';
+    const strict=base+'vscode&editor=code';
+    assert.equal((await request(strict,{...headers,origin:'https://foreign.example'},'POST')).status,403);
+    assert.equal((await request(strict,{...headers,'x-widget-action':''},'POST')).status,403);
+    const launches=[];
+    context.process.platform='win32';
+    context.process.env={LOCALAPPDATA:temp,ProgramFiles:temp,'ProgramFiles(x86)':temp,PATH:temp};
+    const makeApp=file=>{fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,'fixture');};
+    const codeBin=path.join(temp,'Programs','Microsoft VS Code','Code.exe');
+    makeApp(path.join(temp,'Programs','Antigravity','Antigravity.exe'));
+    context.fakeLaunch=(bin,args,options)=>{launches.push({bin,args,options});return true;};
+    context.fakeProject=temp;
+    vm.runInContext(`
+      spawnAsync = fakeLaunch;
+      focusLiveSessionWindow = async () => true;
+      agents.apply({source:'agy',session:'wall',event:'start',cwd:fakeProject});
+    `, context);
+    const post=async url=>JSON.parse((await request(url,headers,'POST')).body);
+    assert.equal((await post(strict)).ok,false);
+    assert.equal(launches.length,0);
+    const customBin=path.join(temp,'Custom VS Code','bin');
+    context.process.env.PATH='"'+customBin+'"';
+    makeApp(path.join(customBin,'code.cmd'));
+    makeApp(path.join(customBin,'..','Code.exe'));
+    assert.equal((await post(strict)).editor,'VS Code');
+    assert.equal(launches.at(-1).bin,path.join(temp,'Custom VS Code','Code.exe'));
+    launches.length=0;
+    context.process.env.PATH=temp;
+    assert.equal((await post(base+'vscode')).editor,'Antigravity');
+    makeApp(codeBin);
+    assert.equal((await post(strict)).editor,'VS Code');
+    assert.equal(launches.at(-1).bin,codeBin);
+    assert.equal(launches.at(-1).options.cwd,temp);
+    assert.equal(launches.at(-1).args.at(-1),temp);
+    assert.equal((await post(base+'terminal')).mode,'focused');
+    assert.equal(launches.length,2);
+    console.log('✓ wall targets the chosen session, focuses its terminal and only launches VS Code on the dedicated button');
+    context.sessionId='12a35cd6-7ccc-4888-b123-122ddfaaabbb';
+    context.process.env.SystemRoot=temp;
+    const shell=path.join(temp,'System32','WindowsPowerShell','v1.0','powershell.exe');
+    makeApp(shell);
+    vm.runInContext(`
+      focusLiveSessionWindow = async () => false;
+      agents.apply({source:'codex',session:sessionId,event:'start',cwd:fakeProject});
+    `,context);
+    assert.equal((await post(base+'terminal')).mode,'opened');
+    assert.deepEqual(Array.from(launches.at(-1).args),['-w','new','-d',temp]);
+    assert.equal((await post('/api/agent-open?id=codex%3A'+context.sessionId+'&target=terminal')).mode,'resumed');
+    const wt=launches.at(-1);
+    assert.equal(wt.bin,'wt.exe');
+    assert.deepEqual(Array.from(wt.args).slice(0,-1),['-w','new','-d',temp,shell,'-NoExit','-EncodedCommand']);
+    assert.ok(Buffer.from(wt.args.at(-1),'base64').toString('utf16le').includes('codex resume '+context.sessionId));
+    assert.equal((await post('/api/agent-open?id=missing&target=terminal')).ok,false);
+    assert.equal(launches.length,4);
+    console.log('✓ a closed terminal resumes a supported session, falls back for other IDs and rejects missing projects');
+  }
   for (const available of [false,true]) {
     encryption=available;
     assert.equal((await handlers['settings:get']()).encryptionAvailable,available);

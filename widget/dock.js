@@ -49,12 +49,12 @@
     const relevant = monitors.filter(m => (!profile?.system || String(m.system).toLowerCase() === profile.system.toLowerCase()) && (profile?.filter !== 'favorite' || m.favorite));
     const selected = usage.filter(p => profile?.filter !== 'favorite' || p.favorite);
     const active = relevant.filter(m => m.enabled !== false && (m.current || m.level) !== 'paused');
-    const current = selected.filter(p => p.ok && (!p.lastSuccess || Date.now() - p.lastSuccess <= C.staleLimit(p)));
+    const current = selected.filter(p => C.usableQuota(p));
     const heroTgt = window.__widgetHero && window.__widgetHero.target ? window.__widgetHero.target() : null;
     const b = heroTgt && !heroTgt.auto ? heroTgt : C.bottleneck(current);
     const minB = C.bottleneck(current);
-    const red = active.some(m => (m.current || m.level) === 'red') || !!(minB && minB.left <= C.cfg.dangerAt);
-    const warn = active.some(m => ['yellow', 'unknown'].includes(m.current || m.level) || m.stale) || selected.length > current.length || !!(minB && minB.left <= C.cfg.warnAt);
+    const red = active.some(m => C.monitorLevel(m) === 'red') || !!(minB && minB.left <= C.cfg.dangerAt);
+    const warn = active.some(m => C.monitorLevel(m) !== 'green') || selected.length > current.length || !!(minB && minB.left <= C.cfg.warnAt);
     $('dockPct').textContent = b ? Math.round(b.left) + '%' : '—';
     const cdEl = $('dockCd');
     if (cdEl) cdEl.textContent = b && b.win ? shortReset(b.win.resetAt) : '';
@@ -63,7 +63,7 @@
     $('dockBar').dataset.level = red ? 'danger' : warn ? 'warn' : 'ok';
     const tipLines = [];
     if (b && b.provider && b.win) tipLines.push(`${b.provider.name} · ${b.win.label}：剩 ${Math.round(b.left)}%（${C.countdown(b.win.resetAt)}）`);
-    if (active.length) tipLines.push(`API 監控：${active.filter(m => (m.current || m.level) === 'green').length}/${active.length} 正常`);
+    if (active.length) tipLines.push(`API 監控：${active.filter(m => C.monitorLevel(m) === 'green').length}/${active.length} 正常`);
     tipLines.push('滾輪：切換追蹤帳號 · 停留或點擊：展開小工具');
     $('dockOpen').title = tipLines.join('\n');
     $('dockOpen').setAttribute('aria-label', `展開小工具；${$('dockHealth').textContent}，額度 ${$('dockPct').textContent}`);

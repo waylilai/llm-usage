@@ -117,9 +117,16 @@
     (P, B) => {
       P(B, 'box', [0, 0.05, 0], [0.7, 0.1, 0.7], 0, CONC_D);
       P(B, 'box', [0, 0.55, -0.05], [0.14, 1.0, 0.14], 0, STEEL);
-      P(B, 'box', [0, 0.35, 0.14], [0.52, 0.06, 0.3], 0, DARK);                                 // 座椅環
-      P(B, 'box', [0, 0.44, 0.27], [0.5, 0.1, 0.04], 0, YEL);
-      for (const x of [-0.15, 0.15]) P(B, 'box', [x, 0.5, 0.0], [0.04, 0.3, 0.04], 0, STEEL_D);
+      const drop = t => { const u = (t * 0.11) % 1; return u < 0.55 ? 0.5 * (u / 0.55) : u < 0.72 ? 0.5 : u < 0.79 ? 0.5 * (1 - ((u - 0.72) / 0.07) ** 2) : 0; };   // 緩升、停頓、急墜
+      moving(P, B, [0, -0.13, 0], (o, t) => { o.position.y = drop(t); }, (Q, I) => {
+        Q(I, 'box', [0, 0.35, 0.14], [0.52, 0.06, 0.3], 0, DARK);                               // 座椅環
+        Q(I, 'box', [0, 0.44, 0.27], [0.5, 0.1, 0.04], 0, YEL);
+        for (const x of [-0.15, 0.15]) Q(I, 'box', [x, 0.5, 0.0], [0.04, 0.3, 0.04], 0, STEEL_D);
+        for (const x of [-0.18, 0, 0.18]) {
+          Q(I, 'box', [x, 0.6, 0.03], [0.11, 0.12, 0.04], 0, '#2e3033');                         // 頭靠
+          Q(I, 'box', [x, 0.42, 0.2], [0.09, 0.03, 0.11], 0, YEL);                               // 安全壓桿
+        }
+      });
       P(B, 'box', [0, 1.05, -0.05], [0.36, 0.08, 0.28], 0, POLE);                                // 頂端機房
       return 1.1;
     },
@@ -179,17 +186,10 @@
       }
       for (let k = 0; k < 16; k++) { const a = k / 16 * Math.PI * 2; P(B, 'cyl', [Math.cos(a) * 0.49, 0.15, Math.sin(a) * 0.49], [0.012, 0.14, 0.012], 0, STEEL_D); }   // 外圍欄杆柱
       P(B, 'cyl', [0, 0.215, 0], [0.99, 0.012, 0.99], 0, STEEL);
-      P(B, 'cyl', [0.42, 0.14, 0.42], [0.015, 0.2, 0.015], 0, DARK);                                   // 小招牌
-      P(B, 'box', [0.42, 0.26, 0.42], [0.18, 0.09, 0.015], 0, '#2f4a42');
-      P(B, 'box', [0.42, 0.26, 0.429], [0.13, 0.018, 0.004], 0, CREAM);
     },
     2: (P, B) => {                                                                                  // 跳樓機：塔身桁架、頭靠與壓桿、排隊欄、航空警示燈
       for (let i = 0; i < 9; i++) P(B, 'box', [0, 0.12 + i * 0.1, -0.05], [0.16, 0.01, 0.16], 0, STEEL_D);   // 桁架橫撐
       for (const x of [-0.065, 0.065]) for (const z of [-0.115, 0.015]) P(B, 'box', [x, 0.55, z], [0.012, 1.0, 0.012], 0, '#8d9294');
-      for (const x of [-0.18, 0, 0.18]) {
-        P(B, 'box', [x, 0.6, 0.03], [0.11, 0.12, 0.04], 0, '#2e3033');                               // 頭靠
-        P(B, 'box', [x, 0.42, 0.2], [0.09, 0.03, 0.11], 0, YEL);                                     // 安全壓桿
-      }
       for (let i = 0; i < 5; i++) P(B, 'cyl', [-0.3 + i * 0.15, 0.08, 0.43], [0.02, 0.16, 0.02], 0, STEEL);   // 排隊欄杆（鍍鋅）
       for (const y of [0.1, 0.155]) P(B, 'box', [0, y, 0.43], [0.62, 0.014, 0.014], 0, STEEL);
       P(B, 'sphere', [0, 1.12, -0.05], [0.04, 0.04, 0.04], 0, '', 'red');                              // 航空警示燈
@@ -213,17 +213,43 @@
           new T.Quaternion().setFromEuler(new T.Euler(0, 0, Math.atan2(dy, dx))), new T.Vector3(1, 1, 1)));
         for (const z of [-0.07, 0.07]) P(m, 'box', [0, 0.04, z], [len * 1.04, 0.022, 0.022], 0, RED);   // 鋼軌（紅色管軌）
         P(m, 'box', [0, 0.02, 0], [0.02, 0.012, 0.16], 0, '#5d5f61');                                // 枕木
-        if (i >= 3 && i <= 5) {                                                                      // 車廂＋乘客
-          P(m, 'box', [0, 0.09, 0], [len * 0.85, 0.065, 0.13], 0, i === 4 ? YEL : BLUE);
-          P(m, 'sphere', [0, 0.15, 0], [0.045, 0.05, 0.045], 0, '#c9a084');
-        }
       }
+      const trackY = u => 0.35 + Math.sin(u * Math.PI) * 0.5 + Math.sin(u * Math.PI * 3) * 0.06;
+      moving(P, B, [0, 0, 0], (o, t) => {                                                            // 車廂沿軌道來回跑，過坡頂慢、下坡快
+        const s = (t * 0.16) % 1, u = 0.09 + 0.82 * (0.5 - 0.5 * Math.cos(s * Math.PI * 2));
+        o.position.set(-0.46 + u * 0.92, trackY(u) + 0.09, 0);
+        o.rotation.z = Math.atan2(trackY(u + 0.01) - trackY(u - 0.01), 0.0184);
+      }, (Q, I) => {
+        for (const [x, c] of [[-0.075, BLUE], [0.075, YEL]]) {
+          Q(I, 'box', [x, 0, 0], [0.13, 0.065, 0.13], 0, c);
+          Q(I, 'sphere', [x, 0.06, 0], [0.045, 0.05, 0.045], 0, '#c9a084');                          // 乘客
+        }
+      });
       for (const x of [-0.44, 0.44]) P(B, 'box', [x, 0.2, 0.2], [0.025, 0.32, 0.025], 0, DARK);       // 入口鐵框
       P(B, 'box', [0, 0.36, 0.2], [0.92, 0.04, 0.03], 0, DARK);
       P(B, 'box', [0, 0.36, 0.217], [0.42, 0.028, 0.004], 0, CREAM);
     }
   };
-  ARCH.forEach((fn, i) => { ARCH[i] = (...a) => { const h = fn(...a); if (DETAIL[i]) DETAIL[i](...a); return h; }; });   // 每個造型都再疊上一層細節（參數原樣轉傳，雲霄飛車要用到 H）
+  // 會動的部件：場景工具支援時各自轉動；不支援（例如單元測試的假工具）就畫成靜態
+  const moving = (P, B, pivot, fn, draw) => {
+    if (P.moving) return P.moving(B, pivot, fn, draw);
+    const M = B.clone(), e = M.elements, [x, y, z] = pivot;
+    for (let k = 0; k < 3; k++) e[12 + k] += e[k] * x + e[4 + k] * y + e[8 + k] * z;
+    draw(P, M);
+  };
+  ARCH.forEach((fn, i) => {                                 // 每個造型都再疊上一層細節（參數原樣轉傳，雲霄飛車要用到 H）
+    const full = (...a) => { const h = fn(...a); if (DETAIL[i]) DETAIL[i](...a); return h; };
+    ARCH[i] = i > 1 ? full : (P, B, ...rest) => {           // 旋轉木馬、咖啡杯：整個轉盤一起轉
+      let h = 1; const speed = i ? -0.9 : 0.6;
+      moving(P, B, [0, 0, 0], (o, t) => { o.rotation.y = t * speed; }, (Q, I) => { h = full(Q, I, ...rest); });
+      if (i === 1) {                                        // 小招牌留在地上，不跟著轉
+        P(B, 'cyl', [0.46, 0.14, 0.46], [0.015, 0.2, 0.015], 0, DARK);
+        P(B, 'box', [0.46, 0.26, 0.46], [0.18, 0.09, 0.015], 0, '#2f4a42');
+        P(B, 'box', [0.46, 0.26, 0.469], [0.13, 0.018, 0.004], 0, CREAM);
+      }
+      return h;
+    };
+  });
 
   // ---------- 核心：石砌噴水池（三層花崗岩水盤、水柱）＋周圍矮灌木 ----------
   const WATER = '#5f7f83';
@@ -446,6 +472,39 @@
     });
   };
 
+  // ---------- 空格子：還沒有系統的區域也鋪地板、放擺設，不留整塊空色塊 ----------
+  const assemble = (P, ctx, H) => {
+    const { TOP, mulberry32 } = H;
+    // 地標大摩天輪：立在園區左後方，總覽就看得到它在轉
+    {
+      const S = 4.4, bx = ctx.bbox;
+      const big = new H.THREE.Matrix4().compose(new H.THREE.Vector3(bx.minX - 6.6, TOP - 0.1, bx.minZ + 0.6),
+        new H.THREE.Quaternion().setFromEuler(new H.THREE.Euler(0, 0.3, 0)), new H.THREE.Vector3(S, S, S));
+      hubBody(P, big, H);
+    }
+    for (const c of ctx.emptyCells) {
+      const { x, z } = c, rnd = mulberry32(Math.round(x * 13 + z * 7) + 5);
+      if (ctx.addFloor) ctx.addFloor(x, z, false);
+      const at = (kind, px, py, pz, s, rot, col, glow) => P(null, kind, [x + px, TOP + py, z + pz], s, rot, col, glow);
+      const plant = (px, pz, s) => {
+        at('cyl', px, 0.11 * s, pz, [0.24 * s, 0.22 * s, 0.24 * s], 0, '#8b8f92');
+        for (let l = 0; l < 7; l++) at('ico', px + (rnd() - 0.5) * 0.24 * s, (0.32 + rnd() * 0.24) * s, pz + (rnd() - 0.5) * 0.24 * s, [0.2 * s, 0.24 * s, 0.2 * s], rnd() * 3, ['#4f7f3c', '#659a49', '#3e6b32', '#7aad55'][l % ['', '', '', ''].length]);
+      };
+      at('cyl', 0, 0.006, 0, [3.1, 0.01, 3.1], 0, '#79a355'); at('cyl', 0, 0.012, 0, [1.75, 0.012, 1.75], 0, '#cfc6b4');      // 圓形草坪＋石板圈
+      at('cyl', 0, 0.09, 0, [1.25, 0.18, 1.25], 0, '#bdb7aa'); at('cyl', 0, 0.175, 0, [1.08, 0.02, 1.08], 0, '#6fb7cf');    // 噴水池
+      at('cyl', 0, 0.3, 0, [0.16, 0.4, 0.16], 0, '#c9c3b6'); at('cyl', 0, 0.48, 0, [0.56, 0.05, 0.56], 0, '#c9c3b6'); at('cyl', 0, 0.51, 0, [0.46, 0.014, 0.46], 0, '#8accdf');
+      at('cyl', 0, 0.62, 0, [0.07, 0.24, 0.07], 0, '#c9c3b6'); at('sphere', 0, 0.78, 0, [0.14, 0.14, 0.14], 0, '#e8f6fb');
+      for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; at('sphere', Math.cos(a) * 0.36, 0.3, Math.sin(a) * 0.36, [0.035, 0.24, 0.035], 0, '#e8f8fd', 'glass'); }
+      for (let k = 0; k < 4; k++) {                                                                           // 四張長椅面向水池
+        const a = k * Math.PI / 2 + Math.PI / 4, bx = Math.cos(a) * 1.18, bz = Math.sin(a) * 1.18, ry = -a + Math.PI / 2;
+        at('rbox', bx, 0.17, bz, [0.62, 0.035, 0.2], ry, '#a5764a'); at('rbox', bx + Math.cos(a) * 0.1, 0.3, bz + Math.sin(a) * 0.1, [0.62, 0.16, 0.03], ry, '#a5764a');
+        at('box', bx, 0.08, bz, [0.5, 0.15, 0.04], ry, '#2d3135');
+      }
+      for (let k = 0; k < 28; k++) { const a = k / 28 * Math.PI * 2, r = 0.98 + (k % 2) * 0.09; if (k % 7 < 5) at('ico', Math.cos(a) * r, 0.05, Math.sin(a) * r, [0.08, 0.08, 0.08], k, ['#e2607a', '#f2c14e', '#f5f0e6', '#b97ad0'][k % 4]); }
+      for (const [px, pz] of [[-1.45, -1.45], [1.45, -1.45], [-1.45, 1.45], [1.45, 1.45]]) plant(px, pz, 1.7);
+    }
+  };
+
   // ---------- 遠景：鋼構雲霄飛車、歐式石灰岩城堡、帆布帳篷與林木 ----------
   const backdrop = (P, rnd, H) => {
     const { THREE } = H;
@@ -523,6 +582,21 @@
       const m = at(s * 0.31, (cy + 0.1) / 2, z, s * ang, [1, 1, 1]);
       P(m, 'box', [0, 0, 0], [0.08, len, 0.06], 0, POLE);
     }
+    const speed = 0.16;                                       // 約 40 秒一圈
+    moving(P, B, [0, cy, cz], (o, t) => { o.rotation.z = t * speed; }, (Q, I) => wheel(Q, I, H, R, speed));
+    // 支架橫撐、錨定鋼腳座、入口台階與雪松售票台
+    for (const z of [cz - 0.16, cz + 0.16]) P(B, 'box', [0, 0.5, z], [0.54, 0.035, 0.03], 0, STEEL_D);
+    for (const s of [-1, 1]) P(B, 'box', [s * 0.62, 0.16, cz], [0.2, 0.08, 0.5], 0, DARK);
+    P(B, 'box', [0, 0.04, 0.4], [0.56, 0.04, 0.18], 0, CONC_D);
+    P(B, 'box', [0.0, 0.18, 0.72], [0.44, 0.3, 0.14], 0, WOOD);
+    P(B, 'box', [0, 0.34, 0.72], [0.48, 0.03, 0.18], 0, CONC_D);
+    P(B, 'box', [0, 0.2, 0.795], [0.3, 0.16, 0.01], 0, DARK);
+  };
+  // 會轉的輪體：座標以輪軸為原點。座艙另外掛成反向旋轉的部件，永遠保持水平
+  const wheel = (P, B, H, R, speed) => {
+    const { THREE } = H, cy = 0, cz = 0;
+    const at = (x, y, z, rz, s) => B.clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, rz)), new THREE.Vector3(...s)));
     // 雙層鋼構輪圈＋輻條
     for (const [rr, zz, w, col, n] of [[R, 0.1, 0.055, POLE, 20], [R, -0.1, 0.055, POLE, 20], [R * 0.55, 0, 0.04, STEEL, 12]]) {
       const seg = 2 * Math.PI * rr / n * 1.06;
@@ -540,26 +614,19 @@
     // 8 節觀景座艙（低彩度烤漆下半身＋清玻璃上半身＋白色車頂）
     for (let k = 0; k < 8; k++) {
       const a = k * Math.PI / 4 + 0.2, x = Math.cos(a) * R, y = cy + Math.sin(a) * R;
-      P(B, 'box', [x, y - 0.09, cz], [0.2, 0.08, 0.2], 0, CANDY[k % 6]);
-      P(B, 'box', [x, y - 0.01, cz], [0.19, 0.09, 0.19], 0, GLASS, 'glass');
-      P(B, 'box', [x, y + 0.045, cz], [0.22, 0.025, 0.22], 0, POLE);
-      P(B, 'cone', [x, y + 0.09, cz], [0.24, 0.07, 0.24], 0, k % 2 ? RED : STEEL);
-      P(B, 'sphere', [x, y + 0.125, cz], [0.035, 0.035, 0.035], 0, STEEL_D);
+      moving(P, B, [x, y, cz], (o, t) => { o.rotation.z = -t * speed + Math.sin(t * 1.3 + k) * 0.05; }, (Q, I) => {
+        Q(I, 'box', [0, -0.15, 0], [0.2, 0.08, 0.2], 0, CANDY[k % 6]);
+        Q(I, 'box', [0, -0.07, 0], [0.19, 0.09, 0.19], 0, '#a9c9d4');
+        Q(I, 'box', [0, -0.015, 0], [0.22, 0.025, 0.22], 0, POLE);
+        Q(I, 'cone', [0, 0.03, 0], [0.24, 0.07, 0.24], 0, k % 2 ? RED : STEEL);
+        Q(I, 'sphere', [0, 0.065, 0], [0.035, 0.035, 0.035], 0, STEEL_D);
+      });
     }
     // 輪緣克制暖白點燈
     for (let k = 0; k < 8; k++) {
       const a = k * Math.PI / 4 + Math.PI / 8;
       P(B, 'sphere', [Math.cos(a) * (R + 0.03), cy + Math.sin(a) * (R + 0.03), cz + 0.11], [0.038, 0.038, 0.038], 0, '', 'amber');
     }
-    // 支架橫撐、錨定鋼腳座、入口台階與雪松售票台
-    for (const z of [cz - 0.16, cz + 0.16]) P(B, 'box', [0, 0.5, z], [0.54, 0.035, 0.03], 0, STEEL_D);
-    for (const s of [-1, 1]) P(B, 'box', [s * 0.62, 0.16, cz], [0.2, 0.08, 0.5], 0, DARK);
-    P(B, 'cyl', [0, cy + R + 0.2, cz], [0.014, 0.22, 0.014], 0, STEEL_D);
-    P(B, 'sphere', [0, cy + R + 0.31, cz], [0.036, 0.036, 0.036], 0, '', 'amber');
-    P(B, 'box', [0, 0.04, 0.4], [0.56, 0.04, 0.18], 0, CONC_D);
-    P(B, 'box', [0.0, 0.18, 0.72], [0.44, 0.3, 0.14], 0, WOOD);
-    P(B, 'box', [0, 0.34, 0.72], [0.48, 0.03, 0.18], 0, CONC_D);
-    P(B, 'box', [0, 0.2, 0.795], [0.3, 0.16, 0.01], 0, DARK);
   };
 
   // ---------- 主機：爆米花機 ----------
@@ -671,7 +738,7 @@
       hdri: 'island/assets/pbr/sky_1k.hdr',
       ao: true,
       envIntensity: 0.55,
-      ground: { day: '#5a6d4d', night: '#1c2b22', deepDay: '#425338', deepNight: '#121d17' },
+      ground: { day: '#8fae6a', night: '#1c2b22', deepDay: '#789a5c', deepNight: '#121d17' },
       groundTex: {                                                                                  // 寫實園區草坪與碎石小徑微紋
         scale: 0.12,
         draw(g, size) {
@@ -703,6 +770,7 @@
       seam: 0.01, lip: CONC_D, plazaEdge: CONC, glow: '#f5cfa0', roughness: 0.78,
       underside: { type: 'none' }
     },
+    assemble,
     apiArch: ARCH, core, decorate,
     flag: { geo: 'sphere', scale: [0.2, 0.2, 0.2], y: 1.62 },
     beacon: { geo: 'sphere', scale: [0.11, 0.11, 0.11], lift: 0.14 },

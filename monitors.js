@@ -344,6 +344,7 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       yellowFrom: Number(m.yellowFrom ?? DEFAULTS.yellowFrom),
       redAbove: Number(m.redAbove ?? DEFAULTS.redAbove),
       intervalSec: Number(m.intervalSec) || DEFAULTS.intervalSec,
+      timeoutSec: Number(m.timeoutSec) || DEFAULTS.timeoutSec,
       uptime: hour.length ? Math.round(okOnes.length / hour.length * 1000) / 10 : null,
       avgMs: okOnes.length ? Math.round(okOnes.reduce((s, r) => s + r.ms, 0) / okOnes.length) : null,
       last,

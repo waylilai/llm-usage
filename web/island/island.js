@@ -1,6 +1,6 @@
 // =============================================================
 //  3D 系統監控島（夜色浮島風格）
-//    中央一座「LLM 能量站」浮島：每個訂閱帳號一座能量槽，液面 = 剩餘額度
+//    中央一座「AI監控中心」浮島：每個訂閱帳號一座能量槽，液面 = 剩餘額度
 //    外圍每個「系統別」一座浮島；每支 API 一棟膠囊建物，屋頂上有狀態燈；浮島之間用光軌連起來
 //    🟢 穩定發光　🟡 慢慢閃　🔴 快速閃 + 擴散警示圈；島緣色帶 = 該系統最嚴重的狀態
 //  資料來源：api-side.js 發出的 'monitors-data' 事件（不需要另外連線）
@@ -104,7 +104,7 @@ async function main() {
   // ---------- 渲染器、相機、控制 ----------
   const renderer = new THREE.WebGLRenderer({
     antialias: devicePixelRatio < 1.75, alpha: true,   // 高 DPI 螢幕邊緣本來就細，不需要多重取樣抗鋸齒（省 GPU 與記憶體）
-    powerPreference: 'default',                         // 不強制筆電切到獨顯，更省電
+    powerPreference: 'high-performance',                // 有獨立顯示卡就用獨顯，避免落到內建顯示卡而卡頓
     stencil: false                      // 用不到，省一點頻寬給解析度
   });
   // 解析度：低起步，確認這台機器跑得動才往上加（見下方 autoQuality）。
@@ -115,6 +115,7 @@ async function main() {
   let pixelRatio = Math.min(devicePixelRatio, 1.25);
   let prCap = 2;        // 由畫質預設決定的上限
   renderer.setPixelRatio(pixelRatio);
+  renderer.debug.checkShaderErrors = !!new URLSearchParams(location.search).get('shaderdebug');   // 逐一等待編譯結果很慢，除錯時才開
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -192,7 +193,9 @@ async function main() {
       const { OutputPass } = await import('three/addons/postprocessing/OutputPass.js');
       let GTAOPass = null;
       try { ({ GTAOPass } = await import('three/addons/postprocessing/GTAOPass.js')); } catch { GTAOPass = null; }
-      const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+      // 深度存成貼圖，環境光遮蔽直接拿來用，不必為了深度與法線把整個場景再畫一次
+      const depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
+      const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4, depthTexture });
       composer = new EffectComposer(renderer, rt);
       composer.__passes = { RenderPass, UnrealBloomPass, OutputPass, GTAOPass };
     } catch (e) { console.warn('後製效果無法啟用：', e); composer = null; }
@@ -216,6 +219,13 @@ async function main() {
       gtaoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 4, radiusExponent: 1, rings: 2, samples: 12 });
       gtaoPass.blendIntensity = 0.68;
       gtaoPass.enabled = false;
+      gtaoPass.setGBuffer(composer.renderTarget2.depthTexture, undefined);   // 法線由深度推算
+      const aoRender = gtaoPass.render.bind(gtaoPass), aoSize = gtaoPass.setSize.bind(gtaoPass);
+      gtaoPass.render = (r, writeBuffer, readBuffer, ...rest) => {           // 兩張渲染目標會輪流，每幀指到剛畫好的那張
+        gtaoPass.gtaoMaterial.uniforms.tDepth.value = gtaoPass.pdMaterial.uniforms.tDepth.value = readBuffer.depthTexture;
+        aoRender(r, writeBuffer, readBuffer, ...rest);
+      };
+      gtaoPass.setSize = (w, h) => aoSize(Math.max(1, Math.ceil(w / 2)), Math.max(1, Math.ceil(h / 2)));   // 陰影本來就柔和，半解析度就夠
       composer.insertPass(gtaoPass, 1);
     }
     // 光暈成本跟面積成正比：512² 是 256² 的四倍，而且和畫面解析度無關，
@@ -291,7 +301,7 @@ async function main() {
       }
     }
   }
-  const life = window.createIslandLife(THREE, { CSS2DObject, TOP, ISLE, camera, cfg: window.WIDGET_CONFIG, models: crewModels });
+  const life = window.createIslandLife(THREE, { CSS2DObject, TOP, ISLE, BGU, camera, cfg: window.WIDGET_CONFIG, models: crewModels });
   let SCN = null;      // 目前的場景包（null＝原本的夜色浮島），見下方「場景包」與 applyScene
 
   // ---------- 大氣天空（體積感雲帶＋遠景都會霓虹霞光＋雙層星夜） ----------
@@ -449,7 +459,7 @@ async function main() {
         float puddle = smoothstep(.32, .84, .5 + .5 * sin(wp.x * .26 + sin(wp.y * .19)) * cos(wp.y * .28));
         float fres = pow(1. - clamp(V.y, 0., 1.), 2.4);
         vec3 metroGlow = mix(vec3(.18, .44, .58), vec3(.52, .24, .52), smoothstep(14., 42., dist));
-        flatC += metroGlow * (.09 + fres * .30 * puddle) * (.32 + uNight * .68) * (1. - smoothstep(52., 120., dist));
+        flatC += metroGlow * (.09 + fres * .30 * puddle) * (.03 + uNight * .97) * (1. - smoothstep(52., 120., dist));   // 霓虹反光只在夜晚
         // 園區核心暖金都會光暈回彈＋積水高光
         flatC += vec3(.28, .22, .14) * exp(-dist * .062) * (.18 + uNight * .38 + puddle * .16);
         c = flatC;
@@ -574,6 +584,11 @@ async function main() {
   }
   wrap.querySelector('.isl-brand').append(studioLink);
 
+  // 會動的部件（摩天輪、旋轉木馬、飛機…）：每個部件自己合併成 1～2 次繪製，動畫只改一個變換矩陣，幾乎不花效能
+  let warmUntil = 0;
+  let movers = [];
+  const tickMovers = (time, dt) => { for (const m of movers) m.fn(m.o, time, dt); };
+  const pruneMovers = () => { movers = movers.filter(m => { let r = m.o; while (r.parent) r = r.parent; return r === scene; }); };
   function makeKit(rnd) {
     const solid = [], buckets = {};      // buckets：發光通道名稱 → 零件
     const tmp = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
@@ -594,6 +609,17 @@ async function main() {
       return true;
     };
     put.glbSize = (name) => (furn[name] ? furn[name].size : null);
+    // P.moving(base, 轉軸位置, (物件, 時間, 間隔) => 改變換, (Q, I) => 用 Q 畫零件)：零件座標以轉軸位置為原點；可以巢狀
+    const moving = [];
+    put.moving = (base, pivot, fn, draw) => {
+      const sub = makeKit(rnd), outer = new THREE.Group();
+      draw(sub.put, new THREE.Matrix4());
+      const inner = sub.build();
+      inner.traverse(o => { if (o.isMesh) { o.userData.noInstance = true; o.userData.still = false; } });
+      outer.applyMatrix4((base ? base.clone() : new THREE.Matrix4()).multiply(new THREE.Matrix4().makeTranslation(...pivot)));
+      outer.add(inner); moving.push(outer);
+      movers.push({ o: inner, fn });
+    };
     const desks = [];
     put.sampleDesk = base => {
       const instance = sampleDesk.clone();
@@ -621,11 +647,12 @@ async function main() {
       };
       const out = new THREE.Group();
       for (const desk of desks) out.add(desk);
+      for (const part of moving) out.add(part);
       const sg = toGeo(solid, true);
-      if (sg) { const m = new THREE.Mesh(sg, solidMat); m.castShadow = m.receiveShadow = true; out.add(m); }
+      if (sg) { const m = new THREE.Mesh(sg, solidMat); m.castShadow = m.receiveShadow = true; m.userData.still = true; out.add(m); }
       for (const [name, items] of Object.entries(buckets)) {
         const g = toGeo(items, false);
-        if (g) out.add(new THREE.Mesh(g, name === 'glass' ? glassMat : name === 'teal' ? tealMat : name === 'glow' ? glowMat : glowMatOf(name)));
+        if (g) { const m = new THREE.Mesh(g, name === 'glass' ? glassMat : name === 'teal' ? tealMat : name === 'glow' ? glowMat : glowMatOf(name)); m.userData.still = true; out.add(m); }
       }
       return out;
     }
@@ -931,6 +958,35 @@ async function main() {
     }
   }
 
+  // 先在背景把整個場景的著色器編譯好；否則物件第一次進入鏡頭時才編譯，畫面會凍結約 0.3 秒
+  let warmTimer = 0;
+  function warmShaders() {
+    clearTimeout(warmTimer);
+    warmTimer = setTimeout(() => {
+      const before = renderer.getRenderTarget();
+      try {
+        if (syncPostPasses()) renderer.setRenderTarget(composer.renderTarget2);   // 編譯參數要和實際畫圖的目標一致
+        renderer.compile(scene, camera);      // 只送出編譯、不輪詢結果：compileAsync 在場景重建時會讀到已釋放的材質
+      } catch { /* 不支援就照舊：用到時才編譯 */ }
+      renderer.setRenderTarget(before);
+    }, 60);
+  }
+
+  // 固定不動的東西（合併後的建築、實例化裝飾、點選用的隱形盒）不必每幀重算位置矩陣；
+  // 會上下漂浮的場景（浮島）整座島都在動，不能凍結。
+  function freezeStatics(root) {
+    if (!(SCN && SCN.world && SCN.world.noBob)) return 0;
+    root.updateMatrixWorld(true);
+    let n = 0;
+    root.traverse(o => {
+      if (!o.isMesh || o.isSkinnedMesh || o.children.length || o.userData.still === false) return;
+      const still = o.userData.still || (o.isInstancedMesh && o.userData.shared) || (o.material && o.material.visible === false);
+      if (!still) return;
+      o.matrixAutoUpdate = false; o.matrixWorldAutoUpdate = false; n++;
+    });
+    return n;
+  }
+
   function instanceStatics(root) {
     root.updateMatrixWorld(true);
     root.traverse(o => {
@@ -1165,7 +1221,7 @@ async function main() {
     buildHQ(put, base);
   }
 
-  // ---------- 中央的 LLM 能量站 ----------
+  // ---------- 中央的 AI監控中心 ----------
   const TANK_COLORS = [['claude', '#ffae3b'], ['codex', '#2fe3bf'], ['gpt', '#2fe3bf'], ['grok', '#b48cff'], ['gemini', '#6aa8ff'], ['ollama', '#f4f4f4'], ['copilot', '#7ee081']];
   const tankColor = (p, i) => {
     const k = `${p.type || ''} ${p.id || ''} ${p.name || ''}`.toLowerCase();
@@ -1677,7 +1733,7 @@ async function main() {
     const bounds = new THREE.Box3().setFromPoints(centers.map(c=>c.clone().sub(center)));
     bounds.expandByVector(new THREE.Vector3(SHAPE.hx || R,0,SHAPE.hz || R));
     bounds.min.y = TOP - .65; bounds.max.y = TOP + 2.2;
-    const gardenAnim = window.addSceneGarden(THREE,group,bounds,water.position.y,mulberry32(137),sceneId);
+    const gardenAnim = window.addSceneGarden(THREE,group,bounds,water.position.y,mulberry32(137),sceneId,makeKit);
     const arcade = window.buildArcadeCenter({T:THREE,CSS2DObject,group,pickables,bounds,top:TOP,sceneId,enter:id=>games.enterRoom(id)});
     // 新聞看板（場景包宣告 billboard 才畫）：外型由場景零件畫，螢幕由 billboard.js 輪播 AI 與科技新聞
     let billboard = null;
@@ -1690,6 +1746,10 @@ async function main() {
     const view = bounds.clone();
     if (billboard?.box) view.union(billboard.box);
     city = { group, islands, center, radius, links, hub, bounds, view, arcade, gardenAnim, billboard };
+    pruneMovers();
+    warmUntil = performance.now() + 4000;
+    warmShaders();
+    freezeStatics(group);
     life.setHub(hub.group, group);          // AI 員工從能量站出發，飛到對應的系統島
     terrain.setHole(radius + 0.8);
     tuneEnv(group);
@@ -1794,10 +1854,10 @@ async function main() {
 
   function showEmpty() {
     card.hidden = false;
-    card.innerHTML = `<div class="eyebrow">NO SYSTEMS YET</div><h3>還沒有任何島</h3>
+    card.innerHTML = `<div class="eyebrow">尚無系統</div><h3>還沒有任何島</h3>
       <p style="font-size:13px;line-height:1.7">在桌面小工具按 🩺 新增 API 監控，並填上「系統別」。每個系統別會長成一座島。</p>`;
   }
-  function hideEmpty() { if (card.innerHTML.includes('NO SYSTEMS YET')) card.hidden = true; }
+  function hideEmpty() { if (card.innerHTML.includes('尚無系統')) card.hidden = true; }
 
   // ---------- 選取、卡片 ----------
   const fmt = (v, unit = '') => v == null ? '—' : v + unit;
@@ -1812,7 +1872,7 @@ async function main() {
     const up = ups.length ? Math.round(ups.reduce((s, m) => s + m.uptime, 0) / ups.length * 10) / 10 : null;
     return `
       <button class="close" data-act="close" title="關閉（Esc）">✕</button>
-      <div class="eyebrow">SYSTEM · ${String((isl ? isl.idx : 0) + 1).padStart(2, '0')}</div>
+      <div class="eyebrow">系統 · ${String((isl ? isl.idx : 0) + 1).padStart(2, '0')}</div>
       <h3><span style="width:14px;height:14px;border-radius:50%;background:${STATUS[lv]};box-shadow:0 0 8px ${STATUS[lv]}"></span>${esc(sys)}</h3>
       <div style="font-size:12.5px;color:#7a6a61">目前狀態：${LEVEL_TEXT[lv]} · ${apis.length} 支 API</div>
       <div class="tiles">
@@ -1838,7 +1898,7 @@ async function main() {
     }).join('');
     return `
       <button class="close" data-act="close" title="關閉（Esc）">✕</button>
-      <div class="eyebrow">ENERGY HUB</div>
+      <div class="eyebrow">能量中樞</div>
       <h3>${SCN && SCN.hub && SCN.hub.noTanks ? esc(String(SCN.hub.name || 'LLM 監控室').replace(/<[^>]+>/g, '')) : '⚡ AI監控中心'}</h3>
       <div style="font-size:12.5px;line-height:1.6" class="muted">${SCN && SCN.hub && SCN.hub.noTanks ? '後牆螢幕：每一塊是一個訂閱帳號，橫條長度 = 最吃緊那個額度的剩餘百分比。每個工作中的 AI Session 是一台機器人，坐在控台前。' : '每座能量槽是一個訂閱帳號，液面高度 = 最吃緊那個額度的剩餘百分比。'}</div>
       <div style="margin-top:10px">${rows || '<div class="said">還沒有訂閱額度資料</div>'}</div>
@@ -1882,101 +1942,10 @@ async function main() {
       <button type="button" class="api-recheck" data-check-api="${esc(m.id)}" style="margin-top:10px;width:100%">🔄 立即重測此 API</button>`;
   }
 
-  // 保留表單節點，避免監控輪詢重繪時遺失已選答案。
-  const forms = new Map();
+  const { forms, questionForm, prune } = window.createDecisionForms(() => agentsMeta.demo);
+  life.isCardOpen = id => !!selected && selected.type === 'agent' && selected.id === id && !card.hidden;
+  life.onDecide = (agent, index) => questionForm(agent).decide(index);
   const dismissedDecisions = new Set();
-  function questionForm(agent) {
-    const decision = agent.decision;
-    if (forms.has(decision.id)) return forms.get(decision.id);
-    const form = document.createElement('form');
-    forms.set(decision.id, form);
-    form.className = 'robot-form' + (decision.kind === 'approve' ? ' is-approve' : '');
-    const add = (parent, tag, text) => {
-      const el = document.createElement(tag);
-      if (text) el.textContent = text;
-      parent.append(el); return el;
-    };
-    const head = add(form, 'div'); head.className = 'rf-head';
-    const ttl = add(head, 'strong', agentsMeta.demo ? '示範題 · 不會傳送' : (decision.kind === 'approve' ? '🛡️ 權限／審核決策' : '🙋 AI 提問決策'));
-    ttl.className = 'rf-title';
-    const cd = add(head, 'span'); cd.className = 'rf-cd';
-    if (decision.until) {
-      const paintCd = () => {
-        const sec = Math.max(0, Math.ceil((decision.until - Date.now()) / 1000));
-        cd.textContent = sec > 0 ? `剩 ${sec} 秒` : '即將交回 CLI';
-        cd.classList.toggle('urg', sec > 0 && sec <= 20);
-      };
-      paintCd();
-      const iv = setInterval(() => {
-        if (!forms.has(decision.id)) { clearInterval(iv); return; }
-        paintCd();
-      }, 1000);
-    }
-    const rows = decision.questions.map((q, i) => {
-      const group = add(form, 'fieldset');
-      add(group, 'legend', q.question + (q.multiSelect ? '（可複選）' : ''));
-      return q.options.map((o, j) => {
-        const label = add(group, 'label');
-        label.className = 'rf-opt';
-        const input = add(label, 'input');
-        input.type = q.multiSelect ? 'checkbox' : 'radio'; input.name = 'q' + i; input.value = j;
-        const span = add(label, 'span', o.label);
-        if (o.description) add(span, 'small', o.description);
-        return input;
-      });
-    });
-    let noteInp = null;
-    if (decision.questions.some(q => q.allowCustom) || decision.kind === 'approve' || decision.questions.length === 1) {
-      noteInp = add(form, 'input');
-      noteInp.type = 'text';
-      noteInp.className = 'rf-note';
-      noteInp.maxLength = 500;
-      noteInp.placeholder = decision.kind === 'approve' ? '選填：輸入補充指示或拒絕原因…' : '選填：自訂回覆或補充說明（留空則依上方選項送出）';
-      noteInp.addEventListener('keydown', e => e.stopPropagation());
-    }
-    const msg = add(form, 'div'); msg.setAttribute('role', 'status'); msg.className = 'rf-msg';
-    const acts = add(form, 'div'); acts.className = 'rf-acts';
-    let busy = false;
-    async function submit(skip, forcedPicks = null) {
-      if (busy) return;
-      const note = noteInp ? noteInp.value.trim() : '';
-      const picks = skip ? null : (forcedPicks || rows.map(row => row.filter(x => x.checked).map(x => +x.value)));
-      const singleCustomOk = !skip && picks && picks.length === 1 && !picks[0].length && !!note && !!decision.questions[0]?.allowCustom;
-      if (picks && !singleCustomOk && picks.some(row => !row.length)) { msg.textContent = '請先選擇一個選項（或輸入自訂回覆）。'; return; }
-      busy = true; msg.textContent = '傳送中…';
-      const lock = on => form.querySelectorAll('input,button').forEach(el => el.disabled = on);
-      lock(true);
-      if (agentsMeta.demo) {
-        msg.textContent = '示範完成，未傳送到 AI（2 秒後可重新測試）。';
-        setTimeout(() => { busy = false; lock(false); msg.textContent = ''; }, 2000);
-        return;
-      }
-      try {
-        const body = note ? { agent: agent.id, id: decision.id, picks, note } : { agent: agent.id, id: decision.id, picks };
-        const r = await fetch('/api/agent-answer', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-widget-action': 'answer' },
-          body: JSON.stringify(body)
-        });
-        if (r.status === 409) { msg.textContent = '題目已逾時或已回覆，請查看原 CLI 視窗。'; return; }
-        if (!r.ok) throw Error();
-        msg.textContent = skip ? '已交回原 CLI 視窗。' : '✓ 已送出，AI 繼續執行中…';
-        setTimeout(() => window.dispatchEvent(new Event('robot-refresh')), 600);
-      } catch { busy = false; lock(false); msg.textContent = '傳送失敗，請重試或切回 CLI 確認。'; }
-    }
-    if (decision.kind === 'approve' && decision.questions.length === 1 && decision.questions[0].options.length === 2) {
-      const okBtn = add(acts, 'button', '✅ 允許執行'); okBtn.type = 'button'; okBtn.className = 'rf-allow';
-      const noBtn = add(acts, 'button', '❌ 拒絕'); noBtn.type = 'button'; noBtn.className = 'rf-deny';
-      okBtn.onclick = () => submit(false, [[0]]);
-      noBtn.onclick = () => submit(false, [[1]]);
-    } else {
-      const send = add(acts, 'button', '送出決定'); send.className = 'rf-send';
-    }
-    const defer = add(acts, 'button', '交回 CLI'); defer.type = 'button'; defer.className = 'rf-defer'; defer.hidden = !!agentsMeta.demo;
-    form.onsubmit = e => { e.preventDefault(); submit(false); };
-    defer.onclick = () => submit(true);
-    return form;
-  }
   function refreshSelectionUI() {
     if (!city) return;
     life.setSelected(selected ? selected.sys : null);
@@ -1992,7 +1961,7 @@ async function main() {
         a.pinEl.classList.toggle('sel', a.sel.visible);
       }
     }
-    if (!selected) { if (!card.innerHTML.includes('NO SYSTEMS YET')) card.hidden = true; return; }
+    if (!selected) { if (!card.innerHTML.includes('尚無系統')) card.hidden = true; return; }
     const agent=selected.type==='agent' && agentsMeta.agents?.find(a=>a.id===selected.id);
     if(agent?.decision && !card.hidden && card.querySelector('.robot-form')===forms.get(agent.decision.id))return;
     const scrollTop = agent?.decision ? 0 : card.scrollTop;
@@ -2058,7 +2027,7 @@ async function main() {
           else if (r.mode === 'resumed') t.textContent = '✓ 已續接對話';
           else t.textContent = r.editor && r.editor !== 'VS Code' ? `✓ 已開 ${r.editor}` : '✓ 已開啟';
         })
-        .catch(() => { t.textContent = '⚠ 請重開桌面版能量站'; })
+        .catch(() => { t.textContent = '⚠ 請重開桌面版 AI監控中心'; })
         .finally(() => {
           delete t.dataset.opening;
           setTimeout(() => { if (t.isConnected) t.textContent = orig; }, 2200);
@@ -2577,6 +2546,7 @@ async function main() {
     const b = wrap.querySelector('button[data-act="preset"]');
     if (b) b.lastElementChild.textContent = p.label;
     dirty = true;
+    if (city) warmShaders();
   }
 
   // 效能狀態（給畫面右下的顯示用，也方便回報真機數字）
@@ -2594,40 +2564,35 @@ async function main() {
   const autoQuality = (() => {
     const ALL = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5];
     const steps = () => ALL.filter(v => v >= PR_MIN && v <= Math.min(PR_MAX, prCap));
-    let i = Math.max(0, steps().findIndex(v => v >= pixelRatio - 1e-6));
-    // WebGL 指令是非同步送出的，量 renderer.render() 的耗時只會量到 CPU 送指令，
-    // 真正該看的是「連續兩次實際畫圖之間隔了多久」。
-    // 畫面閒置時不會重畫，兩次重畫之間可能隔了好幾秒 —— 那是閒置不是卡頓，
-    // 所以只在「這一幀緊接著上一幀」時才採樣，用不著拿時間長短去猜。
-    let acc = 0, n = 0, cooldown = 0, last = 0, lastRaf = -2, good = 0;
+    // 用「連續兩次實際畫圖的間隔」判斷：間隔遠超過目標才算卡。
+    // 只取平均會被單次停頓（切視窗、載入貼圖）誤導，所以超過 250 毫秒的間隔不算。
+    let acc = 0, n = 0, cooldown = 0, good = 0, holdUntil = 0, wasLong = false;
     const apply = k => {
-      const STEPS = steps();
-      if (k < 0 || k >= STEPS.length) return;
-      const v = STEPS[k];
-      if (v === pixelRatio) return;
-      i = k; pixelRatio = v;
+      const v = steps()[k];
+      if (v === undefined || v === pixelRatio) return;
+      pixelRatio = v;
       renderer.setPixelRatio(v);
       if (composer) composer.setPixelRatio(v);
       resize();
-      last = 0; acc = 0; n = 0; lastRaf = -2; good = 0;
+      acc = 0; n = 0; good = 0;
       cooldown = 15;                    // 換檔後先穩定一陣子再評估
     };
-    return raf => {
-      const now = performance.now();
-      const consecutive = raf === lastRaf + 1;
-      const dt = now - last;
-      last = now; lastRaf = raf;
+    return (gap, cpu) => {
       if (cooldown > 0) { cooldown--; return; }
-      if (!consecutive) { acc = 0; n = 0; return; }   // 中間停過，重新開始採樣
-      acc += dt; n++;
-      if (n < 10) return;               // 連續 10 幀評估一次
-      const avg = acc / n;              // 平均每幀毫秒
+      const stall = gap > 250 && !wasLong; wasLong = gap > 250;       // 單次停頓不算；連續都這麼久就是真的慢
+      if (stall || performance.now() < warmUntil) { acc = 0; n = 0; return; }   // 剛載入場景的頭幾秒在編譯，不算卡
+      const idle = performance.now() - lastActive;
+      acc += gap; n++;
+      if (n < 12) return;
+      const avg = acc / n;
       acc = 0; n = 0;
-      i = Math.max(0, steps().findIndex(v => v >= pixelRatio - 1e-6));
-      perf.ms = avg; perf.pr = pixelRatio;
-      // 降檔要敏感（卡了馬上救），升檔要保守（連續三次都很順才加）
-      if (avg > 24) { good = 0; if (i > 0) apply(i - 1); }
-      else if (avg < 10) { if (++good >= 3 && i < steps().length - 1) { good = 0; apply(i + 1); } }
+      perf.ms = avg; perf.pr = pixelRatio; perf.cpu = cpu;
+      const slow = idle > 20000 || !document.hasFocus() ? 50 : 24;
+      const i = Math.max(0, steps().findIndex(v => v >= pixelRatio - 1e-6));
+      // 降檔要敏感（卡了馬上救）；降過之後一分鐘內不升，避免來回換解析度造成新的停頓
+      if (avg > slow) { good = 0; holdUntil = performance.now() + 60000; if (i > 0) apply(i - 1); }
+      else if (avg < 19 && idle > 1500 && performance.now() > holdUntil) {   // 操作中不升檔，換解析度會頓一下
+        if (++good >= 6 && i < steps().length - 1) apply(i + 1); }
       else good = 0;
     };
   })();
@@ -2655,21 +2620,35 @@ async function main() {
     const area = stage.getBoundingClientRect();
     const toBox = r => ({ left: r.left - area.left, right: r.right - area.left, top: r.top - area.top, bottom: r.bottom - area.top });
     const pillBoxes = pillRects.filter(({ r }) => r.width > 0 && r.height > 0).map(({ r }) => toBox(r));
-    const uiBoxes = [...stage.querySelectorAll('.local-time, .isl-zoom, .arcade-sign'), ...wrap.querySelectorAll('.isl-proj-bar:not([hidden]), .isl-decision-dock:not([hidden])')]
+    const uiBoxes = [...wrap.querySelectorAll('.local-time, .isl-zoom, .isl-proj-bar:not([hidden]), .isl-decision-dock:not([hidden]), .isl-card:not([hidden])')]
       .map(el => el.getBoundingClientRect())
       .filter(r => r.width > 0 && r.height > 0)
       .map(toBox);
-    const boxes = [...pillBoxes, ...uiBoxes];
+    const signBoxes = [...stage.querySelectorAll('.arcade-sign')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0).map(toBox);
+    const boxes = [...pillBoxes, ...uiBoxes, ...signBoxes];
+    const choiceBoxes = [...pillBoxes, ...uiBoxes];
+    for (const el of stage.querySelectorAll('.isl-hub-name')) { const r = el.getBoundingClientRect(); if (r.width > 0) choiceBoxes.push(toBox(r)); }   // 中樞名牌也要讓開
+    const board = city?.billboard?.mesh;
+    if (board && nodes.some(el => el.matches('.deciding'))) {   // 新聞看板的螢幕也要讓開（投影成畫面上的方框）
+      board.geometry.boundingBox || board.geometry.computeBoundingBox();
+      const { min, max } = board.geometry.boundingBox, xs = [], ys = [];
+      for (const cx of [min.x, max.x]) for (const cy of [min.y, max.y]) {
+        const v = new THREE.Vector3(cx, cy, 0).applyMatrix4(board.matrixWorld).project(camera);
+        if (v.z < 1) { xs.push((v.x + 1) / 2 * area.width); ys.push((1 - v.y) / 2 * area.height); }
+      }
+      if (xs.length === 4) choiceBoxes.push({ left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) });
+    }   // 決策泡泡可以蓋過裝飾招牌，但不能碰到面板與系統標籤
     const hits = (list, l, t, w, h, pad = 4) => list.some(b => l < b.right + pad && l + w + pad > b.left && t < b.bottom + pad && t + h + pad > b.top);
     const badges = nodes.map(el => {
       const r = el.getBoundingClientRect();
       return {
         el, x: r.left - area.left - (el._shiftX || 0), y: r.top - area.top - (el._shiftY || 0),
         w: r.width, h: r.height, urgent: el.matches('.waiting'),
-        priority: el.matches('.waiting') ? 0 : el.matches('.isl-bot-say') ? 1 : 2
+        deciding: el.matches('.deciding'),
+        priority: el.matches('.deciding') ? -1 : el.matches('.waiting') ? 0 : el.matches('.isl-bot-say') ? 1 : 2
       };
     }).sort((a, b) => a.priority - b.priority || a.x - b.x || a.y - b.y);
-    for (const { el, x, y, w, h, urgent } of badges) {
+    for (const { el, x, y, w, h, urgent, deciding } of badges) {
       let dx = 0, dy = 0, placed = false;
       if (w && h && area.width > w + 6 && area.height > h + 6) {
         const minL = 4, maxL = Math.max(4, area.width - w - 4);
@@ -2677,6 +2656,28 @@ async function main() {
         const clampL = v => Math.max(minL, Math.min(v, maxL));
         const clampT = v => Math.max(minT, Math.min(v, maxT));
         const baseL = clampL(x), baseT = clampT(y);
+        if (deciding) {
+          // 有按鈕要點：找離機器人最近的空位；真的沒有空位就隱藏，由浮動卡接手
+          let best = null, bestD = Infinity;
+          const tryAt = (l, t) => {
+            const d = (l - x) ** 2 + (t - y) ** 2;
+            if (d < bestD && !hits(choiceBoxes, l, t, w, h, 4)) { best = [l, t]; bestD = d; }
+          };
+          // 目前位置還能用就留在原地，避免機器人輕微晃動時泡泡跳來跳去
+          const keepL = clampL(x + (el._shiftX || 0)), keepT = clampT(y + (el._shiftY || 0));
+          tryAt(baseL, baseT);
+          if (!best && (el._shiftX || el._shiftY) && Math.hypot(keepL - x, keepT - y) < 170) tryAt(keepL, keepT);
+          if (!best) for (let t = minT; t <= maxT; t += 16) { tryAt(baseL, t); for (let l = minL; l <= maxL; l += 16) tryAt(l, t); }
+          if (best) {
+            const box = { left: best[0], top: best[1], right: best[0] + w, bottom: best[1] + h };
+            boxes.push(box); choiceBoxes.push(box);
+            dx = Math.round(best[0] - x); dy = Math.round(best[1] - y); placed = true;
+          }
+          el._shiftX = dx; el._shiftY = dy;
+          el.style.translate = dx + 'px ' + dy + 'px';
+          el.style.visibility = placed ? '' : 'hidden';
+          continue;
+        }
         const stepX = Math.max(w + 6, 48), stepY = h + 6;
         const candX = [baseL, clampL(baseL - stepX), clampL(baseL + stepX), clampL(baseL - stepX * 0.5), clampL(baseL + stepX * 0.5), minL, maxL];
         const candY = [0, stepY, -stepY, 2 * stepY, -2 * stepY, 3 * stepY, -3 * stepY];
@@ -2741,12 +2742,13 @@ async function main() {
     let changed = false;
     for (const { el, compact, r } of rects) {
       const w = compact ? (el._fullW ?? r.width * 2.15) : r.width;
-      const box = { left: r.left, right: r.left + w, top: r.top, bottom: r.bottom };
+      const mid = (r.left + r.right) / 2;                     // 標籤以中心點對齊建物，展開與收合都從中心往兩側長
+      const box = { left: mid - w / 2, right: mid + w / 2, top: r.top, bottom: r.bottom };
       const hit = boxes.some(b => !(box.right + 8 < b.left || box.left - 8 > b.right
         || box.bottom + 4 < b.top || box.top - 4 > b.bottom));
       if (hit) {
         const cw = compact ? r.width : (el._compactW ?? r.width * 0.45);
-        boxes.push({ left: r.left, right: r.left + cw, top: r.top, bottom: r.bottom });
+        boxes.push({ left: mid - cw / 2, right: mid + cw / 2, top: r.top, bottom: r.bottom });
       } else {
         boxes.push(box);
       }
@@ -2763,27 +2765,33 @@ async function main() {
 
   // ---------- 動畫迴圈 ----------
   const clock = new THREE.Clock();
-  let time = 0, frame = 0, rafCount = 0;
+  let time = 0, frame = 0, lastPaint = -Infinity, frameGap = 0;
 
   function scheduleScene() {
     if (!tickId && inView && !document.hidden && !gamesOpen &&
-        !document.body.matches('.dashboard-simple,.no-animation,[data-wall]')) tickId = requestAnimationFrame(tick);
+        !document.body.matches('.dashboard-simple,.no-animation,.wall-mode')) {
+      // 下一次該畫的時間還早就先睡，不要每次螢幕更新都叫醒主執行緒
+      const rest = frameWait() - (performance.now() - lastPaint) - 6;
+      tickId = rest > 3 ? setTimeout(() => { tickId = requestAnimationFrame(tick); }, rest) : requestAnimationFrame(tick);
+    }
+  }
+  // 依「時間」控制更新頻率，不跟著螢幕更新率走（以前在 165／240Hz 螢幕上會全速重畫，把主執行緒吃滿）：
+  // 操作或鏡頭移動中最高約 120fps；平常 60fps；閒置 20 秒或視窗沒有焦點 30fps
+  function frameWait() {
+    if (frame === 0) return 0;
+    const idle = performance.now() - lastActive;
+    return flight || idle < 1200 ? 8 : idle > 20000 || !document.hasFocus() ? 33 : 16.6;
   }
   document.addEventListener('visibilitychange',scheduleScene);
-  new MutationObserver(scheduleScene).observe(document.body,{attributes:true,attributeFilter:['class','data-wall']});
+  new MutationObserver(scheduleScene).observe(document.body,{attributes:true,attributeFilter:['class']});
   function tick() {
     tickId = 0;
+    const nowT = performance.now(), want = frameWait();
+    if (nowT - lastPaint < want - (want < 10 ? 3 : 4)) { scheduleScene(); return; }
+    frameGap = nowT - lastPaint; lastPaint = nowT;
     scheduleScene();
-    rafCount++;
-    // 沒人操作、沒有鏡頭動畫、沒選取任何東西時降低更新頻率（動畫時間仍照實際經過的時間推進）：
-    // 閒置 4 秒 → 每 2 幀畫一次（約 30fps）；閒置 20 秒或視窗沒有焦點 → 每 4 幀畫一次（約 15fps）
-    if (frame > 0 && tickId && !flight && !selected && !perfOn && !labelsDirty) {
-      const idle = performance.now() - lastActive;
-      const stride = (idle > 20000 || !document.hasFocus()) ? 4 : idle > 4000 ? 2 : 1;
-      if (rafCount % stride) return;
-    }
     const dt = Math.min(clock.getDelta(), 0.08);
-    if (!inView || document.hidden || gamesOpen || document.body.classList.contains('dashboard-simple') || document.body.classList.contains('no-animation')) {   // 玩遊戲時整個 3D 停住
+    if (!inView || document.hidden || gamesOpen || document.body.matches('.dashboard-simple,.no-animation,.wall-mode')) {
       return;
     }
     const moving = !reduceMotion.matches;
@@ -2813,8 +2821,8 @@ async function main() {
     // 拉遠時略為收斂成俯視才看得到周邊陸地，但保留比以前寬的範圍（遠處仍可到 60°）
     const wantMax = POLAR_MAX - THREE.MathUtils.degToRad(26) * THREE.MathUtils.smoothstep(camDist, 32, 170);
     if (Math.abs(controls.maxPolarAngle - wantMax) > 1e-4 && controls.minPolarAngle > 0.05) { controls.maxPolarAngle = wantMax; controls.update(); }
-    scene.fog.near = camDist + 14;
-    scene.fog.far = camDist + 128;
+    scene.fog.near = camDist + 14 - (1 - nightNow) * 6;      // 白天多一點遠景薄霧，拉開前後層次
+    scene.fog.far = camDist + 128 - (1 - nightNow) * 34;
     sky.position.copy(camera.position);
     updateZoomUI(camDist);
 
@@ -2842,6 +2850,7 @@ async function main() {
       skyU.uTime.value = time;
       waterU.uTime.value = time;
       fireflyU.uTime.value = time;
+      tickMovers(time, dt);
       if (city.gardenAnim && city.gardenAnim.tick) city.gardenAnim.tick(dt, time, nightNow);
       clouds.children.forEach(c => { c.position.x += c.userData.speed * windMul * dt; if (c.position.x > 90) c.position.x = -90; });
       // 狀態燈動畫
@@ -2896,9 +2905,9 @@ async function main() {
     if (composer && ((bloomPass && bloomPass.enabled) || (gtaoPass && gtaoPass.enabled))) composer.render(); else renderer.render(scene, camera);
     labelRenderer.render(scene, camera);
     if (frame === 0) loading.classList.add('hide');
-    autoQuality(rafCount);
+    autoQuality(frameGap, performance.now() - nowT);
     frame++;
-    if (labelsDirty || frame % 10 === 0) { declutter(); labelsDirty = false; }
+    if (labelsDirty || frame % 10 === 0 || (decisionSeen.size && frame % 3 === 0)) { declutter(); labelsDirty = false; if (decisionSeen.size) renderDecisionDock(); }
     if (perfOn && frame % 15 === 0) drawPerf();
   }
 
@@ -2919,6 +2928,7 @@ async function main() {
   window.__islandDebug = {
     camera, controls, life, THREE, renderer, scene,
     setDirty: () => { dirty = true; },
+    skip: sec => { time += sec; dirty = true; },
     setTime: m => { overrideMinute = m; if (m != null) { minutes = m; applyTime(); } },
     setPreset: p => applyPreset(p)
   }; // 除錯用
@@ -2994,10 +3004,15 @@ async function main() {
     if (cls) { dismissedDecisions.add(cls.dataset.dockDismiss); renderDecisionDock(); }
   });
   wrap.appendChild(decisionDock);
+  const decisionSeen = new Map();   // 決策代號 → 第一次看到的時間
   function renderDecisionDock() {
     const list = Array.isArray(agentsMeta.agents) ? agentsMeta.agents : [];
-    // 非示範模式下，只要有 AI 機器人送出提問／權限決策，就直接在 3D 舞台彈出浮動回覆卡（若該機器人詳情卡已打開則免重複顯示）
+    for (const id of decisionSeen.keys()) if (!list.some(a => a?.decision?.id === id)) decisionSeen.delete(id);
+    for (const a of list) if (a?.decision && !decisionSeen.has(a.decision.id)) decisionSeen.set(a.decision.id, performance.now());
+    if (decisionDock.contains(document.activeElement) && document.activeElement.matches('input')) return;   // 正在輸入時不收走
+    // 平常直接在機器人頭上選；浮動卡是備援，機器人泡泡 1.5 秒後仍沒有位置顯示（鏡頭背後、空間不足）才出現
     const active = agentsMeta.demo ? [] : list.filter(a => a && a.decision && !dismissedDecisions.has(a.decision.id)
+      && performance.now() - decisionSeen.get(a.decision.id) > 1500 && !(tickId && life.decisionShown(a.id))
       && !(selected && selected.type === 'agent' && selected.id === a.id && !card.hidden));
     if (!active.length) { decisionDock.hidden = true; decisionDock.innerHTML = ''; return; }
     const wantIds = active.map(a => a.decision.id).join(',');
@@ -3033,13 +3048,13 @@ async function main() {
   function applyAgents(d) {
     agentsMeta = d || {};
     const list = Array.isArray(agentsMeta.agents) ? agentsMeta.agents : [];
-    for (const id of forms.keys()) if (!list.some(a => a.decision?.id === id)) forms.delete(id);
+    prune(list);
     for (const id of dismissedDecisions) if (!list.some(a => a.decision?.id === id)) dismissedDecisions.delete(id);
     life.setAgents(list);
     if (life.getProjectFilter && life.getProjectFilter()) life.setProjectFilter(life.getProjectFilter());
     renderProjBar();
     labelsDirty = true;
-    const busy = list.filter(a => a.state !== 'idle').length, waiting = list.filter(a => a.state === 'waiting').length;
+    const busy = list.filter(a => ['working', 'thinking'].includes(a.state)).length, waiting = list.filter(a => a.state === 'waiting').length;
     agentChip.innerHTML = list.length
       ? `AI 員工 <b>${list.length}</b>${busy ? ` · ${busy} 位工作中` : ''}${waiting ? ` · <em>${waiting} 位等你回應</em>` : ''}`
       : '目前沒有 AI 在工作';

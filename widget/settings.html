@@ -35,12 +35,12 @@
 
     <section class="card" data-page="告警規則">
       <h2>AI 花費預算與員工提醒</h2>
-      <label class="check"><input type="checkbox" id="fCostOn"><span>AI 花費（依本機 token 用量與公開單價換算的估算值）到達預算的 80%、100% 時各提醒一次</span></label>
+      <label class="check"><input type="checkbox" id="fCostOn"><span>AI 花費（依本機詞元用量與公開單價換算的估算值）到達預算的 80%、100% 時各提醒一次</span></label>
       <div class="grid2">
         <label class="field"><span>每日預算（美元，0＝不限）</span><input type="number" id="fCostDay" min="0" step="0.5" value="0"></label>
         <label class="field"><span>每月預算（美元，0＝不限）</span><input type="number" id="fCostMonth" min="0" step="1" value="0"></label>
       </div>
-      <p class="hint">這是估算：訂閱方案（Claude Pro／Max、ChatGPT Plus）實際不是照 token 計費，這裡只是讓你知道用量大約值多少。不認得的模型不計價；單價可在 settings.json 的 prices 欄位覆寫。</p>
+      <p class="hint">這是估算：訂閱方案（Claude Pro／Max、ChatGPT Plus）實際不是照詞元計費，這裡只是讓你知道用量大約值多少。不認得的模型不計價；單價可在 settings.json 的 prices 欄位覆寫。</p>
       <label class="check"><input type="checkbox" id="fAgentWait"><span>AI 員工（Claude Code／Codex／AGY）進入「等你批准」時通知，久候超過 3 分鐘自動補提醒一次</span></label>
       <div id="settingsHooks" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px"></div>
     </section>

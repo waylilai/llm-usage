@@ -1,5 +1,5 @@
 // =============================================================
-//  本機 token 實際用量（資料來自桌面版的 /api/tokens，讀 Claude Code／Codex／AGY 本機紀錄檔裡的數字）
+//  本機詞元實際用量（資料來自桌面版的 /api/tokens，讀 Claude Code／Codex／AGY 本機紀錄檔裡的數字）
 //  ‧ 上方：今天／最近 7 天各平台用了多少
 //  ‧ 中間：最近 14 天每天的用量（依平台堆疊）
 //  ‧ 下方：最近 7 天用最多的專案與模型
@@ -11,7 +11,7 @@
   const root = document.createElement('section');
   root.className = 'tokens';
   root.id = 'tokens';
-  root.setAttribute('aria-label', '本機 token 用量');
+  root.setAttribute('aria-label', '本機詞元用量');
   host.before(root);
 
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -62,7 +62,7 @@
       });
     });
     const md = s => s.slice(5).replace('-', '/');
-    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="最近 ${days.length} 天每天的 token 用量">
+    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="最近 ${days.length} 天每天的詞元用量">
       <line class="grid" x1="${L}" x2="${W - 2}" y1="${y(0)}" y2="${y(0)}"/><line class="grid" x1="${L}" x2="${W - 2}" y1="${y(max)}" y2="${y(max)}"/>
       <text class="ax" x="${L - 4}" y="${y(max) + 3}" text-anchor="end">${fmt(max)}</text><text class="ax" x="${L - 4}" y="${y(0) + 3}" text-anchor="end">0</text>
       ${out}
@@ -88,14 +88,14 @@
     if (inp + cr > 0 && cr > 0) {
       const hitPct = Math.round(cr / (inp + cr) * 1000) / 10;
       const saved = !filterSrc && !filterProj && d.costs && d.costs.cacheSavedWeek > 0 ? ` · 約省下 <b>${usd(d.costs.cacheSavedWeek)}</b>` : '';
-      chips.push(`<span class="tk-badge cache" title="快取讀取佔總輸入比例（Prompt Cache 命中率）">⚡ 7 天快取命中 <b>${hitPct}%</b>（讀 ${fmt(cr)}）${saved}</span>`);
+      chips.push(`<span class="tk-badge cache" title="快取讀取佔總輸入比例（提示快取命中率）">⚡ 7 天快取命中 <b>${hitPct}%</b>（讀 ${fmt(cr)}）${saved}</span>`);
     }
     const accts = Array.isArray(window.__usageData) ? window.__usageData : [];
     const subUsd = accts.reduce((sum, a) => sum + (Number(a && a.monthlyCost) || 0) * (FX_TO_USD[a && a.currency] || FX_TO_USD.TWD), 0);
     const monthApi = d.costs && Number(d.costs.month) || 0;
     if (subUsd > 0 && monthApi > 0) {
       const roi = Math.round((monthApi / subUsd) * 10) / 10;
-      chips.push(`<span class="tk-badge roi" title="本月本機 Token 等值公開 API 單價 ÷ 帳號設定的每月訂閱費">💎 本月等值 <b>${usd(monthApi)}</b>／月費約 ${usd(subUsd)}（<b>${roi}× 回本</b>）</span>`);
+      chips.push(`<span class="tk-badge roi" title="本月本機詞元等值公開 API 單價 ÷ 帳號設定的每月訂閱費">💎 本月等值 <b>${usd(monthApi)}</b>／月費約 ${usd(subUsd)}（<b>${roi}× 回本</b>）</span>`);
     }
     return chips.length ? `<div class="tk-badges">${chips.join('')}</div>` : '';
   }
@@ -104,7 +104,7 @@
     if (!editingModel) return '';
     const cur = (window.__widgetSettings && window.__widgetSettings.prices && window.__widgetSettings.prices[editingModel]) || [];
     return `<form class="tk-price-form" id="tkPriceForm">
-      <b>設定模型單價（USD／百萬 tokens）</b>
+      <b>設定模型單價（USD／百萬詞元）</b>
       <div class="tk-pf-row">
         <label>模型關鍵字<input name="model" value="${esc(editingModel)}" maxlength="60" required></label>
         <label>輸入<input name="inP" type="number" min="0" step="0.01" value="${cur[0] ?? 1.25}" required></label>
@@ -122,7 +122,7 @@
   function costLine(d) {
     const c = d.costs; if (!c) return '';
     const unp = (d.unpriced || []).map(m => `<button type="button" class="tk-unp" data-price-model="${esc(m)}" title="點擊為 ${esc(m)} 設定單價">${esc(m)} ✎</button>`).join('、');
-    return `<p class="ins-note" title="依公開單價換算，訂閱方案實際不是照 token 計費，不等於帳單">估算花費：今天 <b>${usd(c.todayTotal) || '$0'}</b> · 本月 <b>${usd(c.month) || '$0'}</b>${unp ? `（${unp} 沒有單價，點名稱可設定）` : ` · <button type="button" class="tk-unp" data-price-model="custom-model">自訂模型單價 ✎</button>`}</p>${priceEditorHtml()}`;
+    return `<p class="ins-note" title="依公開單價換算，訂閱方案實際不是照詞元計費，不等於帳單">估算花費：今天 <b>${usd(c.todayTotal) || '$0'}</b> · 本月 <b>${usd(c.month) || '$0'}</b>${unp ? `（${unp} 沒有單價，點名稱可設定）` : ` · <button type="button" class="tk-unp" data-price-model="custom-model">自訂模型單價 ✎</button>`}</p>${priceEditorHtml()}`;
   }
 
   function rateText(rate) {
@@ -146,13 +146,14 @@
 
   function render(d) {
     last = d;
+    if (document.body.classList.contains('wall-mode')) return;
     const has = d && d.days && d.days.some(x => Object.keys(x.src).length);
     const filterLabel = filterProj
       ? `${srcName(filterProj.split('\u0000')[0])} · ${filterProj.split('\u0000')[1]}`
       : filterSrc ? srcName(filterSrc) : '';
     const projects = (d && d.projects || []).filter(p => !filterSrc || p.source === filterSrc).slice(0, 8);
     const models = has ? filteredModels(d) : [];
-    root.innerHTML = `<div class="ins-head"><h2>本機 token 用量</h2>
+    root.innerHTML = `<div class="ins-head"><h2>本機詞元用量</h2>
       <button type="button" class="tk-link tk-scan" data-act="scan" ${rescanning ? 'disabled' : ''} title="立即重新掃描本機 Claude／Codex／AGY 紀錄檔">${rescanning ? '掃描中…' : '🔄 重掃'}</button>
       <a href="replay.html" target="_blank" rel="noopener" class="tk-link" title="把最近的 AI 員工工作過程拖曳回放">回放</a>
       <a href="/api/report?days=7" target="_blank" rel="noopener" class="tk-link" title="最近 7 天的 AI 工作報告（Markdown，可貼到 Teams 或信件）">週報</a>
@@ -180,8 +181,9 @@
   }
 
   async function load() {
+    if (document.body.classList.contains('wall-mode')) return;
     if (new URLSearchParams(location.search).has('demo') || location.protocol === 'file:') {
-      root.innerHTML = '<div class="ins-head"><h2>本機 token 用量</h2></div><p class="ins-empty">示範模式不讀取本機紀錄。請從桌面程式開啟即時儀表板查看。</p>';
+      root.innerHTML = '<div class="ins-head"><h2>本機詞元用量</h2></div><p class="ins-empty">示範模式不讀取本機紀錄。請從桌面程式開啟即時儀表板查看。</p>';
       return;
     }
     try {
@@ -189,7 +191,7 @@
       if (!r.ok) throw new Error(r.status);
       render(await r.json());
     } catch {
-      root.innerHTML = '<div class="ins-head"><h2>本機 token 用量</h2></div><p class="ins-empty">這一區需要桌面版在執行才有資料。</p>';
+      root.innerHTML = '<div class="ins-head"><h2>本機詞元用量</h2></div><p class="ins-empty">這一區需要桌面版在執行才有資料。</p>';
     }
   }
   async function saveModelPrice(model, prices) {
@@ -278,6 +280,7 @@
 
   window.addEventListener('sse-tokens', e => { if (e.detail) render(e.detail); });
   window.addEventListener('usage-data', () => { if (last) render(last); });
+  window.addEventListener('wall-change', () => { if (!document.body.classList.contains('wall-mode')) load(); });
   window.__tokens = { render, rescan: () => root.querySelector('[data-act="scan"]')?.click() };
   load();
   setInterval(() => { if (!document.hidden && !window.__sseLive) load(); }, 60e3);

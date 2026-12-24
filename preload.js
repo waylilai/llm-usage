@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('usageAPI', {
   login: id => ipcRenderer.send('login', id),
   hide: () => ipcRenderer.send('hide'),
   openWeb: () => ipcRenderer.send('open-web'),
+  openWall: () => ipcRenderer.send('open-wall'),
   openAccounts: id => ipcRenderer.send('open-accounts', id),
   openMonitors: id => ipcRenderer.send('open-monitors', id),
   openSettings: () => ipcRenderer.send('open-settings'),

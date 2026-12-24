@@ -18,11 +18,14 @@ function browser(storage = new Map()) {
   const document = { body: new Element(), getElementById: id => nodes.get(id), createElement: () => { const n = new Element(); created.push(n); return n; }, querySelector: s => nodes.get(s === '.topbar' ? 'topbar' : s.slice(1)), querySelectorAll: () => [] };
   let hash = '#miner'; const location = { search: '' }; Object.defineProperty(location, 'hash', { get: () => hash, set: value => { hash = value.startsWith('#') ? value : '#' + value; } });
   const window = { Workspaces, addEventListener: (type, fn) => (listeners[type] ||= []).push(fn), dispatchEvent: e => { for (const fn of listeners[e.type] || []) fn(e); } };
-  window.UsageCommon = { esc: s => String(s ?? ''), cfg: { warnAt: 20, dangerAt: 5 }, connections: {}, getMode: () => 'server', leftOf: w => 100 - w.used };
+  window.WIDGET_CONFIG = { warnAt: 20, dangerAt: 5 };
   const context = { document, window, location, localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, v) => storage.set(key, v) },
     Event: class { constructor(type) { this.type = type; } }, CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     MutationObserver: class { observe() {} }, URLSearchParams, matchMedia: () => ({ matches: false }), setTimeout: fn => fn(), setInterval: () => 1, console };
-  vm.createContext(context); vm.runInContext(fs.readFileSync(require.resolve('./web/dashboard.js'), 'utf8'), context);
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(require.resolve('./web/common.js'), 'utf8'), context);
+  window.UsageCommon.getMode = () => 'server';
+  vm.runInContext(fs.readFileSync(require.resolve('./web/dashboard.js'), 'utf8'), context);
   return { nodes, created, document, context, storage, scene: active => window.dispatchEvent({ type: 'settings-data', detail: { workspaces: { active, custom: [] } } }) };
 }
 let b = browser();

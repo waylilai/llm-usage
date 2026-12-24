@@ -1,13 +1,14 @@
 // =============================================================
-//  Claude Code 轉接器：把 Claude Code hooks 的事件轉成 LLM 能量站的「通用事件」，送到本機。
+//  Claude Code 轉接器：把 Claude Code hooks 的事件轉成 AI監控中心的「通用事件」，送到本機。
 //
 //  Claude Code 會在每個事件時執行：node claude-hook.js（stdin 是一段 JSON：session_id、cwd、hook_event_name、tool_name…）
-//  一般事件只送出「事件類型、工具名稱、專案資料夾、工作類別代號」，不送對話內容、檔名或程式碼。
+//  一般事件只送出「事件類型、工具名稱、專案資料夾、工作類別代號、動作代號（雜湊）、成功或失敗」，不送對話內容、檔名或程式碼。
 //  能量站沒開也沒關係：送不出去就安靜結束，不影響 Claude 工作。
 //  --answer 僅傳送選擇題給本機，且僅在使用者作答後輸出 Claude 的回覆。
-//  只用 Node 內建模組，安裝時會複製到 %APPDATA%\LLM 能量站\hooks\ 執行。
+//  只用 Node 內建模組，安裝時會複製到 使用者資料目錄的 hooks 子資料夾 執行。
 // =============================================================
 const http = require('http');
+const crypto = require('crypto');
 const path = require('path');
 
 const PORT = Number(process.env.LLM_ENERGY_PORT) || 3939;
@@ -50,6 +51,15 @@ function jobFor(tool, input, cwd) {
   return job;
 }
 
+// 動作對象的代號：同一個檔案或指令每次都算出同一個代號，用來發現「一直重複同一件事」。
+// 只送雜湊值，不送檔名與指令；AI監控中心只放在記憶體。
+function refOf(tool, input) {
+  const inp = input && typeof input === 'object' ? input : {};
+  const patch = /^\*\*\* (?:Update|Add) File: (.+)$/m.exec(String(inp.input || inp.patch || inp.command || ''));
+  const target = inp.file_path || inp.notebook_path || inp.TargetFile || inp.AbsolutePath || (patch && patch[1]) || JSON.stringify(inp);
+  return crypto.createHash('sha256').update(String(tool || '').toLowerCase() + '\0' + target).digest('hex').slice(0, 16);
+}
+
 function payloadFor(data) {
   const name = data.hook_event_name || '';
   let event = EVENT_MAP[name];
@@ -64,6 +74,8 @@ function payloadFor(data) {
     const job = jobFor(p.tool, data.tool_input, p.cwd);
     if (job) p.job = job;
   }
+  if ((event === 'tool' || event === 'tool_done') && data.tool_name) p.ref = refOf(data.tool_name, data.tool_input);
+  if (name === 'PostToolUseFailure' && data.is_interrupt !== true) p.failed = true;   // 使用者自己中斷的不算失敗
   return p;
 }
 

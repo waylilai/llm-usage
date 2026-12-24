@@ -65,6 +65,7 @@
   const cssEsc = s => (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(String(s)) : String(s).replace(/["\\]/g, '\\$&');
   function renderGauges() {
     const box = $('#gauges');
+    box.classList.toggle('dense', data.length > 2 || data.some(p => p.windows?.length > 2));
     const present = new Set(data.map(p => p.id));
     box.querySelectorAll('.prov').forEach(el => { if (!present.has(el.dataset.prov)) el.remove(); });
     box.querySelector('.empty')?.remove();
@@ -88,15 +89,15 @@
       const row = sec.querySelector('.g-row');
 
       const wins = Array.isArray(p.windows) ? p.windows : [];
-      if (!p.ok) {
+      if (!C.usableQuota(p)) {
         sec.style.setProperty('--c', '#94a3b8');
-        row.innerHTML = `<div class="prov-error"><span>${esc(p.error)}</span>
+        row.innerHTML = `<div class="prov-error"><span>${esc(p.ok ? (C.quotaStale(p) ? '資料過期' : '等待有效額度') : p.error)}</span>
           ${api ? `<button data-login="${esc(p.id)}">${p.needsSetup ? '設定' : '登入'}</button>` : ''}</div>`;
         const b = row.querySelector('button');
         if (b) {
           if (p.code === 'LOADING') b.remove();
           else if (p.needsSetup) b.onclick = () => api.openAccounts(p.id);
-          else if (['NETWORK','TIMEOUT'].includes(p.code)) { b.textContent = '重試'; b.onclick = () => window.accountsAPI.retry(p.id); }
+          else if (p.ok || ['NETWORK','TIMEOUT'].includes(p.code)) { b.textContent = '重試'; b.onclick = () => window.accountsAPI.retry(p.id); }
           else b.onclick = () => api.login(p.id);
         }
         return;
@@ -129,7 +130,7 @@
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
   function buildPicker() {
-    const groups = data.filter(p => p.ok).map(p =>
+    const groups = data.filter(p => C.usableQuota(p)).map(p =>
       `<optgroup label="${esc(p.name)}">` +
       (p.windows || []).map((w, i) => `<option value="${esc(p.id)}:${i}">${esc(p.name)} · ${esc(w.label)}</option>`).join('') +
       '</optgroup>').join('');
@@ -169,10 +170,11 @@
   window.__widgetHero = { cycle: cycleHero, target: () => selectedTarget() };
 
   function selectedTarget() {
-    const [id, idx] = (pick.value || 'auto').split(':');
-    if (id !== 'auto') {
-      const p = data.find(x => x.id === id && x.ok);
-      const w = p && p.windows[Number(idx)];
+    const choice = pick.value || 'auto';
+    if (choice !== 'auto') {
+      const cut = choice.lastIndexOf(':');
+      const p = data.find(x => x.id === choice.slice(0, cut) && C.usableQuota(x));
+      const w = p && p.windows[Number(choice.slice(cut + 1))];
       if (w) return { left: C.leftOf(w), provider: p, win: w, auto: false };
     }
     const b = C.bottleneck(data);
@@ -184,7 +186,8 @@
     const b = selectedTarget();
     const state = b ? C.levelOf(b.left) : 'unknown';
     zone.dataset.state = state;
-    $('#heroMsg').textContent = b ? b.provider.name + ' · ' + b.win.label : rawData.length && !currentProfile ? '請檢查帳號狀態' : HERO_MSG.unknown;
+    $('#heroMsg').textContent = b ? b.provider.name + ' · ' + b.win.label
+      : data.length ? '請檢查帳號狀態' : rawData.length ? '目前無符合的帳號' : HERO_MSG.unknown;
     $('#heroMsg').title = $('#heroMsg').textContent;
     $('#heroPct').title = HERO_MSG[state];
     const cd = $('#heroCd');
@@ -235,7 +238,7 @@
   }
   function onData(d) {
     rawData = Array.isArray(d) ? d : [];
-    data = rawData.filter(p => !currentProfile || currentProfile.filter === 'all' || (currentProfile.filter === 'favorite' ? p.favorite : !p.ok || p.windows?.some(w => C.leftOf(w) <= C.cfg.warnAt)));
+    data = rawData.filter(p => !currentProfile || currentProfile.filter === 'all' || (currentProfile.filter === 'favorite' ? p.favorite : !C.usableQuota(p) || p.windows.some(w => C.leftOf(w) <= C.cfg.warnAt)));
     renderHero();
     renderGauges();
     syncStatus();
@@ -261,17 +264,20 @@
       list = C.settleLevels(list);        // 已恢復的 API（連續成功 2 次）不算異常，「只看異常」也不再列出它
       if(currentProfile?.system) list = list.filter(m => String(m.system).toLowerCase() === currentProfile.system.toLowerCase());
       if(currentProfile?.filter === 'favorite') list = list.filter(m => m.favorite);
-      if(currentProfile?.filter === 'bad') list = list.filter(m => ['red','yellow'].includes(m.current || m.level) || ['red','yellow'].includes(m.level));
+      if(currentProfile?.filter === 'bad') list = list.filter(m => !['green','paused'].includes(C.monitorLevel(m)));
       strip.title = '';
       if (!list.length) {
         strip.innerHTML = monitorData.length ? '<span class="muted">目前沒有符合情境的 API</span>' : '<span class="muted">還沒有 API 監控，點這裡新增</span>';
         return;
       }
-      const n = lv => list.filter(m => (m.current || m.level) === lv).length;
-      const labels = [['green','g','正常'],['yellow','y','注意'],['red','r','異常'],['paused','','暫停'],['unknown','','等待']];
+      const n = lv => list.filter(m => C.monitorLevel(m) === lv).length;
+      const labels = [['red','r','異常'],['yellow','y','注意'],['recovering','y','恢復中'],['unknown','','待確認'],['green','g','正常'],['paused','','暫停']];
       const counts = labels.filter(([lv]) => n(lv)).map(([lv,cls,label]) =>
         `<span class="lt ${cls}"><i></i>${n(lv)} ${label}</span>`).join('');
-      strip.innerHTML = `<strong>API 監控</strong>${counts}`;
+      const first = labels.slice(0, 4).map(([lv]) => list.find(m => C.monitorLevel(m) === lv)).find(Boolean);
+      strip.dataset.level = first ? C.monitorLevel(first) : 'normal';
+      strip.innerHTML = `<strong>API 監控</strong>${counts}` + (first
+        ? `<span class="api-focus">${esc([first.system, first.name].filter(Boolean).join(' / '))}</span>` : '');
       strip.title = list.map(m => `${m.name}：1 小時異常 ${m.fails} 次`).join('\n');
     };
     api.onMonitors(list => { monitorData = list; renderMonitors(list); });
@@ -280,9 +286,17 @@
   $('#btnSettings').onclick = () => api && api.openSettings ? api.openSettings() : alert('請在桌面小工具裡設定告警與通知');
   $('#btnAccounts').onclick = () => api ? api.openAccounts() : alert('請在桌面小工具裡管理帳號');
   $('#btnWeb').onclick = () => api ? api.openWeb() : window.open('../web/index.html');
+  $('#btnWall').onclick = () => api ? api.openWall() : window.open('../web/index.html?board=1');
 
   window.addEventListener('settings-data', event => { currentProfile = window.Workspaces.resolve(event.detail.workspaces); document.body.classList.toggle('no-animation', !!currentProfile?.noMotion); onData(rawData); renderMonitors(monitorData); });
   if(window.__widgetSettings) { currentProfile = window.Workspaces.resolve(window.__widgetSettings.workspaces); document.body.classList.toggle('no-animation', !!currentProfile?.noMotion); }
-  setInterval(() => { if (!document.hidden) syncStatus(); }, 15000);
+  function refreshAge() {
+    if (document.hidden) return;
+    if (rawData.some(p => p.ok && C.quotaStale(p))) onData(rawData);
+    else syncStatus();
+    renderMonitors(monitorData);
+  }
+  setInterval(refreshAge, 15000);
+  document.addEventListener('visibilitychange', refreshAge);
   C.connect(onData);
 })();

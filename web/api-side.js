@@ -53,6 +53,7 @@
   const worst = list => list.reduce((w, m) => (ORDER[m.level] ?? 5) < (ORDER[w] ?? 5) ? m.level : w, 'paused');
 
   function render() {
+    if (document.body.classList.contains('wall-mode')) return;
     const n = (lv, list = data) => list.filter(m => m.level === lv).length;
     $('#sideCount').innerHTML = data.length
       ? `<span class="c g">${n('green')}</span><span class="c y">${n('yellow')}</span><span class="c r">${n('red')}</span>`
@@ -135,7 +136,7 @@
     window.__monitorsData = { list: raw, mode };   // 事件給 dashboard（要看 1 小時燈號）和 3D 島（自己再套同一個判斷）用原始資料
     window.dispatchEvent(new CustomEvent('monitors-data', { detail: window.__monitorsData }));
     // 若 dashboard 尚未同步套用篩選，保留目前篩選結果或全部顯示，避免每 15 秒閃現未篩選列表
-    if (filterKey === '') {
+    if (filterKey === '' && !document.body.classList.contains('wall-mode')) {
       data = activeIds ? all.filter(x => activeIds.has(x.id)) : all;
       render();
     }

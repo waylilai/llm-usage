@@ -253,6 +253,51 @@
   }
 
   // ---------- 中景精品都會街區＋遠景海濱斜張跨海大橋（徹底消除中景空洞感！） ----------
+  // 白天的大樓外牆：淺色石材＋帶天光的玻璃窗（夜景貼圖幾乎全黑，正午用會變成一排黑盒子）
+  let dayTowerTex = null;
+  function getDayTowerTexture(T) {
+    if (dayTowerTex) return dayTowerTex;
+    const cv = document.createElement('canvas'); cv.width = cv.height = 512;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#e4e1da'; g.fillRect(0, 0, 512, 512);
+    let s = 4711; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+    for (let row = 0; row < 16; row++) {
+      const y = row * 32;
+      g.fillStyle = '#cfcbc2'; g.fillRect(0, y, 512, 4);                       // 樓板線
+      for (let col = 0; col < 16; col++) {
+        const x = col * 32 + 4, sky = g.createLinearGradient(x, y + 8, x + 10, y + 28), k = r();
+        sky.addColorStop(0, k < 0.3 ? '#b9d3e4' : '#8fb2c9'); sky.addColorStop(1, k > 0.8 ? '#5b7a90' : '#6f93ab');
+        g.fillStyle = sky; g.fillRect(x, y + 8, 24, 20);
+        g.fillStyle = 'rgba(255,255,255,.35)'; g.fillRect(x + 11, y + 8, 2, 20);   // 窗中梃
+        if (k > 0.72) { g.fillStyle = 'rgba(246,242,232,.75)'; g.fillRect(x, y + 8, 24, 6 + k * 6); }   // 捲簾
+      }
+    }
+    dayTowerTex = new T.CanvasTexture(cv);
+    dayTowerTex.wrapS = dayTowerTex.wrapT = T.RepeatWrapping; dayTowerTex.colorSpace = T.SRGBColorSpace; dayTowerTex.anisotropy = 4;
+    dayTowerTex.userData = { shared: true };
+    return dayTowerTex;
+  }
+  // 大樓群的日夜切換：只在跨過門檻時換貼圖與顏色，不是每幀
+  function facadeSwitch(T, { wall, trim, nightMap, groups }) {
+    const nightWall = { color: wall.color.clone(), metalness: wall.metalness, roughness: wall.roughness }, nightTrim = trim.color.clone();
+    // 夜晚的牆面保留一點月光與城市反光，看得出樓體輪廓，不是純黑剪影
+    nightWall.color.multiplyScalar(2.6); nightWall.metalness = 0.22; nightWall.roughness = 0.5;
+    const col = new T.Color(), stone = new T.Color('#c4c6c6'), warm = ['#f3eee4', '#e6e9ec', '#efe2d2', '#dfe6e6', '#e9dcd0'];
+    let day = null;
+    return night => {
+      const next = night < 0.42; if (next === day) return; day = next;
+      wall.map = day ? getDayTowerTexture(T) : nightMap;
+      wall.color.copy(day ? col.set('#ffffff') : nightWall.color);
+      wall.metalness = day ? 0.08 : nightWall.metalness; wall.roughness = day ? 0.62 : nightWall.roughness;
+      trim.color.copy(day ? col.set('#ffffff') : col.copy(nightTrim).multiplyScalar(7));
+      for (const { mesh, list, body } of groups) {
+        if (!mesh) continue;
+        list.forEach((it, i) => { col.set(day && body ? warm[i % warm.length] : it[7]); if (!body) col.lerp(stone, day ? 0.86 : 0.14); mesh.setColorAt(i, col); });
+        mesh.instanceColor.needsUpdate = true;
+      }
+    };
+  }
+
   function addMidgroundDistrict(T, root, center, y, d, rand, style = 'city') {
     const { map, emissiveMap } = getTowerTextures(T);
     const bMat = new T.MeshStandardMaterial({
@@ -280,7 +325,8 @@
     for (let i = 0; i < count; i++) {
       const u = i / Math.max(1, count - 1);
       const bx = center.x + (u - 0.5) * 44 + (rand() - 0.5) * 1.4;
-      const bz = center.z - d - 10.2 - (i % 2) * 4.4 - rand() * 1.8;
+      // 正中央留給新聞看板：那一段的街屋往後退，不擋住螢幕
+      const bz = center.z - d - 10.2 - (i % 2) * 4.4 - rand() * 1.8 - (Math.abs(bx - center.x) < 9.5 ? 6.5 : 0);
       const bw = style === 'airport' ? 3.2 + rand() * 1.6 : 1.9 + rand() * 1.5;
       const bd = style === 'airport' ? 2.6 + rand() * 1.2 : 1.7 + rand() * 1.2;
       const bh = style === 'airport' ? 1.8 + rand() * 1.1 : 2.1 + rand() * 2.8;
@@ -320,10 +366,11 @@
         tmp.position.set(x, py, z); tmp.scale.set(sx, sy, sz); tmp.rotation.set(0, ry, 0); tmp.updateMatrix();
         im.setMatrixAt(i, tmp.matrix); im.setColorAt(i, col.set(hex));
       });
-      im.computeBoundingSphere(); root.add(im);
+      im.computeBoundingSphere(); root.add(im); return im;
     };
-    build(bodies, new T.BoxGeometry(1, 1, 1), bMat);
-    build(trims, new T.BoxGeometry(1, 1, 1), trimM);
+    const applyDay = facadeSwitch(T, { wall: bMat, trim: trimM, nightMap: map, groups: [
+      { mesh: build(bodies, new T.BoxGeometry(1, 1, 1), bMat), list: bodies, body: true },
+      { mesh: build(trims, new T.BoxGeometry(1, 1, 1), trimM), list: trims }] });
     build(windows, new T.BoxGeometry(1, 1, 1), winWarmM);
     build(shops, new T.BoxGeometry(1, 1, 1), shopM);
 
@@ -339,8 +386,9 @@
 
     return {
       tick(dt, time, night) {
-        bMat.emissiveIntensity = 0.16 + night * 0.52;
-        winWarmM.emissiveIntensity = 0.18 + night * 0.44;
+        applyDay(night);
+        bMat.emissiveIntensity = night * 0.68;
+        winWarmM.emissiveIntensity = 0.06 + night * 0.56;
         shopM.emissiveIntensity = 0.30 + night * 0.56;
         for (const it of dots) {
           it.u = (it.u + it.dir * it.spd * dt + 1) % 1;
@@ -414,11 +462,12 @@
         tmp.position.set(x, py, z); tmp.scale.set(sx, sy, sz); tmp.rotation.set(0, ry, 0); tmp.updateMatrix();
         im.setMatrixAt(i, tmp.matrix); im.setColorAt(i, col.set(hex));
       });
-      im.computeBoundingSphere(); root.add(im);
+      im.computeBoundingSphere(); root.add(im); return im;
     };
 
-    buildInst(bodies, new T.BoxGeometry(1, 1, 1), towerMat);
-    buildInst(crowns, new T.BoxGeometry(1, 1, 1), trimMat);
+    const applyDay = facadeSwitch(T, { wall: towerMat, trim: trimMat, nightMap: map, groups: [
+      { mesh: buildInst(bodies, new T.BoxGeometry(1, 1, 1), towerMat), list: bodies, body: true },
+      { mesh: buildInst(crowns, new T.BoxGeometry(1, 1, 1), trimMat), list: crowns }] });
     const neonMat = new T.MeshStandardMaterial({ color: '#ffffff', emissive: '#ffffff', emissiveIntensity: 1.5, roughness: 0.18 });
     buildInst(neons, new T.BoxGeometry(1, 1, 1), neonMat);
 
@@ -435,8 +484,9 @@
     }
 
     return {
-      tick(time, night) {
-        towerMat.emissiveIntensity = 0.15 + night * 0.68;
+      tick(dt, time, night) {      // 參數順序和其他裝飾一致；以前少了 dt，night 會收到「經過秒數」
+        applyDay(night);
+        towerMat.emissiveIntensity = night * 0.83;
         neonMat.emissiveIntensity = 0.35 + night * 0.85;
         const pulse = 0.42 + 0.58 * Math.sin(time * 3.2);
         for (const m of beaconMeshes) m.color.setRGB(1.0, 0.12 + pulse * 0.16, 0.20 + pulse * 0.14);
@@ -569,7 +619,7 @@
         ang += dt * 0.11;
         g.position.set(center.x + Math.cos(ang) * radius, y + alt + Math.sin(time * 0.9) * 0.35, center.z + Math.sin(ang) * radius * 0.72 - 6);
         g.rotation.y = -ang - Math.PI / 2; g.rotation.z = -0.08; rotor.rotation.y += dt * 26;
-        redStrobe.visible = Math.sin(time * 6.5) > 0.2; coneU.uAlpha.value = 0.03 + night * 0.14;
+        redStrobe.visible = Math.sin(time * 6.5) > 0.2; coneU.uAlpha.value = night * 0.17; cone.visible = night > 0.05;   // 白天不開探照燈
       }
     };
   }
@@ -632,7 +682,7 @@
 
     root.add(group);
     return {
-      tick(time, night) {
+      tick(dt, time, night) {
         u.uTime.value = time; u.uNight.value = night; ledMat.opacity = 0.45 + night * 0.55;
         for (const k of kois) {
           const a = time * k.spd + k.phase;
@@ -1014,8 +1064,8 @@
 
     return {
       tick(dt, time, night) {
-        poolAnim.tick(time, night); traffic.tick(dt, time, night);
-        mid.tick(dt, time, night); skyline.tick(time, night);
+        poolAnim.tick(dt, time, night); traffic.tick(dt, time, night);
+        mid.tick(dt, time, night); skyline.tick(dt, time, night);
         heli.tick(dt, time, night); lights.tick(dt, time, night); motes.tick(dt, time, night);
       }
     };
@@ -1024,7 +1074,80 @@
   // =============================================================
   //  其他五大場景（咖啡廳／夜市／遊樂園／機場／浮島 — 全面 9.5+ 升級）
   // =============================================================
-  window.addSceneGarden = function (T, root, bounds, y, rand, id) {
+  // ---------- 客機：降落 → 跑道減速停等 → 加速 → 抬頭起飛 → 爬升 → 繞場一圈 ----------
+  // 每架飛機合併成 2～3 次繪製；航線的時間表先算好，每幀只查表，不做物理模擬
+  function addAirliners(T, root, center, y, w, d, runwayZ, makeKit, rand) {
+    const S = 0.27, G = y + 0.03;
+    const model = livery => {
+      const kit = makeKit(rand), P = kit.put, WHITE = '#f3f6f9', WING = '#cfd6df';
+      const lie = new T.Matrix4().compose(new T.Vector3(0, 2.3, 0), new T.Quaternion().setFromEuler(new T.Euler(0, 0, Math.PI / 2)), new T.Vector3(1, 1, 1));
+      const swept = (x, h, z, len, s, a, c) => {                                   // 後掠機翼
+        const m = new T.Matrix4().compose(new T.Vector3(x, h, z), new T.Quaternion().setFromEuler(new T.Euler(0, s * a, 0)), new T.Vector3(1, 1, 1));
+        P(m, 'box', [0, 0, 0], [len > 4 ? 2.3 : 1.3, 0.16, len], 0, c);
+      };
+      P(lie, 'cyl', [0, 0.4, 0], [1.7, 12, 1.7], 0, WHITE);
+      P(lie, 'sphere', [0, -5.6, 0], [1.7, 3.4, 1.7], 0, WHITE);                      // 機頭
+      P(lie, 'cone', [0, 7.7, 0], [1.68, 2.8, 1.68], 0, WHITE);                       // 機尾
+      P(null, 'box', [0.2, 2.02, 0], [11.4, 0.16, 1.74], 0, livery);                  // 腰線
+      P(null, 'box', [6.35, 2.72, 0], [0.7, 0.3, 1.0], 0, '#10202c');                 // 駕駛艙窗
+      for (const s of [-1, 1]) {
+        swept(-0.2, 1.85, s * 3.9, 6.6, s, 0.38, WING);
+        swept(-6.6, 2.7, s * 1.6, 2.8, s, 0.42, WING);
+        P(null, 'box', [-1.45, 2.3, s * 7.0], [0.9, 0.95, 0.1], 0, livery);           // 翼尖小翼
+        P(lie, 'cyl', [-1.05, -0.9, s * 2.9], [1.05, 2.3, 1.05], 0, '#8e96a3');       // 引擎
+        P(lie, 'cyl', [-1.05, -2.1, s * 2.9], [0.8, 0.12, 0.8], 0, '#1b1e23');
+        P(null, 'cyl', [-0.3, 0.8, s * 1.1], [0.2, 1.6, 0.2], 0, '#59636f');          // 起落架
+        P(null, 'box', [-0.3, 0.3, s * 1.1], [0.9, 0.6, 0.34], 0, '#20242a');
+        for (let i = 0; i < 12; i++) P(null, 'box', [-4.6 + i * 0.85, 2.62, s * 0.82], [0.34, 0.3, 0.08], 0, '', 'yellow');
+        P(null, 'sphere', [-1.45, 2.85, s * 7.0], [0.34, 0.34, 0.34], 0, '', s > 0 ? 'green' : 'red');
+      }
+      const fin = new T.Matrix4().compose(new T.Vector3(-6.6, 4.1, 0), new T.Quaternion().setFromEuler(new T.Euler(0, 0, 0.42)), new T.Vector3(1, 1, 1));
+      P(fin, 'box', [0, 0, 0], [1.9, 3.4, 0.2], 0, livery);                          // 垂直尾翼
+      P(null, 'cyl', [5.2, 0.8, 0], [0.18, 1.6, 0.18], 0, '#59636f'); P(null, 'box', [5.2, 0.3, 0], [0.8, 0.6, 0.3], 0, '#20242a');
+      const g = kit.build(); g.scale.setScalar(S);
+      return g;
+    };
+    // 航線（相對場景中心；機頭朝 -x 起飛）。第一點＝跑道上的停等點
+    const Z = runwayZ, stopX = w * 0.42, liftX = -w * 0.42, touchX = w + 1.2;
+    const pts = [[stopX, 0, Z], [0, 0, Z], [liftX, 0, Z], [-w - 1.6, 1.7, Z], [-w - 7, 4.6, Z - 1.6], [-w - 10.5, 7, -d * 0.2], [-w - 6.5, 8.6, -d - 6.5],
+      [0, 9.6, -d - 9], [w + 8, 9, -d - 7], [w + 15, 7.4, -d * 0.1], [w + 14, 5, Z - 1.4], [w + 8, 2.7, Z], [touchX + 2.4, 0.75, Z], [touchX - 1, 0, Z], [w * 0.7, 0, Z]];
+    const curve = new T.CatmullRomCurve3(pts.map(p => new T.Vector3(center.x + p[0], G + p[1], center.z + p[2])), true, 'centripetal');
+    const N = 900, path = curve.getSpacedPoints(N), len = curve.getLength(), step = len / N;
+    const onGround = i => path[i].y < G + 0.05 && Math.abs(path[i].z - center.z - Z) < 0.3;
+    const lift = path.findIndex((p, i) => !onGround(i)), touch = N - [...path].reverse().findIndex((p, i) => !onGround(N - i));
+    const CRUISE = 6.2, WAIT = 3.2, table = [0];                                       // table[i]＝到達第 i 點的秒數
+    for (let i = 1; i <= N; i++) {
+      const v = i <= lift ? Math.max(0.5, CRUISE * Math.sqrt(i / lift)) : i >= touch ? Math.max(0.4, CRUISE * Math.sqrt((N - i) / Math.max(1, N - touch))) : CRUISE;
+      table.push(table[i - 1] + step / Math.min(CRUISE, v));
+    }
+    const loop = table[N] + WAIT, trailTex = getWakeTex(T);
+    const fleet = ['#1b6ca8', '#d9483b'].map((c, i) => {
+      const g = model(c), trail = new T.Mesh(new T.PlaneGeometry(22, 2.2), new T.MeshBasicMaterial({ map: trailTex, transparent: true, opacity: 0.3, depthWrite: false, side: T.DoubleSide }));
+      trail.rotation.x = -Math.PI / 2; trail.position.set(-19, 2.2, 0); g.add(trail);
+      g.rotation.order = 'YZX'; root.add(g);
+      return { g, trail, offset: i * loop / 2 };
+    });
+    const a = new T.Vector3(), b = new T.Vector3();
+    const sample = (i, out) => { const k = ((i % N) + N) % N, n = Math.floor(k); return out.copy(path[n]).lerp(path[n + 1], k - n); };
+    return { loop, tick(time) {
+      for (const f of fleet) {
+        const t = Math.max(0, ((time + f.offset) % loop) - WAIT);
+        let lo = 0, hi = N; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (table[m] <= t) lo = m; else hi = m; }
+        const i = lo + Math.min(1, (t - table[lo]) / (table[hi] - table[lo]));
+        sample(i, f.g.position); f.g.position.y = Math.max(G, f.g.position.y);
+        sample(i - 5, a); sample(i + 5, b);
+        const dx = b.x - a.x, dz = b.z - a.z, heading = Math.atan2(-dz, dx), flat = Math.hypot(dx, dz);
+        sample(i + 16, a);
+        let turn = Math.atan2(-(a.z - b.z), a.x - b.x) - heading; turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+        const high = Math.min(1, Math.max(0, (f.g.position.y - G) / 1.2));
+        const flare = i > touch - 40 && i < touch ? 0.12 : i > lift - 12 && i < lift + 20 ? 0.1 : 0;   // 離地與著陸前微微抬頭
+        f.g.rotation.set(-Math.max(-0.55, Math.min(0.55, turn * 1.5)) * high, heading, Math.atan2(path[Math.min(N, lo + 5)].y - path[Math.max(0, lo - 5)].y, flat) * (high > 0 ? 1 : 0) + flare);
+        f.trail.visible = f.g.position.y > G + 5;
+      }
+    } };
+  }
+
+  window.addSceneGarden = function (T, root, bounds, y, rand, id, makeKit) {
     if (id === 'office') return window.addOfficeGarden(T, root, bounds, y, rand);
     const center = bounds.getCenter(new T.Vector3()), size = bounds.getSize(new T.Vector3());
     const w = size.x / 2, d = size.z / 2, sea = id === 'island', airport = id === 'airport';
@@ -1244,17 +1367,25 @@
         }
       });
 
+      // 小火車：四節車廂合併成一個部件，沿軌道來回行駛，到站會停一下
+      const tk = makeKit(rand), P = tk.put;
       for (let i = 0; i < 4; i++) {
         const x = (i - 1.5) * 1.89;
-        box(x, z, .42, 1.89, .19, .93, '#344161'); box(x, z, .74, 1.65, .54, .98, colors[i]);
-        neon(x, z + .50, .82, 1.25, .14, .04, '#fff2b0'); // 火車發光暖色車窗
+        P(null, 'box', [x, .42, 0], [1.89, .19, .93], 0, '#344161'); P(null, 'box', [x, .74, 0], [1.65, .54, .98], 0, colors[i]);
         for (const s of [-1, 1]) {
-          for (const t of [-1, 1]) add('pole', x + s * .55, z + t * .5, .36, .26, .15, .26, '#393451', pi / 2);
-          box(x + s * .59 + (i ? 0 : .32), z, 1.26, .08, .65, .83, '#ffcd77');
+          P(null, 'box', [x, .82, s * .5], [1.25, .14, .04], 0, '', 'yellow');      // 發光暖色車窗
+          for (const t of [-1, 1]) P(new T.Matrix4().makeRotationX(pi / 2), 'cyl', [x + s * .55, t * .5, -.36], [.52, .15, .52], 0, '#393451');
+          P(null, 'box', [x + s * .59 + (i ? 0 : .32), 1.26, 0], [.08, .65, .83], 0, '#ffcd77');
         }
-        box(x + (i ? 0 : .33), z, 1.63, i ? 1.78 : 1.3, .17, 1.23, colors[(i + 2) % 4]);
-        if (!i) { disk(x - .59, z, 1.23, .19, .47, '#453653'); lamp(x - .85, z, .82, .15); }
+        P(null, 'box', [x + (i ? 0 : .33), 1.63, 0], [i ? 1.78 : 1.3, .17, 1.23], 0, colors[(i + 2) % 4]);
+        if (!i) { P(null, 'cyl', [x - .59, 1.23, 0], [.38, .47, .38], 0, '#453653'); P(null, 'sphere', [x - .85, .82, 0], [.3, .3, .3], 0, '', 'yellow'); }
       }
+      const train = tk.build(), reach = Math.max(1, w - 4.1);
+      train.position.set(center.x, y, center.z + z); root.add(train);
+      anims.push({ tick(dt, time) {
+        const u = (time * 0.05) % 1, k = u < .5 ? u * 2 : 2 - u * 2, e = Math.min(1, Math.max(0, (k - .08) / .84));   // 兩端各停約 3 秒
+        train.position.x = center.x + (e * e * (3 - 2 * e) * 2 - 1) * reach;
+      } });
       for (const s of [-1, 1]) {
         const x = s * w * .77;
         palm(x, -d - 2.2, 2.65, s * 0.8);
@@ -1303,24 +1434,10 @@
       const fmBeacon = new T.Mesh(new T.SphereGeometry(0.08, 8, 6), new T.MeshBasicMaterial({ color: '#ff9e2c' }));
       fmBeacon.position.set(0, 0.56, 0); followMe.add(fmBeacon);
       root.add(followMe);
-      const fmLoop = new T.CatmullRomCurve3(sampleRoundedBox(-w - 1.5, w + 1.5, -d - 2.6, d + 4.8, 1.6, 3).map(([px, pz]) => new T.Vector3(center.x + px, y + 0.02, center.z + pz)), true);
+      const fmLoop = new T.CatmullRomCurve3(sampleRoundedBox(-w - 1.5, w + 1.5, -d - 2.6, d + .45, 1.2, 3).map(([px, pz]) => new T.Vector3(center.x + px, y + 0.02, center.z + pz)), true);
 
-      // 進場巡航廣體客機（帶發光客艙窗＋翼尖閃燈＋凝結尾跡）
-      const jet = new T.Group();
-      const jWhite = new T.MeshStandardMaterial({ color: '#f4f8fc', roughness: 0.20, metalness: 0.50 });
-      const jBlue = new T.MeshStandardMaterial({ color: '#1b6ca8', roughness: 0.24, metalness: 0.55 });
-      const jFus = new T.Mesh(new T.CylinderGeometry(0.24, 0.24, 2.8, 12), jWhite); jFus.rotation.z = pi / 2; jet.add(jFus);
-      const jNose = new T.Mesh(new T.SphereGeometry(0.24, 12, 8), jWhite); jNose.position.set(1.4, 0, 0); jNose.scale.set(1.6, 1, 1); jet.add(jNose);
-      const jWing = new T.Mesh(new T.BoxGeometry(0.65, 0.05, 3.1), jWhite); jWing.position.set(0.15, -0.05, 0); jet.add(jWing);
-      const jTail = new T.Mesh(new T.BoxGeometry(0.52, 0.85, 0.06), jBlue); jTail.position.set(-1.25, 0.42, 0); jTail.rotation.z = 0.28; jet.add(jTail);
-      const jStrobeL = new T.Mesh(new T.SphereGeometry(0.08, 8, 6), new T.MeshBasicMaterial({ color: '#ff3b4f' })); jStrobeL.position.set(0.1, -0.04, -1.55); jet.add(jStrobeL);
-      const jStrobeR = new T.Mesh(new T.SphereGeometry(0.08, 8, 6), new T.MeshBasicMaterial({ color: '#34d399' })); jStrobeR.position.set(0.1, -0.04, 1.55); jet.add(jStrobeR);
-      const jLand = new T.Mesh(new T.SphereGeometry(0.09, 8, 6), new T.MeshBasicMaterial({ color: '#fff6d6' })); jLand.position.set(1.72, -0.04, 0); jet.add(jLand);
-      // 柔和引擎凝結尾跡
-      const contrail = new T.Mesh(new T.PlaneGeometry(5.2, 0.45), new T.MeshBasicMaterial({ map: getWakeTex(T), transparent: true, opacity: 0.34, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide }));
-      contrail.rotation.x = -pi / 2; contrail.position.set(-4.0, -0.05, 0); jet.add(contrail);
-      root.add(jet);
-      let jetU = 0, fmU = 0;
+      const planes = addAirliners(T, root, center, y, w, d, z, makeKit, rand);
+      let fmU = 0;
       const fp1 = new T.Vector3(), fp2 = new T.Vector3();
       anims.push({
         tick(dt, time, night) {
@@ -1335,25 +1452,11 @@
           followMe.position.copy(fp1); followMe.rotation.y = Math.atan2(-(fp2.z - fp1.z), fp2.x - fp1.x);
           followMe.userData.beamMat.opacity = 0.16 + night * 0.54;
           fmBeacon.visible = Math.sin(time * 12) > 0;
-          jetU = (jetU + dt * 0.065) % 1;
-          jet.position.set(center.x + (jetU - 0.5) * 62, y + 8.6 + Math.sin(jetU * pi) * 3.2, center.z - d - 7.5);
-          jet.rotation.z = Math.cos(jetU * pi) * 0.10;
-          jStrobeL.visible = jStrobeR.visible = Math.sin(time * 7) > 0;
+          planes.tick(time);
         }
       });
 
       outline(0, 0, 2 * w + 3, 2 * d + 5.26, 2, .11, '#ffb645');
-      const x = -w * .26;
-      pool(x, z, 2.6, '#090e20cd');
-      leaf(x, z, .75, 2.64, .49, .45, '#fafafa'); leaf(x - 1.96, z, .86, .58, .26, .4, '#204669');
-      box(x + 1.92, z, 1.23, .7, 1.3, .16, '#148ea5', 0, 0, -.42);
-      for (const s of [-1, 1]) {
-        box(x + .31, z + s * .98, .73, .82, .11, 2.19, '#e3ecff', 0, s * .39);
-        leaf(x - .17, z + s * .92, .49, .55, .24, .24, '#ef7649');
-        box(x + 1.94, z + s * .48, .9, .52, .1, 1.1, '#27aab1', 0, s * .32);
-        lamp(x + .74, z + s * 1.96, .76, .086, s > 0 ? '#ff483a' : '#58ffd7');
-        for (let j = -4; j <= 4; j++) neon(x + j * .34, z + s * .39, .89, .14, .09, .04, '#ffe9a8'); // 停機坪客機發光客艙窗
-      }
     }
 
     if (sea) {
