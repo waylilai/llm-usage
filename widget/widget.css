@@ -178,14 +178,19 @@ button:focus-visible,select:focus-visible{outline:none;box-shadow:0 0 0 2px rgba
   transition:border-color .2s ease,background .2s ease;
 }
 .gauge:hover{background:rgba(255,255,255,.045);border-color:rgba(255,255,255,.11)}
-.gauge[data-level="warn"]{border-color:rgba(245,190,113,.24)}
-.gauge[data-level="danger"],.gauge[data-level="empty"]{border-color:rgba(255,133,134,.32)}
+.gauge[data-band="green"]{border-color:rgba(74,222,128,.22)}
+.gauge[data-band="yellow"]{border-color:rgba(250,204,21,.28)}
+.gauge[data-band="orange"]{border-color:rgba(251,146,60,.34)}
+.gauge[data-band="red"]{border-color:rgba(248,113,113,.38)}
 .g-dial{position:relative;width:110px;height:68px;display:grid;place-items:center;flex:none}
 .g-svg{width:110px;height:68px;overflow:visible;display:block}
 .g-bg{fill:none;stroke:rgba(255,255,255,.09);stroke-width:11;stroke-linecap:round}
+.g-scale{fill:none;stroke:url(#fuelGrad);stroke-width:8;stroke-linecap:round;opacity:.24}
 .g-arc{
-  fill:none;stroke:url(#fuelGrad);stroke-width:8;stroke-linecap:round;opacity:.95;
-  filter:drop-shadow(0 0 5px rgba(131,229,204,.22));
+  fill:none;stroke:var(--c);stroke-width:8.5;stroke-linecap:round;opacity:.96;
+  stroke-dasharray:100;stroke-dashoffset:calc(100 - var(--left) * 100);
+  filter:drop-shadow(0 0 6px color-mix(in srgb,var(--c) 48%,transparent));
+  transition:stroke-dashoffset .85s cubic-bezier(.22,1,.36,1),stroke .3s ease;
 }
 .g-tick{stroke:rgba(255,255,255,.35);stroke-width:1.4;stroke-linecap:round}
 .g-tick.major{stroke:rgba(255,255,255,.82);stroke-width:2.1}
@@ -196,8 +201,8 @@ button:focus-visible,select:focus-visible{outline:none;box-shadow:0 0 0 2px rgba
   transition:transform 1.1s cubic-bezier(.34,1.35,.64,1);
 }
 .g-needle line{
-  stroke:#ff5c6c;stroke-width:3;stroke-linecap:round;
-  filter:drop-shadow(0 1px 3px rgba(0,0,0,.6));
+  stroke:var(--c);stroke-width:3;stroke-linecap:round;
+  filter:drop-shadow(0 1px 3px rgba(0,0,0,.65));
 }
 .g-hub{fill:#eef3ff;stroke:#1a2533;stroke-width:2.2}
 .g-val{font-weight:700;font-size:18px;line-height:1.1;letter-spacing:-.02em;color:var(--c);margin-top:-2px}
@@ -249,38 +254,30 @@ footer[data-stale="true"]{color:var(--warn);font-weight:500}
   .card:has(.api-focus) footer[data-stale=true]{padding-block:1px}
   .card:has(.api-focus) .workspace-control{padding-block:1px}
 }
-/* 高度不足或帳號多時，改用數字和短條，讓重置倒數仍然可讀。 */
+/* 始終保留 180° 儀表板計量圖（依剩餘額度分為綠／黃／橙／紅），高度較緊時等比例縮放錶盤而不退回長條圖。 */
 #gauges{container-type:size;padding-block:3px}
-#gauges.dense{--dial:none;--meter:block;--tile:grid;--spacing:4px}
-@container (max-height:332px){
-  .prov{--dial:none;--meter:block;--tile:grid;--spacing:4px}
+@container (min-height:181px) and (max-height:360px){
+  .prov{padding-block:5px}
+  .prov h3{margin-bottom:4px}
+  .g-dial,.g-svg{width:96px;height:60px}
+  .gauge{padding:5px 5px}
 }
-@container (min-height:333px) and (max-height:375px){
-  .prov{--spacing:4px}
-  .g-dial,.g-svg{width:102px;height:63px}
-}
-.prov{padding-block:var(--spacing,8px)}
-.prov h3{margin-bottom:var(--spacing,6px)}
-.gauge{
-  display:var(--tile,flex);grid-template-columns:minmax(0,1fr) auto;
-  column-gap:4px;padding-block:var(--spacing,6px)
-}
-.g-dial{display:var(--dial,grid)}
-.gauge:after{
-  content:"";display:var(--meter,none);grid-area:2/1/3/-1;height:4px;border-radius:4px;margin:4px 0 1px;
-  background:linear-gradient(to right,var(--c) calc(var(--left) * 100%),#ffffff17 0)
-}
-.g-lbl{grid-area:1/1;margin-top:var(--spacing,2px)}
-.g-val{grid-area:1/2;margin-top:0}
-.g-cd{grid-area:3/1/4/-1}
 @container (max-height:180px){
-  .prov{display:grid;grid-template-columns:94px minmax(0,1fr);gap:5px;--spacing:2px;align-items:center}
-  .prov h3{font-size:12px;gap:4px;margin:0}
+  .prov{display:grid;grid-template-columns:76px minmax(0,1fr);gap:4px;padding-block:3px;align-items:center}
+  .prov h3{font-size:11px;gap:4px;margin:0}
   .pname{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-  .g-row{gap:5px}
-  .gauge{padding:3px}
-  .g-val{font-size:14px}
-  .g-lbl,.g-cd{font-size:10.5px}
+  .g-row{gap:4px}
+  .gauge{
+    display:grid;grid-template-columns:46px minmax(0,1fr);grid-template-rows:auto auto auto;
+    align-items:center;column-gap:4px;row-gap:1px;padding:3px 5px;text-align:left;
+  }
+  .g-dial{grid-area:1/1/3/2;width:46px;height:29px}
+  .g-svg{width:46px;height:29px}
+  .g-t{display:none}
+  .g-val{grid-area:1/2;font-size:13px;line-height:1;margin-top:0}
+  .g-val small{font-size:9.5px}
+  .g-lbl{grid-area:2/2;font-size:9.5px;line-height:1.15;margin-top:0;-webkit-line-clamp:1;white-space:nowrap;text-overflow:ellipsis;display:block}
+  .g-cd{grid-area:3/1/4/-1;font-size:9.5px;line-height:1.1;margin-top:1px;text-align:center}
   .prov-error{padding:4px 0}
 }
 @media(prefers-reduced-motion:reduce){*,*::after,*::before{animation:none!important;transition:none!important}}

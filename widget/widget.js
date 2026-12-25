@@ -15,7 +15,16 @@
     ok: '額度充足', warn: '額度偏低', danger: '額度即將用盡', empty: '額度已用盡', unknown: '等待帳號資料'
   };
 
-  // 180° 彩色漸層指針計量表（紅 → 黃 → 綠光條＋指針）
+  // 依剩餘額度分為 4 階色帶：綠（≥60%）／黃（35–59%）／橙（16–34%）／紅（≤15%）
+  function quotaBand(left) {
+    const v = Number(left) || 0;
+    if (v >= 60) return { band: 'green', color: '#4ade80' };
+    if (v >= 35) return { band: 'yellow', color: '#facc15' };
+    if (v > 15) return { band: 'orange', color: '#fb923c' };
+    return { band: 'red', color: '#f87171' };
+  }
+
+  // 180° 四色分段指針儀表板計量圖（紅 → 橙 → 黃 → 綠刻度底弧＋依剩餘額度著色進度弧與指針）
   function gaugeSVG() {
     let ticks = '';
     for (let i = 0; i <= 10; i++) {
@@ -28,7 +37,8 @@
     }
     return `<svg class="g-svg" viewBox="0 0 120 76" aria-hidden="true">
       <path class="g-bg" d="M12 62 A48 48 0 0 1 108 62"/>
-      <path class="g-arc" d="M12 62 A48 48 0 0 1 108 62"/>
+      <path class="g-scale" d="M12 62 A48 48 0 0 1 108 62"/>
+      <path class="g-arc" d="M12 62 A48 48 0 0 1 108 62" pathLength="100"/>
       ${ticks}
       <text class="g-t" x="3" y="74">E</text>
       <text class="g-t" x="55" y="10">½</text>
@@ -50,9 +60,11 @@
 
   function updateGauge(el, w) {
     const left = C.leftOf(w);
+    const { band, color } = quotaBand(left);
     el.dataset.level = C.levelOf(left);
+    el.dataset.band = band;
     el.style.setProperty('--left', left / 100);
-    el.style.setProperty('--c', C.colorOf(left));
+    el.style.setProperty('--c', color);
     const lbl = el.querySelector('.g-lbl');
     lbl.textContent = w.label;
     lbl.title = w.label;
@@ -65,7 +77,6 @@
   const cssEsc = s => (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(String(s)) : String(s).replace(/["\\]/g, '\\$&');
   function renderGauges() {
     const box = $('#gauges');
-    box.classList.toggle('dense', data.length > 2 || data.some(p => p.windows?.length > 2));
     const present = new Set(data.map(p => p.id));
     box.querySelectorAll('.prov').forEach(el => { if (!present.has(el.dataset.prov)) el.remove(); });
     box.querySelector('.empty')?.remove();
@@ -105,7 +116,7 @@
       row.querySelector('.prov-error')?.remove();
 
       const minLeft = wins.length ? Math.min(...wins.map(C.leftOf)) : 100;
-      sec.style.setProperty('--c', C.colorOf(minLeft));
+      sec.style.setProperty('--c', quotaBand(minLeft).color);
 
       const gauges = [...row.querySelectorAll('.gauge')];
       wins.forEach((w, i) => {
@@ -200,7 +211,7 @@
       return;
     }
     zone.style.setProperty('--e', b.left / 100);
-    zone.style.setProperty('--c', C.colorOf(b.left));
+    zone.style.setProperty('--c', quotaBand(b.left).color);
     C.animateNumber($('#heroPct'), Math.round(b.left));
     cd.dataset.reset = b.win.resetAt || '';
     cd.textContent = C.countdown(b.win.resetAt);
@@ -215,10 +226,12 @@
     if (document.hidden) return;
     const cd = $('#heroCd');
     if (cd.dataset.reset !== undefined) {
-      cd.textContent = C.countdown(cd.dataset.reset || null);
+      const next = C.countdown(cd.dataset.reset || null);
+      if (cd.textContent !== next) cd.textContent = next;
     }
     document.querySelectorAll('.g-cd[data-reset]').forEach(el => {
-      el.textContent = C.countdown(el.dataset.reset || null);
+      const next = C.countdown(el.dataset.reset || null);
+      if (el.textContent !== next) el.textContent = next;
     });
   }
   setInterval(tickCountdowns, 1000);
@@ -276,8 +289,9 @@
         `<span class="lt ${cls}"><i></i>${n(lv)} ${label}</span>`).join('');
       const first = labels.slice(0, 4).map(([lv]) => list.find(m => C.monitorLevel(m) === lv)).find(Boolean);
       strip.dataset.level = first ? C.monitorLevel(first) : 'normal';
-      strip.innerHTML = `<strong>API 監控</strong>${counts}` + (first
+      const html = `<strong>API 監控</strong>${counts}` + (first
         ? `<span class="api-focus">${esc([first.system, first.name].filter(Boolean).join(' / '))}</span>` : '');
+      if (strip._lastHtml !== html) { strip._lastHtml = html; strip.innerHTML = html; }
       strip.title = list.map(m => `${m.name}：1 小時異常 ${m.fails} 次`).join('\n');
     };
     api.onMonitors(list => { monitorData = list; renderMonitors(list); });

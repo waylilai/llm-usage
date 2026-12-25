@@ -18,18 +18,50 @@ const PRICES = [
   [/gemini.*(flash|helium)/i, 0.3, 2.5, 0.075, 0]
 ];
 
+// 單價查表快取：預設表用 Map、自訂 overrides 用 WeakMap（overrides 物件換新時自動失效），避免每次彙整重複跑正規式
+const defaultPriceCache = new Map();
+const overridePriceCache = new WeakMap();
+
+function compiledOverrides(overrides) {
+  let entry = overridePriceCache.get(overrides);
+  if (!entry) {
+    const pairs = [];
+    for (const [k, v] of Object.entries(overrides)) {
+      if (k && Array.isArray(v) && v.length >= 2 && v.every(n => Number.isFinite(Number(n)) && Number(n) >= 0)) {
+        pairs.push([String(k).toLowerCase(), [Number(v[0]), Number(v[1]), Number(v[2] || 0), Number(v[3] || 0)]]);
+      }
+    }
+    entry = { pairs, map: new Map() };
+    overridePriceCache.set(overrides, entry);
+  }
+  return entry;
+}
+
 // overrides：{ 文字: [in, out, cr, cw] }（來自設定）
 function priceFor(model, overrides = null) {
   const name = String(model || '');
   if (overrides && typeof overrides === 'object') {
-    for (const [k, v] of Object.entries(overrides)) {
-      if (k && name.toLowerCase().includes(String(k).toLowerCase()) && Array.isArray(v) && v.length >= 2 && v.every(n => Number.isFinite(Number(n)) && Number(n) >= 0)) {
-        return [Number(v[0]), Number(v[1]), Number(v[2] || 0), Number(v[3] || 0)];
+    const { pairs, map } = compiledOverrides(overrides);
+    if (pairs.length) {
+      if (map.has(name)) return map.get(name);
+      const lower = name.toLowerCase();
+      let res = null;
+      for (let i = 0; i < pairs.length; i++) {
+        if (lower.includes(pairs[i][0])) { res = pairs[i][1]; break; }
       }
+      if (res === null) {
+        const hit = PRICES.find(p => p[0].test(name));
+        res = hit ? hit.slice(1) : null;
+      }
+      if (map.size < 2048) map.set(name, res);
+      return res;
     }
   }
+  if (defaultPriceCache.has(name)) return defaultPriceCache.get(name);
   const hit = PRICES.find(p => p[0].test(name));
-  return hit ? hit.slice(1) : null;
+  const res = hit ? hit.slice(1) : null;
+  if (defaultPriceCache.size < 2048) defaultPriceCache.set(name, res);
+  return res;
 }
 
 // bucket：[input, output, cache_read, cache_write, 次數]；回傳美元，沒有單價回 null

@@ -72,6 +72,7 @@
         <div id="prefHooks" class="pref-hooks">連線桌面版後可一鍵安裝</div>
         <hr>
         <button id="prefDetect" type="button" data-icon="search">一鍵偵測本機帳號</button>
+        <button id="prefHealth" type="button" data-icon="pulse">自我健康與省電</button>
         <button data-open="accounts" data-icon="users">管理帳號</button>
         <button data-open="monitors" data-icon="pulse">API 監控設定</button>
         <button data-open="settings" data-icon="bell">通知與備份</button>
@@ -118,6 +119,7 @@
     <footer class="wall-foot">
       <span id="wallSync" role="status"></span>
       <button id="wallRetry" data-icon="refresh" title="重新讀取桌面資料">重新讀取</button>
+      <button id="wallLayout" data-icon="grid" title="自訂看板版面、區塊顯隱與遠距大字">版面與字體</button>
       <button id="wallCycle" hidden></button>
     </footer>
     <div id="wallFeedback" class="launch-feedback" role="status" hidden></div>
@@ -240,6 +242,7 @@
   <script src="island/scenes/airport.js"></script>
   <script src="island/scenes/park.js"></script>
   <script src="watch-model.js"></script>
+  <script src="wall-layout.js"></script>
   <script src="dashboard.js"></script>
   <script src="command-palette.js"></script>
   <script src="controls.js"></script>

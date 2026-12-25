@@ -158,7 +158,7 @@
     T[theme].update(el, p, w, { left, used: 100 - left, level, band, kind, bandColor: BAND_COLORS[band], C });
   }
 
-  let dispatchBar = null;
+  let dispatchBar = null, lastDispatchHtml = '';
   function renderDispatch() {
     if (!C.dispatchAdvice || document.body.classList.contains('wall-mode')) return;
     const adv = C.connections.usage?.online === false ? null : C.dispatchAdvice(data);
@@ -172,7 +172,8 @@
     }
     dispatchBar.hidden = false;
     dispatchBar.dataset.tone = adv.tone || 'ok';
-    dispatchBar.innerHTML = `<span class="dp-ico">${adv.icon || '💡'}</span><span class="dp-txt"><b>派工建議：</b>${C.esc(adv.text).replace(/[^；、：，（）]*（剩 [^）]*）/g, s => `<span class="dp-item">${s}</span>`)}</span>`;
+    const nextHtml = `<span class="dp-ico">${adv.icon || '💡'}</span><span class="dp-txt"><b>派工建議：</b>${C.esc(adv.text).replace(/[^；、：，（）]*（剩 [^）]*）/g, s => `<span class="dp-item">${s}</span>`)}</span>`;
+    if (lastDispatchHtml !== nextHtml) { lastDispatchHtml = nextHtml; dispatchBar.innerHTML = nextHtml; }
   }
 
   scene.addEventListener('click', async e => {

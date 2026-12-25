@@ -212,6 +212,8 @@
   const panels = [systems, accounts, sessions];
 
   function show(p, rows, empty) {
+    const panelEl = p.box.closest('.wall-panel');
+    if (panelEl && panelEl.hidden) { p.pages = 1; p.index = 0; p.pager.hidden = true; return; }
     const alerts = new Set(rows.filter(x => x.state === 'waiting' || (x.level && M.isIssue(x.level)))
       .map(x => JSON.stringify([p.key(x), x.level || x.decision?.id, x.issues?.map(i => [i.m.id, i.level])])));
     if ([...alerts].some(k => !p.alerts.has(k))) p.index = 0;
@@ -225,6 +227,159 @@
     const visible = rows.slice(p.index * size, (p.index + 1) * size);
     paint(p.box, visible.map(p.renderRow).join('') || `<div class="wall-empty">${esc(empty)}</div>`);
   }
+
+  // ---------- 模組化看板版面、排序與遠距大字（#34） ----------
+  const WL = window.WallLayout;
+  function loadWallLayout() {
+    if (!WL) return { preset: 'standard', scale: 1, showStats: true, visible: { systems: true, quotas: true, sessions: true }, order: ['systems', 'quotas', 'sessions'] };
+    try { return WL.normalize(JSON.parse(localStorage.getItem(WL.STORAGE_KEY) || 'null')); }
+    catch { return WL.normalize(null); }
+  }
+  let wallLayout = loadWallLayout();
+  function saveWallLayout(next) {
+    wallLayout = WL ? WL.normalize(next) : next;
+    if (WL) { try { localStorage.setItem(WL.STORAGE_KEY, JSON.stringify(wallLayout)); } catch { /* 忽略 */ } }
+    applyWallLayout();
+    if (active()) redraw();
+  }
+  function applyWallLayout() {
+    const watch = $('watch');
+    if (!watch) return;
+    const vis = WL ? WL.visibleOrder(wallLayout) : ['systems', 'quotas', 'sessions'];
+    watch.dataset.layout = wallLayout.preset;
+    watch.dataset.scale = String(wallLayout.scale);
+    watch.dataset.visibleCount = String(vis.length);
+    watch.style.setProperty('--wall-cols', String(Math.max(1, vis.length)));
+    const statsEl = $('watchStats');
+    if (statsEl) statsEl.hidden = active() && !wallLayout.showStats;
+    const leadId = wallLayout.preset === 'standard' && vis.length === 3 ? vis[0] : '';
+    for (const id of ['systems', 'quotas', 'sessions']) {
+      const el = watch.querySelector('.wall-panel.' + id);
+      if (!el) continue;
+      el.hidden = !wallLayout.visible[id];
+      el.style.order = String(wallLayout.order.indexOf(id));
+      el.classList.toggle('wall-lead', id === leadId);
+    }
+    const layoutBtn = $('wallLayout');
+    if (layoutBtn) {
+      const pctLabel = wallLayout.scale === 1 ? '' : ` · ${Math.round(wallLayout.scale * 100)}%`;
+      layoutBtn.setAttribute('aria-label', `版面與字體${pctLabel}`);
+    }
+  }
+  const layoutDlg = document.createElement('dialog');
+  layoutDlg.id = 'wallLayoutDlg';
+  layoutDlg.setAttribute('aria-labelledby', 'wallLayoutTitle');
+  layoutDlg.innerHTML = `
+    <header><h2 id="wallLayoutTitle">看板版面與遠距字體</h2><button type="button" class="wl-close" title="關閉" aria-label="關閉">${icon('close')}</button></header>
+    <div class="wl-body">
+      <div class="wl-sec">
+        <div class="wl-label">遠距字體倍率</div>
+        <div class="wl-seg" data-wl-group="scale">
+          <button type="button" data-scale="1">100% 標準</button>
+          <button type="button" data-scale="1.25">125% 副螢幕</button>
+          <button type="button" data-scale="1.5">150% 遠距電視</button>
+        </div>
+      </div>
+      <div class="wl-sec">
+        <div class="wl-label">欄位配置</div>
+        <div class="wl-seg" data-wl-group="preset">
+          <button type="button" data-preset="standard">標準主副欄</button>
+          <button type="button" data-preset="columns">等寬並列</button>
+          <button type="button" data-preset="stack">上下堆疊</button>
+        </div>
+      </div>
+      <div class="wl-sec">
+        <div class="wl-label">區塊顯隱與順序</div>
+        <label class="wl-row wl-stats-toggle"><input type="checkbox" id="wlShowStats"><span>顯示頂部全站摘要列</span></label>
+        <div id="wlPanelList" class="wl-panels"></div>
+      </div>
+      <div class="wl-sec">
+        <div class="wl-label">匯出／匯入版面設定（JSON）</div>
+        <div class="wl-io-acts">
+          <button type="button" data-wl-act="export">複製設定 JSON</button>
+          <button type="button" data-wl-act="toggle-import">匯入設定…</button>
+          <button type="button" data-wl-act="reset">重設預設</button>
+        </div>
+        <div id="wlImportBox" class="wl-import" hidden>
+          <textarea id="wlImportText" rows="4" placeholder="貼上先前匯出的版面 JSON…"></textarea>
+          <button type="button" data-wl-act="apply-import">套用匯入</button>
+        </div>
+      </div>
+      <p id="wlMsg" class="wl-msg" role="status"></p>
+    </div>`;
+  document.body.append(layoutDlg);
+  function paintLayoutDlg(note = '') {
+    layoutDlg.querySelectorAll('[data-scale]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.scale) === wallLayout.scale)));
+    layoutDlg.querySelectorAll('[data-preset]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.preset === wallLayout.preset)));
+    const cb = layoutDlg.querySelector('#wlShowStats');
+    if (cb) cb.checked = !!wallLayout.showStats;
+    const labels = WL ? WL.PANEL_LABELS : { systems: 'API 健康度', quotas: '訂閱額度', sessions: 'AI 工作階段' };
+    const box = layoutDlg.querySelector('#wlPanelList');
+    box.innerHTML = wallLayout.order.map((id, i) => `
+      <div class="wl-row" data-panel="${id}">
+        <label><input type="checkbox" data-wl-vis="${id}" ${wallLayout.visible[id] ? 'checked' : ''}><span>${esc(labels[id] || id)}</span></label>
+        <span class="wl-order-acts">
+          <button type="button" data-wl-move="${id}" data-dir="-1" ${i === 0 ? 'disabled' : ''} title="往上移" aria-label="將 ${esc(labels[id])} 往上移">↑</button>
+          <button type="button" data-wl-move="${id}" data-dir="1" ${i === wallLayout.order.length - 1 ? 'disabled' : ''} title="往下移" aria-label="將 ${esc(labels[id])} 往下移">↓</button>
+        </span>
+      </div>`).join('');
+    const msgEl = layoutDlg.querySelector('#wlMsg');
+    if (msgEl && note !== null) msgEl.textContent = note;
+  }
+  function openWallLayout() {
+    paintLayoutDlg('');
+    layoutDlg.querySelector('#wlImportBox').hidden = true;
+    if (!layoutDlg.open) layoutDlg.showModal();
+  }
+  layoutDlg.addEventListener('click', async e => {
+    if (e.target === layoutDlg || e.target.closest('.wl-close')) { layoutDlg.close(); return; }
+    const sc = e.target.closest('[data-scale]');
+    if (sc) { saveWallLayout({ ...wallLayout, scale: Number(sc.dataset.scale) }); paintLayoutDlg(`已切換為 ${Math.round(wallLayout.scale * 100)}% 字體`); return; }
+    const pr = e.target.closest('[data-preset]');
+    if (pr) { saveWallLayout({ ...wallLayout, preset: pr.dataset.preset }); paintLayoutDlg('已套用欄位配置'); return; }
+    const mv = e.target.closest('[data-wl-move]');
+    if (mv && WL) { saveWallLayout(WL.move(wallLayout, mv.dataset.wlMove, Number(mv.dataset.dir))); paintLayoutDlg('已調整區塊順序'); return; }
+    const act = e.target.closest('[data-wl-act]')?.dataset.wlAct;
+    if (act === 'reset' && WL) { saveWallLayout(WL.DEFAULTS); paintLayoutDlg('已重設為預設看板版面'); return; }
+    if (act === 'export' && WL) {
+      const json = WL.exportJSON(wallLayout);
+      try { await navigator.clipboard.writeText(json); paintLayoutDlg('已複製版面設定 JSON 到剪貼簿'); }
+      catch {
+        const box = layoutDlg.querySelector('#wlImportBox'), ta = layoutDlg.querySelector('#wlImportText');
+        box.hidden = false; ta.value = json; ta.select(); paintLayoutDlg('請從下方文字框複製設定 JSON');
+      }
+      return;
+    }
+    if (act === 'toggle-import') {
+      const box = layoutDlg.querySelector('#wlImportBox');
+      box.hidden = !box.hidden;
+      if (!box.hidden) layoutDlg.querySelector('#wlImportText').focus();
+      return;
+    }
+    if (act === 'apply-import' && WL) {
+      const res = WL.importJSON(layoutDlg.querySelector('#wlImportText').value);
+      if (!res.ok) { paintLayoutDlg(res.error); return; }
+      saveWallLayout(res.layout);
+      layoutDlg.querySelector('#wlImportBox').hidden = true;
+      paintLayoutDlg('已匯入並套用看板版面');
+    }
+  });
+  layoutDlg.addEventListener('change', e => {
+    if (e.target.id === 'wlShowStats') { saveWallLayout({ ...wallLayout, showStats: e.target.checked }); paintLayoutDlg(''); return; }
+    const id = e.target.dataset?.wlVis;
+    if (id && WL) {
+      const res = WL.togglePanel(wallLayout, id, e.target.checked);
+      if (res.blocked) { e.target.checked = true; paintLayoutDlg('至少需保留一個主要監控區塊'); return; }
+      saveWallLayout(res.layout); paintLayoutDlg('');
+    }
+  });
+  $('wallLayout')?.addEventListener('click', openWallLayout);
+  window.__wallLayout = {
+    get: () => wallLayout,
+    set: next => { saveWallLayout(next); return wallLayout; },
+    open: openWallLayout,
+    reset: () => { if (WL) saveWallLayout(WL.DEFAULTS); return wallLayout; }
+  };
 
   function body() {
     const { offline, pending, best } = data;
@@ -358,9 +513,11 @@
     else url.searchParams.delete('board');
     history.replaceState(null, '', url);
     document.body.classList.toggle('wall-mode', on);
+    applyWallLayout();
     if (!on) {
       requested = false; syncWake();
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      if (layoutDlg.open) layoutDlg.close();
     }
     window.dispatchEvent(new Event('wall-change'));
     nextCycle = Date.now() + 15000;
@@ -391,6 +548,7 @@
   setInterval(tick, 1000);
   setInterval(() => { if (!document.hidden && !active()) redraw(); }, 15000);
   fullscreenLabel();
+  applyWallLayout();
   nextCycle = Date.now() + 15000;
   tick();
   redraw();

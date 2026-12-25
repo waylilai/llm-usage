@@ -140,6 +140,129 @@
       }
     };
   }
+  // ---------- 自我健康與省電儀表板（#37） ----------
+  const healthDlg = document.createElement('dialog');
+  healthDlg.id = 'selfHealthDlg';
+  healthDlg.setAttribute('aria-labelledby', 'selfHealthTitle');
+  healthDlg.innerHTML = `
+    <header><h2 id="selfHealthTitle">自我健康與省電儀表板</h2><button type="button" class="sh-close" title="關閉" aria-label="關閉">✕</button></header>
+    <div class="sh-body" id="selfHealthBody"><p class="sh-empty">正在讀取資源狀態…</p></div>
+    <footer class="sh-foot">
+      <button type="button" data-sh-act="cleanup">🧹 釋放記憶體與快取</button>
+      <button type="button" data-sh-act="eco">🌿 省電模式</button>
+      <button type="button" data-sh-act="reload">↻ 重新量測</button>
+      <span id="shMsg" class="sh-msg" role="status"></span>
+    </footer>`;
+  document.body.append(healthDlg);
+  let lastHealth = null;
+  const fmtUptime = sec => {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+    if (d > 0) return `${d} 天 ${h} 小時`;
+    if (h > 0) return `${h} 小時 ${m} 分`;
+    return `${m} 分 ${s % 60} 秒`;
+  };
+  function paintHealth(d, note = '') {
+    lastHealth = d;
+    const body = healthDlg.querySelector('#selfHealthBody');
+    const ecoBtn = healthDlg.querySelector('[data-sh-act=eco]');
+    const cleanBtn = healthDlg.querySelector('[data-sh-act=cleanup]');
+    const msgEl = healthDlg.querySelector('#shMsg');
+    if (msgEl && note !== null) msgEl.textContent = note;
+    if (!d) {
+      body.innerHTML = '<p class="sh-empty">示範模式或未連線桌面程式，僅能顯示瀏覽器端資訊。請從桌面程式開啟即時儀表板。</p>';
+      if (ecoBtn) ecoBtn.disabled = true;
+      if (cleanBtn) cleanBtn.disabled = true;
+      return;
+    }
+    const isDemo = C.getMode() !== 'server';
+    if (ecoBtn) {
+      ecoBtn.disabled = isDemo;
+      ecoBtn.setAttribute('aria-pressed', String(!!d.ecoMode));
+      ecoBtn.textContent = d.ecoMode ? '🌿 關閉省電模式' : '🌿 啟用省電模式';
+    }
+    if (cleanBtn) cleanBtn.disabled = isDemo;
+    const badgeText = { ok: '運作良好', warn: '資源略高', high: '建議釋放' }[d.health] || '正常';
+    const sceneState = noMotion ? '3D 已關閉（省電）' : window.__islandDebug ? '3D 執行中' : '待機';
+    const procs = (d.processes || []).map(p =>
+      `<div class="sh-proc"><span>${esc(p.type)}${p.name && p.name !== p.type ? ' · ' + esc(p.name) : ''}</span><b>${p.mb} MB</b><em>${p.cpu}% CPU</em></div>`
+    ).join('') || '<div class="sh-proc"><span>暫無行程明細</span></div>';
+    body.innerHTML = `
+      <div class="sh-top">
+        <span class="sh-badge ${esc(d.health)}">${badgeText}</span>
+        <span>已連續運行 ${esc(fmtUptime(d.uptimeSec))}</span>
+        ${d.ecoMode ? '<span class="sh-eco-tag">省電模式中</span>' : ''}
+      </div>
+      <div class="sh-kpis">
+        <div class="sh-kpi"><small>總記憶體 / CPU</small><b>${d.totalMB} MB</b><span>CPU ${d.cpuPct}%</span></div>
+        <div class="sh-kpi"><small>即時連線 / 隱藏抓取頁</small><b>${d.sseClients} / ${d.workers}</b><span>登入視窗 ${d.loginWindows}</span></div>
+        <div class="sh-kpi"><small>靜態快取 / 本機資料</small><b>${d.staticCache?.kb ?? 0} KB</b><span>資料檔 ${d.dataCache?.kb ?? 0} KB（${d.dataCache?.files ?? 0} 檔）</span></div>
+        <div class="sh-kpi"><small>最近抓取耗時 / 3D</small><b>${d.lastRefreshMs ? d.lastRefreshMs + ' ms' : '—'}</b><span>${esc(sceneState)}</span></div>
+      </div>
+      <div class="sh-sec"><h3>各行程資源分布</h3><div class="sh-procs">${procs}</div></div>
+      <ul class="sh-hints">${(d.hints || []).map(h => `<li>${esc(h)}</li>`).join('')}</ul>`;
+  }
+  async function loadHealth(note = '') {
+    if (C.getMode() !== 'server') {
+      paintHealth({
+        uptimeSec: Math.round(performance.now() / 1000), ecoMode: noMotion, health: 'ok',
+        totalMB: Math.round((performance.memory?.usedJSHeapSize || 0) / 1048576), cpuPct: 0,
+        processes: [{ type: 'Browser Tab', name: 'Demo', mb: Math.round((performance.memory?.usedJSHeapSize || 0) / 1048576), cpu: 0 }],
+        workers: 0, loginWindows: 0, sseClients: 0, staticCache: { files: 0, kb: 0 }, dataCache: { files: 0, kb: 0 },
+        lastRefreshMs: 0, hints: ['目前為示範模式，請從桌面程式開啟即時儀表板查看 Electron 行程與啟用省電模式']
+      }, note);
+      return;
+    }
+    try {
+      const d = await C.fetchJSON('/api/self-health');
+      paintHealth(d, note);
+    } catch {
+      paintHealth(null, '無法讀取自我健康狀態，請確認桌面程式正在執行');
+    }
+  }
+  function openHealthDialog() {
+    if (preferences) preferences.open = false;
+    if (!healthDlg.open) healthDlg.showModal();
+    loadHealth('');
+  }
+  async function toggleEcoMode(target) {
+    if (C.getMode() !== 'server') {
+      noMotion = typeof target === 'boolean' ? target : !noMotion;
+      modes();
+      return noMotion;
+    }
+    const next = typeof target === 'boolean' ? target : !(lastHealth && lastHealth.ecoMode);
+    const r = await C.fetchJSON('/api/self-health', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-widget-action': 'self-health' },
+      body: JSON.stringify({ action: 'eco', on: next })
+    });
+    if (r.ecoMode && !noMotion) { noMotion = true; modes(); }
+    if (r.snapshot) paintHealth(r.snapshot, r.ecoMode ? '已啟用省電模式並暫停 3D 動畫' : '已關閉省電模式（可依需要恢復動畫）');
+    return !!r.ecoMode;
+  }
+  if (typeof healthDlg.addEventListener === 'function') healthDlg.addEventListener('click', async e => {
+    if (e.target === healthDlg || e.target.closest('.sh-close')) { healthDlg.close(); return; }
+    const act = e.target.closest('[data-sh-act]')?.dataset.shAct;
+    if (!act) return;
+    if (act === 'reload') { loadHealth('已更新量測'); return; }
+    if (act === 'cleanup') {
+      try {
+        const r = await C.fetchJSON('/api/self-health', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'x-widget-action': 'self-health' },
+          body: JSON.stringify({ action: 'cleanup' })
+        });
+        paintHealth(r.snapshot, `已清理 ${r.freedWorkers} 個背景頁與 ${r.clearedCacheFiles} 筆快取`);
+      } catch { paintHealth(lastHealth, '釋放失敗，請確認桌面程式正在執行'); }
+      return;
+    }
+    if (act === 'eco') {
+      try { await toggleEcoMode(); }
+      catch { paintHealth(lastHealth, '切換省電模式失敗'); }
+    }
+  });
+  const prefHealthBtn = document.getElementById('prefHealth');
+  if (prefHealthBtn && typeof prefHealthBtn.addEventListener === 'function') prefHealthBtn.addEventListener('click', openHealthDialog);
+  window.__selfHealth = { open: openHealthDialog, toggleEco: toggleEcoMode, refresh: loadHealth };
   function selected(name, bad, favorite, system){if(system !== undefined && currentProfile?.system && String(system).toLowerCase() !== currentProfile.system.toLowerCase()) return false;const q=document.getElementById('dashboardSearch').value.trim().toLowerCase(),f=document.getElementById('dashboardFilter').value;return String(name || '').toLowerCase().includes(q)&&(f!=='bad'||bad)&&(f!=='favorite'||favorite);}
   function render(){
     connection();
@@ -156,7 +279,8 @@
     if(!simpleMode)return;
     const rows=usage.filter(p=>selected(p.name,needsAttention(p),p.favorite)).flatMap(p=>(p.windows?.length?p.windows:[{}]).map(w=>`<tr><td>${esc(p.name)}</td><td>${esc(w.label||'—')}</td><td class="num">${p.ok&&!stale(p)?Math.round(C.leftOf(w))+'%':'資料不可用／過期'}</td><td>${esc(w.resetAt?new Date(w.resetAt).toLocaleString():'未知')}</td><td><span class="st-chip ${p.error||stale(p)?'bad':C.leftOf(w)<=C.cfg.dangerAt?'bad':C.leftOf(w)<=C.cfg.warnAt?'warn':'ok'}">${esc(p.error || (stale(p) ? '資料過期' : C.leftOf(w) <= C.cfg.warnAt ? '額度偏低' : '正常'))}</span></td></tr>`));
     const mr=matching.map(m=>{const cur=level(m),hr=m.hourLevel||m.level;return `<tr><td>${esc(m.system)} / ${esc(m.name)}</td><td><span class="st-chip ${cur==='red'?'bad':['yellow','recovering'].includes(cur)?'warn':cur==='green'?'ok':'mute'}">${esc(levelText[cur]||levelText.unknown)}</span></td><td><span class="st-chip ${hr==='red'?'bad':hr==='yellow'?'warn':hr==='green'?'ok':'mute'}">${esc(levelText[hr]||levelText.unknown)}</span></td><td class="num">${m.checks ?? 0} 次</td><td class="num">${m.uptime == null?'—':m.uptime+'%'}</td><td class="num">${m.p95Ms == null?'—':m.p95Ms+' ms'}</td></tr>`;});
-    simple.innerHTML='<h2>訂閱額度</h2><div class="table-scroll"><table><thead><tr><th>帳號</th><th>額度</th><th class="num">剩餘</th><th>重置時間</th><th>狀態</th></tr></thead><tbody>'+(rows.join('')||'<tr><td colspan="5">沒有符合的帳號</td></tr>')+'</tbody></table></div><h2>API 監控</h2><div class="table-scroll"><table><thead><tr><th>系統／API</th><th>目前狀態</th><th>一小時健康度</th><th class="num">樣本數</th><th class="num">檢查成功率</th><th class="num">P95</th></tr></thead><tbody>'+(mr.join('')||'<tr><td colspan="6">沒有符合的監控</td></tr>')+'</tbody></table></div>';
+    const nextSimpleHtml = '<h2>訂閱額度</h2><div class="table-scroll"><table><thead><tr><th>帳號</th><th>額度</th><th class="num">剩餘</th><th>重置時間</th><th>狀態</th></tr></thead><tbody>'+(rows.join('')||'<tr><td colspan="5">沒有符合的帳號</td></tr>')+'</tbody></table></div><h2>API 監控</h2><div class="table-scroll"><table><thead><tr><th>系統／API</th><th>目前狀態</th><th>一小時健康度</th><th class="num">樣本數</th><th class="num">檢查成功率</th><th class="num">P95</th></tr></thead><tbody>'+(mr.join('')||'<tr><td colspan="6">沒有符合的監控</td></tr>')+'</tbody></table></div>';
+    if (simple._lastHtml !== nextSimpleHtml) { simple._lastHtml = nextSimpleHtml; simple.innerHTML = nextSimpleHtml; }
   }
   tools.oninput=()=>{if(activeScene === 'manual' && sceneReady) rememberManual();render();};
   window.addEventListener('wall-change',()=>{modes();render();});

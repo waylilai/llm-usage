@@ -49,6 +49,8 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
   let history = {};        // key -> { id, name, label, s: [[t, used], ...] }
   let events = [];         // 新的在後面
   let histDirty = false;
+  let histRev = 0;         // 歷史資料異動版本，供 historyFor / burnHeatmap 快取命中
+  const histCache = new Map();
   const sampled = new Map();
   const state = {};        // key -> { left, predictedFor }
   let lastDailyDay = '';
@@ -79,6 +81,8 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
     events = events.filter(e => e && typeof e === 'object').map(e => ({ ...e, id: e.id || require('crypto').randomUUID() }));
     lastDailyDay = readJSON('daily-state.json', {}).day || '';
     trim();
+    histRev++;
+    histCache.clear();
   }
 
   function cleanPrices(v) {
@@ -183,10 +187,13 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
     }
     const cut = t - KEEP_EVENTS;
     events = events.filter(e => e && e.t >= cut).slice(-MAX_EVENTS);
+    histRev++;
+    histCache.clear();
   }
 
   function record(results) {
     const t = now();
+    let changed = false;
     for (const p of results || []) {
       if (!p || !p.ok) continue;
       for (const w of p.windows || []) {
@@ -199,10 +206,11 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
         const last = h.s[h.s.length - 1];
         const used = Math.round(w.used * 10) / 10;
         if (!last || t - last[0] >= SAMPLE_EVERY || Math.abs(used - last[1]) >= 1) {
-          h.s.push([t, used]); histDirty = true;
+          h.s.push([t, used]); histDirty = true; changed = true;
         }
       }
     }
+    if (changed) { histRev++; histCache.clear(); }
   }
 
   // 事件紀錄：通知很少、遺失代價比寫檔高，維持即時寫入（曾試過延後合併，會讓「剛送出的提醒」在 1 秒內關閉時遺失）
@@ -217,9 +225,13 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
     histDirty = false;
   }
 
-  // 給網頁畫圖用：指定範圍、每條線最多 points 個點
+  // 給網頁畫圖用：指定範圍、每條線最多 points 個點（依 histRev 與每分鐘時間桶快取，避免每 30 秒重掃 35 天歷史）
   function historyFor(rangeMs = 7 * DAY, points = 240) {
-    const since = now() - rangeMs;
+    const t = now(), bucket = Math.floor(t / MIN);
+    const cacheKey = `h:${histRev}:${rangeMs}:${points}:${bucket}`;
+    const hit = histCache.get(cacheKey);
+    if (hit) return hit;
+    const since = t - rangeMs;
     const out = [];
     for (const [k, h] of Object.entries(history)) {
       let s = h.s.filter(p => p[0] >= since);
@@ -232,7 +244,69 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
       }
       if (s.length) out.push({ key: k, id: h.id, name: h.name, label: h.label, points: s });
     }
+    if (histCache.size > 32) histCache.clear();
+    histCache.set(cacheKey, out);
     return out;
+  }
+
+  // ---------- 24h × 7 天消耗熱力圖與多帳號重置行事曆 ----------
+  function burnHeatmap(rangeMs = 7 * DAY) {
+    const t = now(), bucket = Math.floor(t / (5 * MIN));
+    const cacheKey = `hm:${histRev}:${rangeMs}:${bucket}`;
+    const hit = histCache.get(cacheKey);
+    if (hit) return hit;
+    const since = t - rangeMs;
+    const grid = Array.from({ length: 7 }, () => Array(24).fill(0));
+    const daySet = new Set();
+    for (const h of Object.values(history)) {
+      const s = (h.s || []).filter(p => p[0] >= since);
+      for (let i = 0; i < s.length; i++) {
+        const d1 = new Date(s[i][0]);
+        daySet.add(`${d1.getFullYear()}-${d1.getMonth() + 1}-${d1.getDate()}`);
+        if (i === 0) continue;
+        const dt = s[i][0] - s[i - 1][0];
+        const delta = s[i][1] - s[i - 1][1];
+        if (dt <= 0 || dt > 2 * HOUR || delta <= 0) continue;
+        const dow = (d1.getDay() + 6) % 7; // 0=週一 … 6=週日
+        grid[dow][d1.getHours()] += delta;
+      }
+    }
+    const hourly = Array(24).fill(0);
+    let max = 0, totalBurn = 0, peak = null;
+    for (let d = 0; d < 7; d++) {
+      for (let hr = 0; hr < 24; hr++) {
+        const v = Math.round(grid[d][hr] * 10) / 10;
+        grid[d][hr] = v;
+        hourly[hr] = Math.round((hourly[hr] + v) * 10) / 10;
+        totalBurn += v;
+        if (v > max) { max = v; peak = { dow: d, hour: hr, burn: v }; }
+      }
+    }
+    const res = { days: grid, hourly, max, totalBurn: Math.round(totalBurn * 10) / 10, peak, sampleDays: daySet.size };
+    if (histCache.size > 32) histCache.clear();
+    histCache.set(cacheKey, res);
+    return res;
+  }
+
+  function resetSchedule(results = lastResults) {
+    const t = now(), out = [];
+    for (const p of results || []) {
+      if (!p || !p.ok) continue;
+      for (const w of p.windows || []) {
+        const raw = w.resetAt;
+        const resetAt = typeof raw === 'number' ? raw : Date.parse(String(raw || ''));
+        if (!Number.isFinite(resetAt) || resetAt <= t) continue;
+        const used = Math.max(0, Math.min(100, Number(w.used) || 0));
+        const left = Math.round((100 - used) * 10) / 10;
+        out.push({
+          id: p.id, name: p.name,
+          label: String(w.label || '').replace(/（.*?）/g, '').trim() || '額度',
+          left, used: Math.round(used * 10) / 10,
+          resetAt, inMin: Math.max(1, Math.round((resetAt - t) / MIN))
+        });
+      }
+    }
+    return out.sort((a, b) => a.resetAt - b.resetAt);
   }
 
   // ---------- 預測 ----------
@@ -627,7 +701,7 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
   return {
     load, flush, tick, onUsage, onApiNotify, alert, checkCost, agentWaiting, checkLongWaiting, agentStuck,
     publicSettings, saveSettings, prepareSettings: input => saveSettings(input, false), settings: () => settings,
-    predictions: () => predict(lastResults), historyFor, listEvents, eventsCsv,
+    predictions: () => predict(lastResults), historyFor, burnHeatmap, resetSchedule, listEvents, eventsCsv,
     overall, testTeams, inQuiet,
     acknowledge: id => { const e = events.find(x => x.id === id); if (e) { e.acknowledged = true; saveEvents(); } return !!e; },
     _teamsPayload: teamsPayload, _webhookPayload: webhookPayload, _detectWebhookKind: detectWebhookKind, _keyOf: keyOf

@@ -26,6 +26,9 @@
   function collectItems() {
     const out = [];
     out.push({ group: '快速操作', icon: '▣', title: '開啟全站常駐看板', kw: 'wall monitor 常駐 看板 全螢幕', run: () => document.getElementById('wallMode')?.click() });
+    out.push({ group: '快速操作', icon: '📐', title: '看板版面與遠距字體設定', sub: '調整區塊顯隱、欄位順序與 100%/125%/150% 字體', kw: 'wall layout font scale 看板 版面 遠距 字體 排序', run: () => { if (!document.body.classList.contains('wall-mode')) document.getElementById('wallMode')?.click(); window.__wallLayout?.open?.(); } });
+    out.push({ group: '快速操作', icon: '🩺', title: '開啟自我健康與省電儀表板', sub: '檢視記憶體／CPU／快取、一鍵釋放記憶體與省電模式', kw: 'health memory ram cpu eco 自我健康 記憶體 省電 釋放', run: () => window.__selfHealth?.open?.() });
+    out.push({ group: '快速操作', icon: '🌿', title: '切換省電模式', sub: '降頻自動輪詢並暫停 3D 動畫', kw: 'eco power save 省電 降頻', run: () => window.__selfHealth?.toggleEco?.() });
     // 1. 常用快捷動作
     out.push(
       { group: '快速操作', icon: '🗳️', title: '開啟待決策匣', sub: '快捷鍵 I', kw: 'inbox decision 決策 核准 批准 待決策 卡住', run: () => window.__inbox?.open('todo') },

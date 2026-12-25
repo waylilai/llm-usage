@@ -14,6 +14,7 @@
   const strip = s => String(s).replace(/（.*?）/g, '').trim();
 
   const RANGES = [[1, '24 小時'], [7, '7 天'], [30, '30 天']];
+  const DOW = ['週一', '週二', '週三', '週四', '週五', '週六', '週日'];
   let days = 7;
   try { const v = Number(localStorage.getItem('llm-insight-days')); if (RANGES.some(r => r[0] === v)) days = v; } catch { /* 忽略 */ }
 
@@ -26,11 +27,26 @@
     </div>
     <div class="ins-charts" id="insCharts"></div>
     <div class="ins-head">
+      <h2>額度重置行事曆</h2>
+      <span class="ins-sub" id="insResetMeta"></span>
+    </div>
+    <div class="ins-calendar" id="insCalendar"></div>
+    <div class="ins-head">
+      <h2>時段消耗熱力圖</h2>
+      <span class="ins-sub" id="insHeatMeta"></span>
+    </div>
+    <div class="ins-heatmap" id="insHeatmap"></div>
+    <div class="ins-head">
       <h2>事件紀錄</h2>
       <a class="ins-csv" href="/api/events.csv" download>匯出 CSV</a>
     </div>
     <div class="ins-events" id="insEvents"></div>`;
   const chartsEl = root.querySelector('#insCharts'), eventsEl = root.querySelector('#insEvents');
+  const calEl = root.querySelector('#insCalendar'), calMeta = root.querySelector('#insResetMeta');
+  const heatEl = root.querySelector('#insHeatmap'), heatMeta = root.querySelector('#insHeatMeta');
+  const htmlCache = new WeakMap();
+  const paintIf = (el, html) => { if (el && htmlCache.get(el) !== html) { htmlCache.set(el, html); el.innerHTML = html; } };
+  const textIf = (el, txt) => { if (el && el.textContent !== txt) el.textContent = txt; };
   const markRange = () => root.querySelectorAll('[data-days]').forEach(b => b.classList.toggle('on', Number(b.dataset.days) === days));
   markRange();
 
@@ -74,17 +90,108 @@
     </article>`;
   }
 
+  function resetsFromUsage(list, nowMs = Date.now()) {
+    const out = [];
+    for (const p of list || []) {
+      if (!p || !p.ok) continue;
+      for (const w of p.windows || []) {
+        const ts = typeof w.resetAt === 'number' ? w.resetAt : Date.parse(String(w.resetAt || ''));
+        if (!Number.isFinite(ts) || ts <= nowMs) continue;
+        const left = Math.max(0, Math.min(100, Math.round((100 - (Number(w.used) || 0)) * 10) / 10));
+        out.push({ id: p.id, name: p.name, label: strip(w.label) || '額度', left, resetAt: ts, inMin: Math.max(1, Math.round((ts - nowMs) / 60000)) });
+      }
+    }
+    return out.sort((a, b) => a.resetAt - b.resetAt);
+  }
+
+  function renderCalendar(resets, thresholds = [20, 5]) {
+    const nowMs = Date.now();
+    const list = (Array.isArray(resets) && resets.length ? resets : resetsFromUsage(window.__usageData, nowMs))
+      .filter(r => r && r.resetAt > nowMs);
+    if (!list.length) {
+      textIf(calMeta, '');
+      paintIf(calEl, '<p class="ins-empty">目前沒有已知的未來重置時間。</p>');
+      return;
+    }
+    const lo = thresholds[thresholds.length - 1] ?? 5, hi = thresholds[0] ?? 20;
+    const soon = list[0];
+    const fmtAt = ts => {
+      const d = new Date(ts), cur = new Date(nowMs);
+      return d.toDateString() === cur.toDateString() ? hm(ts) : `${md(ts)} ${hm(ts)}`;
+    };
+    const buckets = [
+      ['接下來 6 小時', list.filter(r => r.resetAt - nowMs <= 6 * 3600e3)],
+      ['24 小時內', list.filter(r => r.resetAt - nowMs > 6 * 3600e3 && r.resetAt - nowMs <= 24 * 3600e3)],
+      ['本週與更晚', list.filter(r => r.resetAt - nowMs > 24 * 3600e3)]
+    ].filter(([, arr]) => arr.length);
+    textIf(calMeta, `最近重置：${soon.name}（${fmtAt(soon.resetAt)}）· 共 ${list.length} 個週期`);
+    const C = window.UsageCommon;
+    // 以「結構簽章」（不含每秒變動的倒數字串）比對，避免每秒倒數觸發重建 DOM
+    const calSig = buckets.map(([title, arr]) => title + ':' + arr.map(r => `${r.id}|${r.label}|${r.resetAt}|${Math.round(r.left)}`).join(',')).join(';');
+    if (calEl.dataset.sig === calSig) return;
+    calEl.dataset.sig = calSig;
+    paintIf(calEl, buckets.map(([title, arr]) => `
+      <div class="ins-cal-group">
+        <div class="ins-cal-title">${esc(title)}</div>
+        <div class="ins-cal-list">${arr.map(r => {
+          const tone = r.left <= lo ? 'bad' : r.left <= hi ? 'warn' : 'ok';
+          const cd = C ? C.countdown(r.resetAt) : fmtAt(r.resetAt);
+          return `<div class="ins-cal-item">
+            <span class="ins-cal-time">${esc(fmtAt(r.resetAt))}</span>
+            <span class="ins-cal-name"><b>${esc(r.name)}</b><small>${esc(r.label)}</small></span>
+            <span class="ins-cal-cd" data-reset="${r.resetAt}">${esc(cd)}</span>
+            <em class="${tone}">剩 ${Math.round(r.left)}%</em>
+          </div>`;
+        }).join('')}</div>
+      </div>`).join(''));
+  }
+
+  function renderHeatmap(map) {
+    if (!map || !Array.isArray(map.days) || !map.days.length || !(map.totalBurn > 0)) {
+      textIf(heatMeta, '');
+      paintIf(heatEl, '<p class="ins-empty">累積足夠的用量變化紀錄後，這裡會顯示 24 小時 × 7 天各時段消耗強度，方便避開尖峰時段。</p>');
+      return;
+    }
+    const max = Math.max(0.1, map.max || 0);
+    const lv = v => v <= 0 ? 0 : Math.min(4, Math.ceil((v / max) * 4));
+    const pk = map.peak;
+    textIf(heatMeta, pk
+      ? `高消耗熱點：${DOW[pk.dow]} ${pad(pk.hour)}:00（約 ${pk.burn}%）· 統計 ${map.sampleDays || 1} 天`
+      : `統計 ${map.sampleDays || 1} 天`);
+    const hours = Array.from({ length: 24 }, (_, h) => h);
+    paintIf(heatEl, `
+      <div class="ins-hm-card">
+        <div class="ins-hm-grid" role="img" aria-label="24 小時乘 7 天額度消耗熱力圖">
+          <div class="ins-hm-corner"></div>
+          ${hours.map(h => `<span class="ins-hm-hr">${h % 3 === 0 ? pad(h) : ''}</span>`).join('')}
+          ${map.days.map((row, d) => `<span class="ins-hm-dow">${DOW[d]}</span>` +
+            row.map((v, h) => `<i class="lv-${lv(v)}" title="${DOW[d]} ${pad(h)}:00–${pad((h + 1) % 24)}:00 · 累計消耗約 ${v}%"></i>`).join('')
+          ).join('')}
+        </div>
+        <div class="ins-hm-legend">
+          <span>低消耗</span>
+          <i class="lv-0"></i><i class="lv-1"></i><i class="lv-2"></i><i class="lv-3"></i><i class="lv-4"></i>
+          <span>高消耗（尖峰約 ${map.max}%）</span>
+        </div>
+      </div>`);
+  }
+
+  let lastThresholds = [20, 5];
   function render(d) {
     const until = Date.now(), since = until - days * 86400e3;
+    const ths = d.thresholds || [20, 5];
+    lastThresholds = ths;
     const list = (d.history || []).filter(h => h.points.length);
-    chartsEl.innerHTML = list.length
-      ? list.map(h => chart(h, (d.predictions || []).find(p => p.id === h.id && strip(p.label) === strip(h.label)), d.thresholds || [20, 5], since, until)).join('')
-        + `<p class="ins-note">虛線是告警門檻（剩 ${(d.thresholds || []).join('%、')}%）${d.quietNow ? '。現在是安靜時段，不會彈通知' : ''}。門檻、安靜時段與 Teams 通知請在桌面小工具的「通知」設定。</p>`
-      : '<p class="ins-empty">還沒有歷史資料。桌面版每分鐘讀一次用量，開著幾分鐘後這裡就會出現走勢圖。</p>';
+    paintIf(chartsEl, list.length
+      ? list.map(h => chart(h, (d.predictions || []).find(p => p.id === h.id && strip(p.label) === strip(h.label)), ths, since, until)).join('')
+        + `<p class="ins-note">虛線是告警門檻（剩 ${ths.join('%、')}%）${d.quietNow ? '。現在是安靜時段，不會彈通知' : ''}。門檻、安靜時段與 Teams 通知請在桌面小工具的「通知」設定。</p>`
+      : '<p class="ins-empty">還沒有歷史資料。桌面版每分鐘讀一次用量，開著幾分鐘後這裡就會出現走勢圖。</p>');
+    renderCalendar(d.resets, ths);
+    renderHeatmap(d.heatmap);
     const ev = d.events || [];
-    eventsEl.innerHTML = ev.length
+    paintIf(eventsEl, ev.length
       ? ev.map(e => `<div class="ins-ev ${esc(e.level)}"><time>${md(e.t)} ${hm(e.t)}</time><div><b>${esc(e.title)}</b>${e.muted ? '<i>已靜音，未通知</i>' : ''}<span>${esc(e.body)}</span></div></div>`).join('')
-      : '<p class="ins-empty">還沒有事件。額度跌破門檻、預測會提早用完、或 API 亮紅燈時會記在這裡。</p>';
+      : '<p class="ins-empty">還沒有事件。額度跌破門檻、預測會提早用完、或 API 亮紅燈時會記在這裡。</p>');
   }
 
   function publishPredictions(list) {
@@ -95,6 +202,8 @@
   async function load() {
     if (new URLSearchParams(location.search).has('demo') || location.protocol === 'file:') {
       chartsEl.innerHTML = '<p class="ins-empty">示範模式不讀取個人歷史資料。請從桌面程式開啟即時儀表板查看趨勢。</p>';
+      renderCalendar(null, lastThresholds);
+      renderHeatmap(null);
       eventsEl.innerHTML = ''; return;
     }
     const seq = ++reqSeq;
@@ -124,7 +233,8 @@
     markRange(); offline = false; load();
   });
 
-  window.__insights = { render };     // 方便測試與自訂
+  window.__insights = { render, renderCalendar, renderHeatmap };     // 方便測試與自訂
+  window.addEventListener('usage-data', () => { if (!document.body.classList.contains('wall-mode')) renderCalendar(null, lastThresholds); });
   window.addEventListener('wall-change', () => { if (!document.body.classList.contains('wall-mode')) load(); });
   load();
   setInterval(() => { if (!document.hidden) load(); }, 30e3);

@@ -52,20 +52,24 @@
   // 系統的整體燈號 = 裡面最嚴重的那一個
   const worst = list => list.reduce((w, m) => (ORDER[m.level] ?? 5) < (ORDER[w] ?? 5) ? m.level : w, 'paused');
 
+  let lastCountHtml = '', lastBoxHtml = '';
+  const paintCount = html => { if (lastCountHtml !== html) { lastCountHtml = html; $('#sideCount').innerHTML = html; } };
+  const paintBox = html => { if (lastBoxHtml !== html) { lastBoxHtml = html; box.innerHTML = html; } };
+
   function render() {
     if (document.body.classList.contains('wall-mode')) return;
     const n = (lv, list = data) => list.filter(m => m.level === lv).length;
-    $('#sideCount').innerHTML = data.length
+    paintCount(data.length
       ? `<span class="c g">${n('green')}</span><span class="c y">${n('yellow')}</span><span class="c r">${n('red')}</span>`
-      : '';
+      : '');
     if (all.length && !data.length) {
-      box.innerHTML = '<div class="api-empty">沒有符合的監控</div>';
+      paintBox('<div class="api-empty">沒有符合的監控</div>');
       return;
     }
     if (!data.length) {
-      box.innerHTML = `<div class="api-empty">${mode === 'server'
+      paintBox(`<div class="api-empty">${mode === 'server'
         ? '還沒有監控項目。<br>請從「偏好設定」開啟 API 監控設定。'
-        : '開著桌面程式時，從 127.0.0.1:3939 開啟就會顯示即時燈號。'}</div>`;
+        : '開著桌面程式時，從 127.0.0.1:3939 開啟就會顯示即時燈號。'}</div>`);
       return;
     }
     // 依系統別分組；有紅燈的系統排前面，組內也是紅燈優先
@@ -75,7 +79,7 @@
       return { name, list, level: worst(list) };
     }).sort((a, b) => (ORDER[a.level] ?? 5) - (ORDER[b.level] ?? 5));
 
-    box.innerHTML = '<div class="isle-grid">' + systems.map(s => {
+    paintBox('<div class="isle-grid">' + systems.map(s => {
       const cls = (LEVEL[s.level] || LEVEL.unknown).cls;
       const raw = all.filter(m => sysOf(m) === s.name);
       const shown = s.list, hidden = Math.max(0, raw.length - CAP);
@@ -102,8 +106,10 @@
         ${hidden > 0 ? `<div class="isle-more">+${hidden} 支未畫在島上，仍在監控</div>` : ''}
         <button class="api-goto" data-system="${C.esc(s.name)}" title="在 3D 監控島上看這個系統">定位場景 ↗</button>
       </article>`;
-    }).join('') + '</div>';
+    }).join('') + '</div>');
   }
+
+  window.addEventListener('wall-change', () => { if (!document.body.classList.contains('wall-mode')) render(); });
 
   // 定位到對應的 3D 場景，或單支 API 立即重測
   box.addEventListener('click', async e => {

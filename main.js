@@ -25,6 +25,8 @@ const { createLoginWindow, reconnectSession } = require('./login-window');
 const createMonitors = require('./monitors');
 const createInsights = require('./insights');
 const createNews = require('./news');
+const createSelfHealth = require('./self-health');
+const selfHealth = createSelfHealth();
 const Workspaces = require('./web/workspaces');
 const createDock = require('./widget-dock');
 // ---- 收合診斷紀錄：預設關閉。要查收合跑版時，用 set LLM_DOCK_TRACE=1 再啟動 ----
@@ -238,13 +240,25 @@ function publishWebConfig(cfg) {
     catch { configStreams.delete(res); }
   }
 }
+const streamLastFrame = new WeakMap(); // res -> Map(event -> dedupKey)
 function publishStream(event, payload) {
   if (!fullStreams.size) return;
-  let frame = '';
-  try { frame = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`; } catch { return; }
+  let frame = '', dedupKey = '';
+  try {
+    const json = JSON.stringify(payload);
+    frame = `event: ${event}\ndata: ${json}\n\n`;
+    // agents 夾帶 now 時間戳；去重比對忽略 now，避免內容沒變卻每 30 秒推送整包給所有分頁
+    dedupKey = event === 'agents' ? json.replace(/"now":\d+,?/, '') : json;
+  } catch { return; }
   for (const res of fullStreams) {
-    try { if (res.destroyed || res.writableEnded) fullStreams.delete(res); else res.write(frame); }
-    catch { fullStreams.delete(res); }
+    try {
+      if (res.destroyed || res.writableEnded) { fullStreams.delete(res); continue; }
+      let seen = streamLastFrame.get(res);
+      if (!seen) { seen = new Map(); streamLastFrame.set(res, seen); }
+      if (seen.get(event) === dedupKey) continue;
+      seen.set(event, dedupKey);
+      res.write(frame);
+    } catch { fullStreams.delete(res); }
   }
 }
 
@@ -525,6 +539,7 @@ async function runAccountRefresh(a, force = false, ep = epochOf(a.id)) {
   // 每次重開都是一個新的 100～200 MB 頁面，從頭載入整個網站；手動按「重新整理」不受限制
   const t = TYPES[a.type];
   if (!force && t && t.reload && Date.now() - (pageFetchAt.get(a.id) || 0) < PAGE_REFRESH_MIN_MS) return;
+  if (!force && t && t.reload && selfHealth.isEco() && Date.now() - (pageFetchAt.get(a.id) || 0) < PAGE_REFRESH_MIN_MS * 2) return;
   const result = await fetchAccount(a);
   if (!accounts.includes(a) || epochOf(a.id) !== ep) return;
   const old = lastResults.find(x => x.id === a.id);
@@ -543,6 +558,7 @@ let pendingForce = false;
 function refreshAll(force = true) {
   if (refreshing) { if (force) { refreshAgain = true; pendingForce = true; } return refreshing; }
   let runForce = !!force;
+  const startedAt = Date.now();
   refreshing = (async () => {
     do {
       refreshAgain = false;
@@ -554,7 +570,10 @@ function refreshAll(force = true) {
       runForce = pendingForce;
       pendingForce = false;
     } while (refreshAgain);
-  })().finally(() => { refreshing = null; pendingForce = false; });
+  })().finally(() => {
+    selfHealth.noteRefresh(Date.now() - startedAt);
+    refreshing = null; pendingForce = false;
+  });
   return refreshing;
 }
 
@@ -1566,6 +1585,9 @@ function sendStatic(req, res, file, entry) {
 
 function startServer() {
   const root = path.join(__dirname, 'web');
+  let hasLocalThree = null;
+  const checkLocalThree = () => hasLocalThree ??= fs.existsSync(path.join(root, 'vendor/three/build/three.module.js'));
+  const STATIC_STAT_TTL = 2000;
   const sendJSON = (res, data) => {
     res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(data));
@@ -1604,7 +1626,44 @@ function startServer() {
       if (!isLocalOrigin(req.headers.origin) || req.headers['x-widget-action'] !== 'workspace') { res.writeHead(403); return res.end(); }
       try { return sendJSON(res, await changeWorkspace('select', url.searchParams.get('id'))); } catch (e) { res.writeHead(400); return res.end(JSON.stringify({ error: e.message })); }
     }
-    if (url.pathname === '/api/status') return sendJSON(res, { serverTime: Date.now(), settings: insights.publicSettings(), storageIssues: storage.issues, encryptionAvailable: await encryptionAvailable() });
+    if (url.pathname === '/api/status') return sendJSON(res, { serverTime: Date.now(), ecoMode: selfHealth.isEco(), settings: insights.publicSettings(), storageIssues: storage.issues, encryptionAvailable: await encryptionAvailable() });
+    if (url.pathname === '/api/self-health') {
+      const snap = () => {
+        let appMetrics = null;
+        try { if (typeof app.getAppMetrics === 'function') appMetrics = app.getAppMetrics(); } catch { /* 忽略 */ }
+        const procMem = typeof process !== 'undefined' && typeof process.memoryUsage === 'function' ? process.memoryUsage() : null;
+        let dataDir = '';
+        try { dataDir = app.getPath('userData'); } catch { /* 忽略 */ }
+        return selfHealth.snapshot({
+          appMetrics, processMemory: procMem,
+          sseClients: configStreams.size, fullSseClients: fullStreams.size,
+          workers: Object.keys(workers).length, loginWindows: loginWins.size,
+          staticCache, dataDir
+        });
+      };
+      if (req.method === 'GET') return sendJSON(res, snap());
+      if (req.method !== 'POST' || !isLocalOrigin(req.headers.origin) || req.headers['x-widget-action'] !== 'self-health') { res.writeHead(403); return res.end(); }
+      let body; try { body = await readJsonBody(); } catch { res.writeHead(400); return res.end(); }
+      if (body?.action === 'cleanup') {
+        const workerIds = Object.keys(workers);
+        for (const id of workerIds) destroyWorker(id);
+        const clearedCacheFiles = staticCache.size;
+        staticCache.clear();
+        try { insights && insights.flush && insights.flush(); } catch { /* 忽略 */ }
+        try { tokenUsage && tokenUsage.flush && tokenUsage.flush(); } catch { /* 忽略 */ }
+        try { agentLog && agentLog.flush && agentLog.flush(); } catch { /* 忽略 */ }
+        try { if (typeof global !== 'undefined' && typeof global.gc === 'function') global.gc(); } catch { /* 忽略 */ }
+        selfHealth.noteCleanup({ freedWorkers: workerIds.length, clearedCacheFiles });
+        return sendJSON(res, { ok: true, freedWorkers: workerIds.length, clearedCacheFiles, snapshot: snap() });
+      }
+      if (body?.action === 'eco') {
+        const eco = selfHealth.setEco(!!body.on);
+        if (eco) { for (const id of Object.keys(workers)) destroyWorker(id); }
+        if (typeof scheduleRefresh === 'function') scheduleRefresh();
+        return sendJSON(res, { ok: true, ecoMode: eco, snapshot: snap() });
+      }
+      res.writeHead(400); return res.end(JSON.stringify({ ok: false, error: '不支援的操作' }));
+    }
     if (url.pathname === '/api/open' && req.method === 'POST') {
       const origin = req.headers.origin;
       if (!isLocalOrigin(origin) || req.headers['x-widget-action'] !== 'open') { res.writeHead(403); return res.end(); }
@@ -1766,6 +1825,8 @@ function startServer() {
       return sendJSON(res, {
         predictions: insights.predictions(),
         history: insights.historyFor(days * 24 * 3600e3),
+        heatmap: typeof insights.burnHeatmap === 'function' ? insights.burnHeatmap(Math.max(days, 7) * 24 * 3600e3) : null,
+        resets: typeof insights.resetSchedule === 'function' ? insights.resetSchedule() : [],
         events: insights.listEvents(40),
         thresholds: insights.publicSettings().thresholds,
         quietNow: insights.inQuiet()
@@ -1790,7 +1851,11 @@ function startServer() {
     if (rel === '/') rel = '/index.html';
     const file = path.normalize(path.join(root, rel));
     if (!file.startsWith(root + path.sep)) { res.writeHead(403); return res.end(); }
-    // 靜態檔：記憶體快取（檔案改了就重讀）＋ ETag（瀏覽器重驗證回 304）＋ brotli／gzip 壓縮（壓一次，之後重複使用）
+    // 靜態檔：記憶體快取（2 秒內免重做 fs.stat）＋ ETag（304）＋ brotli／gzip 預壓縮
+    const cachedEntry = staticCache.get(file);
+    if (cachedEntry && Date.now() - (cachedEntry.checkedAt || 0) < STATIC_STAT_TTL) {
+      return sendStatic(req, res, file, cachedEntry);
+    }
     fs.stat(file, (err, st) => {
       if (err || !st.isFile()) { res.writeHead(404); return res.end('Not found'); }
       // 背景音樂採串流，避免輪播後把整份曲庫留在 Electron 的靜態快取。
@@ -1798,14 +1863,16 @@ function startServer() {
         return sendStatic(req,res,file,{size:st.size,etag:'"'+st.size+'-'+st.mtimeMs+'"'});
       }
       let entry = staticCache.get(file);
+      const nowMs = Date.now();
       if (!entry || entry.mtimeMs !== st.mtimeMs || entry.size !== st.size) {
         fs.readFile(file, (err2, buf) => {
           if (err2) { res.writeHead(404); return res.end('Not found'); }
-          if (path.extname(file) === '.html' && fs.existsSync(path.join(root, 'vendor/three/build/three.module.js'))) buf = Buffer.from(buf.toString('utf8').replaceAll('https://cdn.jsdelivr.net/npm/three@0.160.0/', '/vendor/three/'));
-          entry = { mtimeMs: st.mtimeMs, size: st.size, buf, etag: '"' + crypto.createHash('sha1').update(buf).digest('hex').slice(0, 20) + '"', br: null, gz: null };
+          if (path.extname(file) === '.html' && checkLocalThree()) buf = Buffer.from(buf.toString('utf8').replaceAll('https://cdn.jsdelivr.net/npm/three@0.160.0/', '/vendor/three/'));
+          if (staticCache.size >= 180) staticCache.delete(staticCache.keys().next().value);
+          entry = { mtimeMs: st.mtimeMs, size: st.size, checkedAt: nowMs, buf, etag: '"' + crypto.createHash('sha1').update(buf).digest('hex').slice(0, 20) + '"', br: null, gz: null };
           staticCache.set(file, entry); sendStatic(req, res, file, entry);
         });
-      } else sendStatic(req, res, file, entry);
+      } else { entry.checkedAt = nowMs; sendStatic(req, res, file, entry); }
     });
   })().catch(e => { logError(e); if (!res.headersSent) res.writeHead(500); res.end('Request failed'); }); })
     .listen(WEB_PORT, '127.0.0.1')
@@ -2132,7 +2199,10 @@ if (!app.requestSingleInstanceLock()) {
     refreshAll();
     // 用量抓取：每次抓完才排下一次（間隔讀目前設定）。螢幕鎖定或電腦睡眠時不抓，回來立刻補抓一次
     let paused = false;
-    const nextDelay = () => Math.max(30, Number(insights.settings().usageRefreshSec) || REFRESH_MS / 1000) * 1000;
+    const nextDelay = () => {
+      const base = Math.max(30, Number(insights.settings().usageRefreshSec) || REFRESH_MS / 1000) * 1000;
+      return selfHealth.isEco() ? Math.max(120000, base * 2) : base;
+    };
     scheduleRefresh = () => {
       clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => {

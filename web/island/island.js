@@ -2160,14 +2160,15 @@ async function main() {
   const zoomLv = document.getElementById('islZoomLv');
   const zoomBar = document.getElementById('islZoomBar');
   let zoomTarget = null, lastLv = -1;
+  const zoomBtnIn = wrap.querySelector('[data-z="1"]'), zoomBtnOut = wrap.querySelector('[data-z="-1"]');
   function updateZoomUI(d) {
     const lv = ZSTEPS - (zoomTarget ?? zoomIndex(d));    // 1 = 最遠、100 = 最近
     if (lv === lastLv) return;
     lastLv = lv;
     zoomLv.textContent = lv;
     zoomBar.style.setProperty('--z', (lv - 1) / (ZSTEPS - 1));
-    wrap.querySelector('[data-z="1"]').disabled = lv >= ZSTEPS;
-    wrap.querySelector('[data-z="-1"]').disabled = lv <= 1;
+    if (zoomBtnIn) zoomBtnIn.disabled = lv >= ZSTEPS;
+    if (zoomBtnOut) zoomBtnOut.disabled = lv <= 1;
   }
   function zoomBy(step, absolute) {
     const cur = zoomTarget ?? zoomIndex(camera.position.distanceTo(controls.target));
@@ -2476,7 +2477,8 @@ async function main() {
   });
   renderer.domElement.addEventListener('pointerleave', () => { city?.billboard?.setHover(false); renderer.domElement.style.cursor = ''; });
   let lastActive = performance.now();
-  controls.addEventListener('change', () => { dirty = true; lastActive = performance.now(); });
+  let camDirty = true;
+  controls.addEventListener('change', () => { dirty = true; camDirty = true; lastActive = performance.now(); });
   // 使用者最後一次操作的時間：閒置超過幾秒就把畫面更新降到一半（約 30fps），省下一半的繪製
   for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart']) wrap.addEventListener(ev, () => { lastActive = performance.now(); }, { passive: true });
 
@@ -2893,9 +2895,9 @@ async function main() {
     dirty = false;
     // 只有開光暈才走後製；光暈關閉時直接畫到畫面，省下 MSAA 渲染目標與全螢幕複製
     // （直接畫到畫面時，渲染器本身就會套用色調映射與 sRGB，結果和 OutputPass 一樣）
-    // 全景下保留陰影，靜置時重用深度圖。近景、鏡頭移動及高畫質仍逐幀更新。
+    // 靜置時重用陰影深度圖（約 6Hz），鏡頭移動或高畫質仍逐幀更新，大幅降低常駐 GPU 負擔。
     const nowMs = performance.now();
-    const cacheShadow = presetName === 'balance' && distant && !flight && nowMs-lastActive > 1200;
+    const cacheShadow = presetName === 'balance' && !flight && nowMs - lastActive > 1200;
     renderer.shadowMap.autoUpdate = !cacheShadow;
     if (!cacheShadow || nowMs-lastShadow >= 160) {
       renderer.shadowMap.needsUpdate = true;
@@ -2907,7 +2909,10 @@ async function main() {
     if (frame === 0) loading.classList.add('hide');
     autoQuality(frameGap, performance.now() - nowT);
     frame++;
-    if (labelsDirty || frame % 10 === 0 || (decisionSeen.size && frame % 3 === 0)) { declutter(); labelsDirty = false; if (decisionSeen.size) renderDecisionDock(); }
+    // 僅在標籤異動、鏡頭移動、待決策中或定期（每 45 幀）執行 declutter，大幅減少閒置時的同步版面重排
+    if (labelsDirty || (camDirty && frame % 4 === 0) || (decisionSeen.size && frame % 8 === 0) || frame % 45 === 0) {
+      declutter(); labelsDirty = false; camDirty = false; if (decisionSeen.size) renderDecisionDock();
+    }
     if (perfOn && frame % 15 === 0) drawPerf();
   }
 

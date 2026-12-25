@@ -58,3 +58,51 @@
 .tk-list i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .tk-list span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tk-list em { font-style: normal; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* 額度重置行事曆與 24h × 7 天消耗熱力圖（#21） */
+.ins-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ins-calendar, .ins-heatmap { margin-bottom: 16px; }
+.ins-cal-group { margin-bottom: 8px; }
+.ins-cal-group:last-child { margin-bottom: 0; }
+.ins-cal-title { font-size: 11.5px; font-weight: 700; color: var(--muted); margin: 0 0 5px 2px; letter-spacing: .02em; }
+.ins-cal-list { display: flex; flex-direction: column; gap: 5px; }
+.ins-cal-item {
+  display: grid; grid-template-columns: 74px minmax(0, 1fr) auto auto; align-items: center; gap: 8px;
+  padding: 6px 10px; border-radius: 10px; background: #fbfaf7; color: #1f2937;
+  border: 1px solid rgba(31, 41, 55, .1); font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.ins-cal-time { font-weight: 700; color: #0f766e; white-space: nowrap; }
+.ins-cal-name { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.ins-cal-name b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ins-cal-name small { color: #5b6472; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ins-cal-cd { font-size: 11.5px; color: #5b6472; white-space: nowrap; }
+.ins-cal-item em { font-style: normal; font-weight: 700; white-space: nowrap; }
+.ins-cal-item em.ok { color: #047857; }
+.ins-cal-item em.warn { color: #b45309; }
+.ins-cal-item em.bad { color: #b91c1c; }
+
+.ins-hm-card {
+  background: #fbfaf7; color: #1f2937; border: 1px solid rgba(31, 41, 55, .1);
+  border-radius: 12px; padding: 10px 12px;
+}
+.ins-hm-grid {
+  display: grid; grid-template-columns: 32px repeat(24, minmax(0, 1fr));
+  gap: 2px; align-items: center;
+}
+.ins-hm-hr { font: 9px ui-monospace, Consolas, monospace; color: #5b6472; text-align: center; }
+.ins-hm-dow { font-size: 10.5px; color: #5b6472; white-space: nowrap; }
+.ins-hm-grid i {
+  display: block; aspect-ratio: 1 / 1; min-height: 10px; border-radius: 2px;
+  transition: transform .1s ease;
+}
+.ins-hm-grid i:hover { transform: scale(1.25); outline: 1px solid #0f766e; position: relative; z-index: 1; }
+.ins-hm-card .lv-0 { background: #e8edf2; }
+.ins-hm-card .lv-1 { background: #a7f3d0; }
+.ins-hm-card .lv-2 { background: #34d399; }
+.ins-hm-card .lv-3 { background: #f59e0b; }
+.ins-hm-card .lv-4 { background: #ef4444; }
+.ins-hm-legend {
+  display: flex; align-items: center; justify-content: flex-end; gap: 4px;
+  margin-top: 8px; font-size: 11px; color: #5b6472;
+}
+.ins-hm-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }

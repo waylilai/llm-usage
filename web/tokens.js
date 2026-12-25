@@ -23,8 +23,9 @@
   let mode = 'all';   // all：含快取；fresh：不含快取讀取（比較接近「新消耗」）
   try { if (localStorage.getItem('llm-token-mode') === 'fresh') mode = 'fresh'; } catch { /* 忽略 */ }
   const val = b => !b ? 0 : mode === 'fresh' ? b[0] + b[1] + b[3] : tot(b);
-  let last = null;
+  let last = null, lastHtml = '';
   let filterSrc = '', filterProj = '', editingModel = '', rescanning = false;
+  const paintRoot = html => { if (lastHtml !== html) { lastHtml = html; root.innerHTML = html; } };
   const FX_TO_USD = { USD: 1, TWD: 1 / 32, EUR: 1.08, JPY: 1 / 152 };
 
   function totalsRow(t) {
@@ -147,13 +148,14 @@
   function render(d) {
     last = d;
     if (document.body.classList.contains('wall-mode')) return;
+    if (editingModel && root.contains(document.activeElement) && document.activeElement.closest('#tkPriceForm')) return;
     const has = d && d.days && d.days.some(x => Object.keys(x.src).length);
     const filterLabel = filterProj
       ? `${srcName(filterProj.split('\u0000')[0])} · ${filterProj.split('\u0000')[1]}`
       : filterSrc ? srcName(filterSrc) : '';
     const projects = (d && d.projects || []).filter(p => !filterSrc || p.source === filterSrc).slice(0, 8);
     const models = has ? filteredModels(d) : [];
-    root.innerHTML = `<div class="ins-head"><h2>本機詞元用量</h2>
+    paintRoot(`<div class="ins-head"><h2>本機詞元用量</h2>
       <button type="button" class="tk-link tk-scan" data-act="scan" ${rescanning ? 'disabled' : ''} title="立即重新掃描本機 Claude／Codex／AGY 紀錄檔">${rescanning ? '掃描中…' : '🔄 重掃'}</button>
       <a href="replay.html" target="_blank" rel="noopener" class="tk-link" title="把最近的 AI 員工工作過程拖曳回放">回放</a>
       <a href="/api/report?days=7" target="_blank" rel="noopener" class="tk-link" title="最近 7 天的 AI 工作報告（Markdown，可貼到 Teams 或信件）">週報</a>
@@ -177,13 +179,13 @@
         </article>
       </div>${rateText(d.rate)}
       <p class="ins-note">讀這台電腦上 Claude Code（~/.claude/projects）、Codex（~/.codex/sessions）與 AGY（~/.gemini/antigravity*/brain）紀錄檔裡的數字，不讀對話內容；網頁版 claude.ai／chatgpt.com 的對話不在這裡。${d.scanning ? '正在讀取新紀錄…' : ''}</p>`
-      : `<p class="ins-empty">${d && d.updated ? '這台電腦上還沒有 Claude Code、Codex 或 AGY 的用量紀錄。' : '正在讀取本機紀錄檔（第一次可能要一兩分鐘）…'}</p>`}`;
+      : `<p class="ins-empty">${d && d.updated ? '這台電腦上還沒有 Claude Code、Codex 或 AGY 的用量紀錄。' : '正在讀取本機紀錄檔（第一次可能要一兩分鐘）…'}</p>`}`);
   }
 
   async function load() {
     if (document.body.classList.contains('wall-mode')) return;
     if (new URLSearchParams(location.search).has('demo') || location.protocol === 'file:') {
-      root.innerHTML = '<div class="ins-head"><h2>本機詞元用量</h2></div><p class="ins-empty">示範模式不讀取本機紀錄。請從桌面程式開啟即時儀表板查看。</p>';
+      paintRoot('<div class="ins-head"><h2>本機詞元用量</h2></div><p class="ins-empty">示範模式不讀取本機紀錄。請從桌面程式開啟即時儀表板查看。</p>');
       return;
     }
     try {
@@ -191,7 +193,7 @@
       if (!r.ok) throw new Error(r.status);
       render(await r.json());
     } catch {
-      root.innerHTML = '<div class="ins-head"><h2>本機詞元用量</h2></div><p class="ins-empty">這一區需要桌面版在執行才有資料。</p>';
+      paintRoot('<div class="ins-head"><h2>本機詞元用量</h2></div><p class="ins-empty">這一區需要桌面版在執行才有資料。</p>');
     }
   }
   async function saveModelPrice(model, prices) {

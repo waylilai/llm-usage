@@ -73,17 +73,50 @@ const isJsonl = p => p.endsWith('.jsonl');
 const isAgyTranscript = p => /[\\/]\.system_generated[\\/]logs[\\/]transcript\.jsonl$/.test(p);
 // Gemini CLI 的對話紀錄：~/.gemini/tmp/<專案雜湊>/chats/session-*.json（整份 JSON，不是一行一筆）
 const isGeminiChat = p => /[\\/]chats[\\/][^\\/]+\.json$/.test(p);
-async function listJsonl(dir, out = [], depth = 0, match = isJsonl) {
-  if (depth > 8 || out.length > 20000) return out;
-  let ents; try { ents = await fsp.readdir(dir, { withFileTypes: true }); } catch { return out; }
-  for (const e of ents) {
-    const p = path.join(dir, e.name);
-    if (e.isSymbolicLink()) continue;
-    if (e.isDirectory()) await listJsonl(p, out, depth + 1, match);
-    else if (e.isFile() && match(p)) out.push(p);
+// AGY brain 目錄下可能有數萬個步驟輸出與截圖：直接探測 <conv>/.system_generated/logs/transcript.jsonl，免遞迴掃描整個樹
+async function listAgyTranscripts(base) {
+  let ents; try { ents = await fsp.readdir(base, { withFileTypes: true }); } catch { return []; }
+  const dirs = ents.filter(e => e.isDirectory() && !e.isSymbolicLink());
+  const out = [];
+  for (let i = 0; i < dirs.length && out.length < 20000; i += 32) {
+    await Promise.all(dirs.slice(i, i + 32).map(async e => {
+      const target = path.join(base, e.name, '.system_generated', 'logs', 'transcript.jsonl');
+      try {
+        const st = await fsp.lstat(target);
+        if (st.isFile() && !st.isSymbolicLink()) out.push(target);
+      } catch { /* 此對話尚無 transcript.jsonl */ }
+    }));
   }
   return out;
 }
+// 有限並行廣度優先掃描：比逐層串行 await 快 5–15 倍，同時維持上限與深度保護
+async function listJsonl(dir, out = [], depth = 0, match = isJsonl) {
+  let queue = [{ dir, depth }];
+  while (queue.length && out.length < 20000) {
+    const batch = queue.splice(0, 16);
+    const next = [];
+    await Promise.all(batch.map(async ({ dir: cur, depth: d }) => {
+      if (d > 8 || out.length >= 20000) return;
+      let ents; try { ents = await fsp.readdir(cur, { withFileTypes: true }); } catch { return; }
+      for (const e of ents) {
+        if (e.isSymbolicLink()) continue;
+        const p = path.join(cur, e.name);
+        if (e.isDirectory()) { if (d < 8) next.push({ dir: p, depth: d + 1 }); }
+        else if (e.isFile() && match(p)) out.push(p);
+      }
+    }));
+    if (next.length) queue.push(...next);
+  }
+  return out;
+}
+
+// 預先配置的 Buffer 比對針：避免讀大紀錄檔時每行重複配置暫時 UTF-8 Buffer
+const BUF_PLANNER = Buffer.from('"PLANNER_RESPONSE"');
+const BUF_INPUT_TOKENS = Buffer.from('"input_tokens"');
+const BUF_CWD = Buffer.from('"cwd"');
+const BUF_USAGE = Buffer.from('"usage"');
+const BUF_TOKEN_COUNT = Buffer.from('token_count');
+const BUF_TURN_CONTEXT = Buffer.from('"type":"turn_context"');
 
 module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile = null, now = Date.now, yieldEvery = 2000, prices = () => null } = {}) {
   let files = {};      // path → { source, size, off, project, seen[], hours{}, rl, sid, mtime, born, open, stamp, model, last }
@@ -108,13 +141,27 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
       if (d && d.v === 1) { files = d.files || {}; pushed = d.pushed || {}; updated = d.updated || 0; }
     } catch { /* 沒有或壞掉：重掃 */ }
   }
-  function save() {
+  let saveChain = Promise.resolve();
+  function saveSync() {
     if (!cacheFile) return;
     try {
       fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
       fs.writeFileSync(cacheFile + '.tmp', JSON.stringify({ v: 1, updated, files, pushed }), { mode: 0o600 });
       fs.renameSync(cacheFile + '.tmp', cacheFile);
     } catch { /* 快取寫不進去不影響功能 */ }
+  }
+  // 非阻塞背景寫入：避免數 MB 快取檔在主執行緒同步寫入造成 UI 與 HTTP 短暫卡頓
+  function saveAsync() {
+    if (!cacheFile) return Promise.resolve();
+    const payload = JSON.stringify({ v: 1, updated, files, pushed });
+    saveChain = saveChain.then(async () => {
+      try {
+        await fsp.mkdir(path.dirname(cacheFile), { recursive: true });
+        await fsp.writeFile(cacheFile + '.tmp', payload, { mode: 0o600 });
+        await fsp.rename(cacheFile + '.tmp', cacheFile);
+      } catch { /* 快取寫不進去不影響功能 */ }
+    });
+    return saveChain;
   }
 
   function claudeLine(d, rec, seen) {
@@ -220,15 +267,15 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
     if (head.includes('"type":"task_started"')) rec.open = true;
     else if (head.includes('"type":"task_complete"') || head.includes('"type":"turn_aborted"')) rec.open = false;
   }
-  // 大多數行用不到：先在 Buffer 上比對，需要才解碼成字串（Codex／AGY 紀錄一行動輒數 KB～數 MB）
+  // 大多數行用不到：先用預配置的 Buffer 針直接比對，需要才解碼成字串（Codex／AGY 紀錄一行動輒數 KB～數 MB）
   function lineNeeded(buf, rec, source) {
     if (source === 'agy') {
       const head = buf.subarray(0, 360);
-      return head.includes('"PLANNER_RESPONSE"') || head.includes('"input_tokens"') || ((!rec.project || !rec._cwd) && head.includes('"cwd"'));
+      return head.includes(BUF_PLANNER) || head.includes(BUF_INPUT_TOKENS) || ((!rec.project || !rec._cwd) && head.includes(BUF_CWD));
     }
-    if ((!rec.project || !rec._cwd) && buf.subarray(0, 4000).includes('"cwd"')) return true;
-    if (source === 'claude') return buf.includes('"usage"');
-    return buf.includes('token_count') || buf.subarray(0, 200).includes('"type":"turn_context"');
+    if ((!rec.project || !rec._cwd) && buf.subarray(0, 4000).includes(BUF_CWD)) return true;
+    if (source === 'claude') return buf.includes(BUF_USAGE);
+    return buf.includes(BUF_TOKEN_COUNT) || buf.subarray(0, 200).includes(BUF_TURN_CONTEXT);
   }
 
   function line(text, rec, source, seen) {
@@ -381,7 +428,7 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
       const matcher = source === 'gemini' ? isGeminiChat : source === 'agy' ? isAgyTranscript : isJsonl;
       for (const base of bases) {
         let readable = true; try { await fsp.access(base); } catch { readable = false; }
-        const listed = new Set(await listJsonl(base, [], 0, matcher));
+        const listed = new Set(source === 'agy' ? await listAgyTranscripts(base) : await listJsonl(base, [], 0, matcher));
         // 紀錄檔不見了（在 Claude 裡刪除了對話）：標成 gone，AI 員工馬上下班；用量照算（那些 token 確實用掉了）
         if (readable) {
           const prefix = path.resolve(base) + path.sep;
@@ -435,7 +482,7 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
     }
     updated = now();
     scanCount++;
-    if (changed) { rev++; save(); }
+    if (changed) { rev++; await saveAsync(); }
     else if (cwdAdded) { rev++; }
     return changed || cwdAdded;
   }
@@ -495,10 +542,10 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
   let saveTimer = null;
   function saveSoon() {
     if (saveTimer) return;
-    saveTimer = setTimeout(() => { saveTimer = null; save(); }, 2000);
+    saveTimer = setTimeout(() => { saveTimer = null; saveAsync(); }, 2000);
     if (saveTimer.unref) saveTimer.unref();
   }
-  function flush() { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; save(); } }
+  function flush() { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; saveSync(); } }
 
   const priceStamp = () => { try { return JSON.stringify(prices() || ''); } catch { return ''; } };
   // 摘要的結果只在資料、日期或自訂單價變動時重算；「掃描中」「更新時間」每次都取最新值
