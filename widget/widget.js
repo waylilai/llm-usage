@@ -93,6 +93,11 @@
         sec.className = 'prov';
         sec.dataset.prov = p.id;
         sec.innerHTML = `<h3><span class="dot"></span><span class="pname"></span></h3><div class="g-row"></div>`;
+        sec.addEventListener('click', e => {
+          if (e.target.closest('button')) return;
+          if (api && api.openWall) api.openWall('account:' + sec.dataset.prov);
+        });
+        sec.title = '點擊在戰情室檢視此帳號額度明細';
         box.appendChild(sec);
       }
       if (box.children[index] !== sec) box.insertBefore(sec, box.children[index] || null);
@@ -272,7 +277,15 @@
   const strip = $('#apiStrip');
   if (api) {
     strip.hidden = false;
-    strip.onclick = () => api.openMonitors();
+    strip.onclick = e => {
+      const focusEl = e.target.closest('.api-focus');
+      if (focusEl && focusEl.dataset.sys && api.openWall) {
+        e.stopPropagation();
+        api.openWall('system:' + focusEl.dataset.sys);
+        return;
+      }
+      api.openMonitors();
+    };
     renderMonitors = list => {
       list = C.settleLevels(list);        // 已恢復的 API（連續成功 2 次）不算異常，「只看異常」也不再列出它
       if(currentProfile?.system) list = list.filter(m => String(m.system).toLowerCase() === currentProfile.system.toLowerCase());
@@ -290,7 +303,7 @@
       const first = labels.slice(0, 4).map(([lv]) => list.find(m => C.monitorLevel(m) === lv)).find(Boolean);
       strip.dataset.level = first ? C.monitorLevel(first) : 'normal';
       const html = `<strong>API 監控</strong>${counts}` + (first
-        ? `<span class="api-focus">${esc([first.system, first.name].filter(Boolean).join(' / '))}</span>` : '');
+        ? `<span class="api-focus" data-sys="${esc(first.system || '未分類')}" title="點此在戰情室直接開啟 ${esc(first.system || '未分類')} 明細折線圖">${esc([first.system, first.name].filter(Boolean).join(' / '))}</span>` : '');
       if (strip._lastHtml !== html) { strip._lastHtml = html; strip.innerHTML = html; }
       strip.title = list.map(m => `${m.name}：1 小時異常 ${m.fails} 次`).join('\n');
     };

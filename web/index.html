@@ -83,11 +83,23 @@
   </header>
 
   <section id="watch" aria-label="全站監控">
+    <aside class="wall-rail" aria-label="戰情室版面切換">
+      <button type="button" data-rail-preset="standard" title="戰情總覽（標準主副欄）" aria-label="戰情總覽"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="10" height="18" rx="1.5"/><rect x="15" y="3" width="6" height="8" rx="1.5"/><rect x="15" y="13" width="6" height="8" rx="1.5"/></svg></button>
+      <button type="button" data-rail-preset="columns" title="三欄並列" aria-label="三欄並列"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="5" height="18" rx="1.5"/><rect x="9.5" y="3" width="5" height="18" rx="1.5"/><rect x="16" y="3" width="5" height="18" rx="1.5"/></svg></button>
+      <button type="button" data-rail-preset="stack" title="上下堆疊" aria-label="上下堆疊"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="5" rx="1.5"/><rect x="3" y="9.5" width="18" height="5" rx="1.5"/><rect x="3" y="16" width="18" height="5" rx="1.5"/></svg></button>
+      <button type="button" id="railFilter" title="只看異常切換（快捷鍵 E）" aria-label="只看異常" data-icon="alert"></button>
+      <button type="button" id="railPlaylist" title="自動巡檢劇本（快捷鍵 P）" aria-label="自動巡檢" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="6 4 20 12 6 20 6 4"/></svg></button>
+      <button type="button" id="railSound" title="分級告警提示音（快捷鍵 M）" aria-label="告警提示音" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9 9 0 0 1 0 14"/></svg></button>
+      <button type="button" id="railNight" title="深夜護眼暗光模式（快捷鍵 N）" aria-label="護眼暗光" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <button type="button" id="railExport" title="匯出戰情報表 / PNG 快照" aria-label="匯出報表"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
+      <button type="button" id="railKeys" class="rail-bottom" title="戰情室快捷鍵一覽（按 ?）" aria-label="快捷鍵說明"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg></button>
+      <button type="button" id="railLayout" title="版面與遠距字體設定" aria-label="版面與字體設定" data-icon="grid"></button>
+    </aside>
     <header class="wall-head">
-      <img src="station.svg" alt="" width="36" height="36">
-      <h2><span>AI監控中心</span><span>常駐看板</span></h2>
+      <img src="station.svg" alt="" width="34" height="34">
+      <h2><span>AI監控中心</span><span>系統資訊戰情室</span></h2>
       <span id="wallSource" role="status"></span>
-      <div class="wall-time"><span>台北</span><time id="wallClock"></time></div>
+      <div class="wall-time"><span id="wallDate">台北</span><time id="wallClock"></time><em id="wallAutoCd"></em></div>
       <nav aria-label="看板操作">
         <button id="wallInbox" data-icon="messages" title="待決策匣（快捷鍵 I）"><span>待決策</span></button>
         <button id="wallWake" data-icon="sun" aria-pressed="false" title="讓此看板保持亮屏"><span>保持亮屏</span></button>
@@ -95,29 +107,72 @@
         <button id="wallExit" data-icon="back" title="返回儀表板"><span>返回</span></button>
       </nav>
     </header>
-    <div id="watchStats" role="group" aria-label="全站摘要，點選查看明細"></div>
+    <div class="noc-top" id="nocTop">
+      <section class="noc-card noc-alerts" aria-label="告警通知">
+        <header><h3>告警通知</h3><span id="nocAlertSub">即時統計</span></header>
+        <div id="nocAlerts" class="noc-alerts-body"></div>
+      </section>
+      <section class="noc-card noc-feed" aria-label="即時告警明細">
+        <header><h3>即時告警與待處理</h3><span id="nocFeedCount"></span></header>
+        <div class="noc-feed-cols"><span>來源</span><span>項目</span><span>類型</span><span>等級</span><span>狀態摘要</span></div>
+        <div id="nocFeed" class="noc-feed-rows"></div>
+      </section>
+      <div class="cockpit-left-top">
+        <section class="noc-card noc-stats-card" aria-label="監控項目統計">
+          <header><h3>監控項目統計</h3><span>點擊看明細</span></header>
+          <div id="watchStats" role="group" aria-label="全站摘要，點選查看明細"></div>
+        </section>
+        <div class="cockpit-lines" id="cockpitLines">
+          <section class="noc-card cockpit-line-card" aria-label="API 回應延遲走勢">
+            <header><h3>即時回應延遲走勢</h3><span id="cockpitLatMeta">P95 · ms</span></header>
+            <div id="cockpitLatChart" class="cockpit-svg-box"></div>
+          </section>
+          <section class="noc-card cockpit-line-card" aria-label="系統可用率走勢">
+            <header><h3>系統健康與可用率</h3><span id="cockpitAvailMeta">近 30 次檢查</span></header>
+            <div id="cockpitAvailChart" class="cockpit-svg-box"></div>
+          </section>
+        </div>
+      </div>
+      <section class="noc-card cockpit-global" id="cockpitGlobal" aria-label="全域監控態勢">
+        <header>
+          <h3>全域監控態勢 Global</h3>
+          <div class="cockpit-tabs" role="tablist" aria-label="態勢切換">
+            <button type="button" role="tab" data-gtab="systems" aria-selected="true">系統延遲態勢</button>
+            <button type="button" role="tab" data-gtab="quotas" aria-selected="false">額度餘量分布</button>
+            <button type="button" role="tab" data-gtab="burn" aria-selected="false">熱力與重置</button>
+          </div>
+          <span id="cockpitGlobalSub">即時更新</span>
+        </header>
+        <div class="cockpit-global-body">
+          <div id="cockpitMap" class="cockpit-map"></div>
+          <div id="cockpitBars" class="cockpit-bars"></div>
+        </div>
+      </section>
+    </div>
     <div class="wall-body">
       <section class="wall-panel systems" aria-label="API 健康度">
-        <header><h3 data-icon="pulse">API 健康度</h3><span id="systemCount"></span>
+        <header><h3 data-icon="pulse">系統與 API 監控</h3><span id="systemCount"></span>
           <button id="wallFilter" aria-pressed="false">只看異常</button>
           <div class="wall-pages"></div>
         </header>
-        <div class="system-grid wall-columns"><span>系統 / API</span><span>目前狀態</span><span>最近 30 次檢查</span><span>成功率</span><span>最慢 P95</span></div>
+        <div id="nocSysTiles" class="noc-sys-tiles" aria-label="系統節點總覽"></div>
+        <div class="system-grid wall-columns"><span>系統 / API</span><span>目前狀態</span><span>最近 30 次延遲走勢</span><span>成功率</span><span>最慢 P95</span></div>
         <div class="wall-rows" id="systemRows"></div>
         <footer><span class="wall-key"><i></i>成功<i></i>失敗</span><span>成功率與 P95 統計近 1 小時</span></footer>
       </section>
       <section class="wall-panel quotas" aria-label="訂閱額度">
-        <header><h3 data-icon="energy">訂閱額度</h3><span>各帳號最低餘額</span><div class="wall-pages"></div></header>
+        <header><h3 data-icon="energy">訂閱額度容量</h3><span>四色餘量監控</span><div class="wall-pages"></div></header>
         <div class="wall-rows" id="quotaRows"></div>
         <footer id="wallAdvice"><span data-icon="idea"></span><span></span></footer>
       </section>
       <section class="wall-panel sessions" aria-label="AI 工作階段">
-        <header><h3 data-icon="messages">AI 工作階段</h3><span id="sessionCount"></span><div class="wall-pages"></div></header>
+        <header><h3 data-icon="messages">AI 工作階段節點</h3><span id="sessionCount"></span><div class="wall-pages"></div></header>
         <div class="wall-rows" id="agentRows"></div>
       </section>
     </div>
     <footer class="wall-foot">
       <span id="wallSync" role="status"></span>
+      <div id="wallTicker" class="wall-ticker" aria-live="polite" title="即時事件跑馬燈（點擊可檢視明細）"></div>
       <button id="wallRetry" data-icon="refresh" title="重新讀取桌面資料">重新讀取</button>
       <button id="wallLayout" data-icon="grid" title="自訂看板版面、區塊顯隱與遠距大字">版面與字體</button>
       <button id="wallCycle" hidden></button>
@@ -243,6 +298,8 @@
   <script src="island/scenes/park.js"></script>
   <script src="watch-model.js"></script>
   <script src="wall-layout.js"></script>
+  <script src="warroom-tools.js"></script>
+  <script src="warroom-ux.js"></script>
   <script src="dashboard.js"></script>
   <script src="command-palette.js"></script>
   <script src="controls.js"></script>

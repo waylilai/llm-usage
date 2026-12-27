@@ -8,7 +8,9 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const tls = require('tls');
 const storage = require('./storage');
+const warTools = require('./web/warroom-tools');
 
 const HOUR = 3600e3;
 const KEEP_MS = 30 * 24 * HOUR;          // 檢查紀錄保留 30 天
@@ -137,10 +139,62 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
   let list = [];
   let history = {};      // id -> [{ t, ok, ms, status, err }]
   const timers = {};
+  const nextCheckAt = {};
   const lastLevel = {};
   const incidents = {};
+  const maintenance = {};   // systemName -> untilMs（#48 維護時段靜音）
+  const sslCache = new Map(); // host:port -> { checkedAt, info }（#47 SSL 憑證到期掃描）
+  const sslInFlight = new Set();
   const inFlight = new Map();
   let dirty = false;
+
+  // #47 非同步背景探測 HTTPS 憑證到期日（快取 6 小時，絕不阻塞正常 API 檢查）
+  function probeTlsSoon(urlStr) {
+    let u;
+    try { u = new URL(urlStr); } catch { return; }
+    if (u.protocol !== 'https:' || !u.hostname || /^(127\.|localhost$|::1$)/i.test(u.hostname)) return;
+    const port = Number(u.port) || 443;
+    const key = `${u.hostname}:${port}`;
+    const cached = sslCache.get(key);
+    if ((cached && Date.now() - cached.checkedAt < 6 * HOUR) || sslInFlight.has(key)) return;
+    sslInFlight.add(key);
+    try {
+      const sock = tls.connect({ host: u.hostname, port, servername: u.hostname, rejectUnauthorized: false, timeout: 3500 }, () => {
+        try {
+          const cert = sock.getPeerCertificate();
+          const exp = cert && cert.valid_to ? Date.parse(cert.valid_to) : NaN;
+          if (Number.isFinite(exp)) {
+            const daysLeft = Math.floor((exp - Date.now()) / 86400e3);
+            sslCache.set(key, { checkedAt: Date.now(), info: { expiresAt: exp, daysLeft, subject: cert.subject?.CN || u.hostname } });
+          } else {
+            sslCache.set(key, { checkedAt: Date.now(), info: null });
+          }
+        } catch { sslCache.set(key, { checkedAt: Date.now(), info: null }); }
+        sock.destroy();
+      });
+      sock.on('error', () => { sslCache.set(key, { checkedAt: Date.now(), info: null }); sock.destroy(); });
+      sock.on('timeout', () => { sslCache.set(key, { checkedAt: Date.now(), info: null }); sock.destroy(); });
+      sock.on('close', () => sslInFlight.delete(key));
+      if (sock.unref) sock.unref();
+    } catch { sslInFlight.delete(key); }
+  }
+  function sslOf(urlStr) {
+    try {
+      const u = new URL(urlStr);
+      if (u.protocol !== 'https:') return null;
+      const key = `${u.hostname}:${Number(u.port) || 443}`;
+      const c = sslCache.get(key);
+      if (!c || !c.info) return null;
+      const daysLeft = Math.floor((c.info.expiresAt - Date.now()) / 86400e3);
+      return { ...c.info, daysLeft };
+    } catch { return null; }
+  }
+  function mutedUntilOf(sysName) {
+    const k = sysName || UNGROUPED;
+    const until = Number(maintenance[k]) || 0;
+    if (until && until <= Date.now()) { delete maintenance[k]; return 0; }
+    return until;
+  }
 
   // ---------- 存取 ----------
   async function load(reloading = false) {
@@ -338,18 +392,37 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       }
       return { days, samples, successRate: samples ? Math.round(goodCount / samples * 1000) / 10 : null, p95: weightedP95(items) };
     });
-    return {
-      id: m.id, name: m.name, system: m.system || UNGROUPED, host: safeUrl(m.url), method: m.method || 'GET',
-      enabled: !!m.enabled, level, current, stale, streak, recoverStreak: m.recoverStreak || 2, periods, favorite: !!m.favorite, p95Ms: sorted.length ? sorted[Math.ceil(sorted.length * .95)-1] : null, timeline: h.slice(-200).filter(r => !r.ok).map(r => ({ t: r.t, err: r.err })), fails, checks: hour.length,
+    const sysName = m.system || UNGROUPED;
+    const recentRows = h.slice(-30).map(r => ({
+      ok: r.ok, ms: r.ms, t: r.t, err: r.err, status: r.status,
+      errType: r.ok ? null : warTools.classifyError(r.err, r.status)
+    }));
+    const lastOut = last ? { ...last, errType: last.ok ? null : warTools.classifyError(last.err, last.status) } : null;
+    const p7 = periods[1];
+    const baselineMs = p7 && p7.samples >= 20 && p7.p95 ? Math.round(p7.p95 * 0.65) : null;
+    const baseObj = {
+      id: m.id, name: m.name, system: sysName, host: safeUrl(m.url), method: m.method || 'GET',
+      enabled: !!m.enabled, level, current, stale, streak, recoverStreak: m.recoverStreak || 2, periods, favorite: !!m.favorite,
+      p95Ms: sorted.length ? sorted[Math.ceil(sorted.length * .95) - 1] : null,
+      p50Ms: sorted.length ? sorted[Math.floor((sorted.length - 1) * .5)] : null,
+      slowMs: Number(m.slowMs) || 0,
+      baselineMs,
+      ssl: sslOf(m.url),
+      mutedUntil: mutedUntilOf(sysName),
+      timeline: h.slice(-200).filter(r => !r.ok).map(r => ({ t: r.t, err: r.err, errType: warTools.classifyError(r.err, r.status) })),
+      fails, checks: hour.length,
       yellowFrom: Number(m.yellowFrom ?? DEFAULTS.yellowFrom),
       redAbove: Number(m.redAbove ?? DEFAULTS.redAbove),
       intervalSec: Number(m.intervalSec) || DEFAULTS.intervalSec,
       timeoutSec: Number(m.timeoutSec) || DEFAULTS.timeoutSec,
+      nextCheckAt: m.enabled ? (nextCheckAt[m.id] || (last ? last.t + (Number(m.intervalSec) || DEFAULTS.intervalSec) * 1000 : null)) : null,
       uptime: hour.length ? Math.round(okOnes.length / hour.length * 1000) / 10 : null,
       avgMs: okOnes.length ? Math.round(okOnes.reduce((s, r) => s + r.ms, 0) / okOnes.length) : null,
-      last,
-      recent: h.slice(-30).map(r => ({ ok: r.ok, ms: r.ms, t: r.t, err: r.err }))
+      last: lastOut,
+      recent: recentRows
     };
+    baseObj.anomaly = warTools.detectLatencyAnomaly(baseObj);
+    return baseObj;
   }
 
   // 每個監控的摘要快取：檢查完一支 API 時只重算那一支，其他沿用快取（最多 60 秒，讓「一小時內」「資料過期」照時間更新）。
@@ -366,16 +439,19 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
     const task = (async () => {
       const rec = await runCheck(m, await decrypt(m.headersEnc));
       if (!list.includes(m)) return rec;
+      probeTlsSoon(m.url);
       (history[m.id] = history[m.id] || []).push(rec);
       dirty = true; trimSoon();
+      if (m.enabled) nextCheckAt[m.id] = Date.now() + Math.max(10, Number(m.intervalSec) || DEFAULTS.intervalSec) * 1000;
       const s = remember(m, summary(m));
+      const isMuted = mutedUntilOf(m.system || UNGROUPED) > Date.now();
       if (s.current === 'red' && !incidents[m.id]) {
         incidents[m.id] = true;
-        notify('🔴 API 異常', `${m.system || UNGROUPED} / ${m.name}：連續異常 ${s.streak} 次（${rec.err}）`, m.system || UNGROUPED);
+        if (!isMuted) notify('🔴 API 異常', `${m.system || UNGROUPED} / ${m.name}：連續異常 ${s.streak} 次（${rec.err}）`, m.system || UNGROUPED);
       }
       if (incidents[m.id] && rec.ok && s.streak >= (m.recoverStreak || 2)) {
         incidents[m.id] = false;
-        notify('🟢 API 恢復正常', `${m.system || UNGROUPED} / ${m.name}：連續成功 ${s.streak} 次`, m.system || UNGROUPED);
+        if (!isMuted) notify('🟢 API 恢復正常', `${m.system || UNGROUPED} / ${m.name}：連續成功 ${s.streak} 次`, m.system || UNGROUPED);
       }
       lastLevel[m.id] = s.level;
       onChange(list.map(x => x === m ? s : cachedSummary(x))); return rec;
@@ -388,14 +464,17 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
   function schedule(m, delay = 0) {
     clearTimeout(timers[m.id]);
     const gen = (timerGen[m.id] = (timerGen[m.id] || 0) + 1);
-    if (!m.enabled) return;
+    if (!m.enabled) { delete nextCheckAt[m.id]; return; }
+    nextCheckAt[m.id] = Date.now() + Math.max(0, delay);
     timers[m.id] = setTimeout(async function tick() {
       if (timerGen[m.id] !== gen) return;
       const cur = list.find(x => x.id === m.id);
-      if (!cur || !cur.enabled) return;
+      if (!cur || !cur.enabled) { delete nextCheckAt[m.id]; return; }
       try { await check(cur); } catch (e) { console.error(e); }
       if (timerGen[m.id] === gen && list.find(x => x.id === m.id) === cur && cur.enabled) {
-        timers[m.id] = setTimeout(tick, Math.max(10, Number(cur.intervalSec) || DEFAULTS.intervalSec) * 1000);
+        const ivMs = Math.max(10, Number(cur.intervalSec) || DEFAULTS.intervalSec) * 1000;
+        nextCheckAt[cur.id] = Date.now() + ivMs;
+        timers[m.id] = setTimeout(tick, ivMs);
       }
     }, delay);
   }
@@ -478,7 +557,7 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
 
     ipcMain.handle('monitors:remove', storage.configChange(async (_, id) => {
       await saveList(list.filter(m => m.id !== id));
-      clearTimeout(timers[id]); delete timers[id]; timerGen[id] = (timerGen[id] || 0) + 1; delete history[id]; delete lastLevel[id]; delete incidents[id];
+      clearTimeout(timers[id]); delete timers[id]; delete nextCheckAt[id]; timerGen[id] = (timerGen[id] || 0) + 1; delete history[id]; delete lastLevel[id]; delete incidents[id];
       dirty = true; onChange(summaries());
       return true;
     }));
@@ -536,11 +615,79 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
   }
 
   const checkOne = id => { const m = list.find(x => x.id === id); return m ? check(m) : null; };
+  // #48 整組系統一次重測
+  async function checkSystem(sysName) {
+    const targets = list.filter(m => (m.system || UNGROUPED) === sysName && m.enabled);
+    if (!targets.length) return { checked: 0, results: [] };
+    const results = await Promise.all(targets.map(m => check(m).catch(() => null)));
+    return { checked: targets.length, results };
+  }
+  // #48 維護時段靜音（minutes <= 0 代表立即解除）
+  function setMaintenance(sysName, minutes) {
+    const k = String(sysName || UNGROUPED).trim();
+    const mins = Number(minutes) || 0;
+    if (mins <= 0) delete maintenance[k];
+    else maintenance[k] = Date.now() + Math.min(24 * 60, mins) * 60000;
+    onChange(summaries());
+    return { system: k, mutedUntil: mutedUntilOf(k) };
+  }
+  // #50 系統批次調整檢查週期
+  async function setSystemInterval(sysName, intervalSec) {
+    const k = String(sysName || UNGROUPED).trim();
+    const sec = Math.max(10, Math.min(3600, Math.round(Number(intervalSec) || DEFAULTS.intervalSec)));
+    let updated = 0;
+    const next = list.map(m => {
+      if ((m.system || UNGROUPED) !== k) return m;
+      updated++;
+      return { ...m, intervalSec: sec };
+    });
+    if (!updated) return { updated: 0, intervalSec: sec };
+    await saveList(next);
+    next.filter(m => (m.system || UNGROUPED) === k && m.enabled).forEach((m, i) => schedule(m, 300 + i * 200));
+    onChange(summaries());
+    return { updated, system: k, intervalSec: sec };
+  }
+  // #42 單支 API 多時間窗歷史查詢（1h / 6h / 24h / 7d）
+  function historyOf(id, winKey = '1h') {
+    const m = list.find(x => x.id === id);
+    if (!m) return null;
+    const all = history[m.id] || [];
+    const spanHours = ({ '1h': 1, '6h': 6, '24h': 24, '7d': 168 })[winKey] || 1;
+    const from = Date.now() - spanHours * HOUR;
+    const raw = [];
+    for (const r of all) {
+      if (r.agg) {
+        if (r.t + HOUR < from) continue;
+        const avg = Array.isArray(r.lat) && r.lat.length ? Math.round(r.lat.reduce((a, b) => a + b, 0) / r.lat.length) : 0;
+        raw.push({ t: r.t, ok: r.g >= r.n, ms: avg, err: r.g < r.n ? `失敗 ${r.n - r.g}/${r.n}` : '' });
+      } else if (r.t >= from) {
+        raw.push({ t: r.t, ok: r.ok, ms: r.ms, status: r.status, err: r.err, errType: r.ok ? null : warTools.classifyError(r.err, r.status) });
+      }
+    }
+    const maxPts = 60;
+    let points = raw;
+    if (raw.length > maxPts) {
+      const step = raw.length / maxPts;
+      points = Array.from({ length: maxPts }, (_, i) => {
+        const chunk = raw.slice(Math.floor(i * step), Math.max(Math.floor(i * step) + 1, Math.floor((i + 1) * step)));
+        const fail = chunk.find(c => !c.ok);
+        if (fail) return fail;
+        const okMs = chunk.filter(c => c.ok).map(c => Number(c.ms) || 0);
+        return { t: chunk[chunk.length - 1].t, ok: true, ms: okMs.length ? Math.round(Math.max(...okMs)) : 0, err: '' };
+      });
+    }
+    const stats = warTools.summarizePoints(raw);
+    return { id: m.id, name: m.name, system: m.system || UNGROUPED, window: winKey, slowMs: Number(m.slowMs) || 0, ssl: sslOf(m.url), points, stats };
+  }
   const exportUrl = u => { try { const p = new URL(u); return p.origin + p.pathname; } catch { return ''; } };
-  return { exportConfig: () => list.filter(m => !m.sessionOnly).map(m => ({ ...publicMonitor(m), url: exportUrl(m.url), body: '', headersSet: false, enabled: false, sessionOnly: false })),
+  const exportSystemPack = sysName => list
+    .filter(m => !m.sessionOnly && (!sysName || (m.system || UNGROUPED) === sysName))
+    .map(m => ({ ...publicMonitor(m), url: exportUrl(m.url), body: '', headersSet: false, enabled: false, sessionOnly: false }));
+  return { exportConfig: () => exportSystemPack(''),
+    exportSystemPack, checkSystem, setMaintenance, setSystemInterval, historyOf,
     prepareImport: entries => serialize([...list, ...entries.map(input => clean({ ...input, enabled: false, sessionOnly: false, headers: '', body: '' }, { id: crypto.randomUUID().slice(0,8) }))]),
     reload: async () => {
-      for (const id of Object.keys(timers)) { clearTimeout(timers[id]); delete timers[id]; }
+      for (const id of Object.keys(timers)) { clearTimeout(timers[id]); delete timers[id]; delete nextCheckAt[id]; }
       for (const id of new Set([...Object.keys(timerGen), ...list.map(m => m.id)])) timerGen[id] = (timerGen[id] || 0) + 1;
       await load(true);
       list.forEach((m, i) => schedule(m, 800 + i * 400));

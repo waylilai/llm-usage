@@ -27,6 +27,11 @@
     const out = [];
     out.push({ group: '快速操作', icon: '▣', title: '開啟全站常駐看板', kw: 'wall monitor 常駐 看板 全螢幕', run: () => document.getElementById('wallMode')?.click() });
     out.push({ group: '快速操作', icon: '📐', title: '看板版面與遠距字體設定', sub: '調整區塊顯隱、欄位順序與 100%/125%/150% 字體', kw: 'wall layout font scale 看板 版面 遠距 字體 排序', run: () => { if (!document.body.classList.contains('wall-mode')) document.getElementById('wallMode')?.click(); window.__wallLayout?.open?.(); } });
+    out.push({ group: '戰情室指揮', icon: '🎬', title: '切換戰情室自動巡檢劇本（Playlist）', sub: '快捷鍵 P · 自動輪播系統態勢／額度分布／熱力重置', kw: 'playlist tour auto 輪播 巡檢 戰情室', run: () => document.getElementById('railPlaylist')?.click() });
+    out.push({ group: '戰情室指揮', icon: '🌙', title: '切換深夜護眼暗光模式', sub: '快捷鍵 N · 柔和低藍光並保留異常高對比', kw: 'night dim oled 護眼 暗光 夜間', run: () => document.getElementById('railNight')?.click() });
+    out.push({ group: '戰情室指揮', icon: '🔔', title: '切換分級告警提示音', sub: '快捷鍵 M · 異常／待批准／額度回血音效', kw: 'sound audio mute chime 音效 提醒音 靜音', run: () => document.getElementById('railSound')?.click() });
+    out.push({ group: '戰情室指揮', icon: '📤', title: '匯出戰情室報表／PNG 快照', sub: 'Markdown 週報、CSV 或高清 PNG 快照', kw: 'export report png csv markdown 匯出 快照 報表', run: () => document.getElementById('railExport')?.click() });
+    out.push({ group: '戰情室指揮', icon: '⌨️', title: '檢視戰情室鍵盤快捷鍵', sub: '快捷鍵 ?', kw: 'shortcut keys help 快捷鍵 說明', run: () => window.WarRoomUX?.openHelp?.() });
     out.push({ group: '快速操作', icon: '🩺', title: '開啟自我健康與省電儀表板', sub: '檢視記憶體／CPU／快取、一鍵釋放記憶體與省電模式', kw: 'health memory ram cpu eco 自我健康 記憶體 省電 釋放', run: () => window.__selfHealth?.open?.() });
     out.push({ group: '快速操作', icon: '🌿', title: '切換省電模式', sub: '降頻自動輪詢並暫停 3D 動畫', kw: 'eco power save 省電 降頻', run: () => window.__selfHealth?.toggleEco?.() });
     // 1. 常用快捷動作

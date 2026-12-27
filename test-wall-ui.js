@@ -13,10 +13,18 @@ module.exports = async function testWall({origin,open,capture,check,sleep}) {
   await verify("document.querySelector('#quotaRows b').textContent==='Grok' && document.querySelector('#agentRows b').textContent==='brainhub-rag'");
   await verify("agentRows.querySelectorAll('[data-open-agent]').length===2*agentRows.childElementCount && !agentRows.querySelector('[data-open-agent]:enabled')");
   await verify("document.querySelector('#wallAdvice').textContent.includes('Codex') && document.querySelector('#wallSource').textContent==='示範資料'");
-  await verify("document.querySelector('#systemRows button').click(); watchDetail.open && watchDetail.innerText.includes('內容發布') && !watchDetail.querySelector('[data-check]')");
+  await verify("document.querySelector('#systemRows button').click(); watchDetail.open && watchDetail.innerText.includes('內容發布') && !watchDetail.querySelector('[data-check]') && watchDetail.querySelectorAll('.detail-api-chart svg').length===5 && watchDetail.querySelector('.api-cd-pill').textContent.includes('下次') && watchDetail.querySelectorAll('[data-win-api]').length===20");
+  await verify("watchDetail.querySelector('[data-win=\"24h\"]').click(); watchDetail.querySelector('[data-win=\"24h\"]').getAttribute('aria-pressed')==='true'");
+  await verify("watchDetail.querySelector('[data-sys-mute]').click(); watchDetail.querySelector('[data-sys-mute]').textContent.includes('解除靜音')");
+  await run("watchDetail.querySelector('[data-sys-mute]').click()");
   await capture(w, 'wall-detail');
   await run("watchDetail.close()");
   await sleep(80);
+  await verify("document.querySelector('[data-gtab=\"burn\"]').click(); !!document.querySelector('.ck-heat-grid') && !!document.querySelector('.ck-reset-list')");
+  await capture(w, 'wall-burn');
+  await verify("document.querySelector('[data-gtab=\"systems\"]').click(); !!document.querySelector('.ck-subdot[data-api-id]') && !!document.getElementById('wallTicker').textContent.trim()");
+  await verify("document.getElementById('railNight').click(); document.body.dataset.night==='1'");
+  await run("document.getElementById('railNight').click()");
   await verify("document.querySelector('#agentRows button').click(); watchDetail.open && !!watchDetail.querySelector('.robot-form')");
   await run(`
     window.answerInput=watchDetail.querySelector('.rf-note');
@@ -125,7 +133,7 @@ module.exports = async function testWall({origin,open,capture,check,sleep}) {
     window.UsageCommon.setConnection('monitors',false,'測試斷線');
     window.UsageCommon.setConnection('agents',false,'測試斷線');
   `);
-  await confirm("wallSource.textContent==='連線中斷' && wallSync.textContent.includes('額度、API、AI') && quotaRows.innerText.includes('來源中斷') && !wallAdvice.innerText.includes('建議派給')");
+  await confirm("wallSource.textContent==='連線中斷' && wallSync.textContent.includes('額度、API、AI') && quotaRows.innerText.includes('來源中斷') && !wallAdvice.innerText.includes('建議派給') && document.querySelector('.wall-panel.systems').dataset.offline==='1'");
   await capture(live,'wall-offline');
   await simulate('wallRetry.click()');
   await sleep(300);
@@ -148,7 +156,7 @@ module.exports = async function testWall({origin,open,capture,check,sleep}) {
   await confirm("systemRows.innerText.includes('異常') && watchStats.querySelector('[data-kind=issues] b').textContent==='1'");
   await simulate("systemRows.querySelector('button').click(); watchDetail.querySelector('[data-check]').click();watchDetail.querySelector('[data-check]').click()");
   await sleep(250);
-  await confirm("rechecks===1 && watchDetail.innerText.includes('重測成功') && systemRows.innerText.includes('正常') && !systemRows.innerText.includes('異常')");
+  await confirm("rechecks===1 && watchDetail.innerText.includes('重測成功') && systemRows.innerText.includes('正常') && !systemRows.innerText.includes('異常') && (document.body.classList.contains('no-animation') || matchMedia('(prefers-reduced-motion: reduce)').matches || (!!watchDetail.querySelector('article.api-flash-ok') && !!systemRows.querySelector('button.api-flash-ok')))");
   await simulate(`
     watchDetail.close();
     window.launches=[];

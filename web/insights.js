@@ -134,7 +134,7 @@
       <div class="ins-cal-group">
         <div class="ins-cal-title">${esc(title)}</div>
         <div class="ins-cal-list">${arr.map(r => {
-          const tone = r.left <= lo ? 'bad' : r.left <= hi ? 'warn' : 'ok';
+          const tone = r.left >= 60 ? 'ok' : r.left >= 35 ? 'mid' : r.left > 15 ? 'warn' : 'bad';
           const cd = C ? C.countdown(r.resetAt) : fmtAt(r.resetAt);
           return `<div class="ins-cal-item">
             <span class="ins-cal-time">${esc(fmtAt(r.resetAt))}</span>

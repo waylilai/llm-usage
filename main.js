@@ -1784,6 +1784,77 @@ function startServer() {
       if (!rec) { res.writeHead(404); return sendJSON(res, { ok: false, error: '找不到此監控項目' }); }
       return sendJSON(res, { ok: true, result: rec, list: lastMonitors });
     }
+    if (url.pathname === '/api/monitor-history' && req.method === 'GET') {
+      const id = url.searchParams.get('id');
+      const win = url.searchParams.get('window') || '1h';
+      const data = monitors && monitors.historyOf ? monitors.historyOf(id, win) : null;
+      if (!data) { res.writeHead(404); return sendJSON(res, { ok: false, error: '找不到此監控項目' }); }
+      return sendJSON(res, { ok: true, ...data });
+    }
+    if (url.pathname === '/api/monitor-check-system' && req.method === 'POST') {
+      if (!isLocalOrigin(req.headers.origin) || req.headers['x-widget-action'] !== 'monitor-check-system') { res.writeHead(403); return res.end(); }
+      const sys = url.searchParams.get('system') || '';
+      const out = monitors && monitors.checkSystem ? await monitors.checkSystem(sys) : { checked: 0 };
+      return sendJSON(res, { ok: true, ...out, list: lastMonitors });
+    }
+    if (url.pathname === '/api/monitor-maintenance' && req.method === 'POST') {
+      if (!isLocalOrigin(req.headers.origin) || req.headers['x-widget-action'] !== 'monitor-maintenance') { res.writeHead(403); return res.end(); }
+      let body; try { body = await readJsonBody(); } catch { res.writeHead(400); return res.end(); }
+      const out = monitors && monitors.setMaintenance ? monitors.setMaintenance(body.system, body.minutes) : { mutedUntil: 0 };
+      return sendJSON(res, { ok: true, ...out, list: lastMonitors });
+    }
+    if (url.pathname === '/api/monitor-system-interval' && req.method === 'POST') {
+      if (!isLocalOrigin(req.headers.origin) || req.headers['x-widget-action'] !== 'monitor-system-interval') { res.writeHead(403); return res.end(); }
+      let body; try { body = await readJsonBody(); } catch { res.writeHead(400); return res.end(); }
+      const out = monitors && monitors.setSystemInterval ? await monitors.setSystemInterval(body.system, body.intervalSec) : { updated: 0 };
+      return sendJSON(res, { ok: true, ...out, list: lastMonitors });
+    }
+    if (url.pathname === '/api/monitor-pack' && req.method === 'GET') {
+      const sys = url.searchParams.get('system') || '';
+      const pack = monitors && monitors.exportSystemPack ? monitors.exportSystemPack(sys) : [];
+      return sendJSON(res, { ok: true, system: sys || 'all', exportedAt: new Date().toISOString(), monitors: pack });
+    }
+    if (url.pathname === '/api/warroom-report' && req.method === 'GET') {
+      const fmt = url.searchParams.get('format') === 'csv' ? 'csv' : 'md';
+      const warTools = require('./web/warroom-tools');
+      const groups = new Map();
+      for (const m of (lastMonitors || [])) {
+        const k = m.system || '未分類';
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push({ m, level: m.level || 'unknown' });
+      }
+      const sysList = Array.from(groups, ([name, rows]) => ({
+        name, rows, level: rows[0]?.level || 'unknown',
+        issues: rows.filter(x => !['green', 'paused'].includes(x.level)),
+        fails: rows.reduce((s, x) => s + (Number(x.m.fails) || 0), 0),
+        uptime: rows[0]?.m.uptime ?? null,
+        p95: Math.max(0, ...rows.map(x => Number(x.m.p95Ms) || 0)) || null
+      }));
+      const accts = (lastResults || []).map(p => {
+        const wins = Array.isArray(p.windows) ? p.windows : [];
+        const minW = wins.reduce((best, w) => (best == null || (100 - w.used) < (100 - best.used)) ? w : best, null);
+        const left = minW ? Math.max(0, 100 - Number(minW.used || 0)) : null;
+        return { p, win: minW, left, level: left == null ? 'unknown' : left <= 15 ? 'red' : left <= 35 ? 'yellow' : 'green', reason: p.ok ? '' : (p.error || '') };
+      });
+      const text = warTools.buildWarRoomReport({
+        active: (lastMonitors || []).filter(m => m.enabled).length,
+        counts: {
+          green: (lastMonitors || []).filter(m => m.level === 'green').length,
+          yellow: (lastMonitors || []).filter(m => m.level === 'yellow').length,
+          recovering: (lastMonitors || []).filter(m => m.level === 'recovering').length,
+          red: (lastMonitors || []).filter(m => m.level === 'red').length
+        },
+        systems: sysList, accounts: accts,
+        minimum: accts.filter(a => a.left != null).sort((a, b) => a.left - b.left)[0] || null,
+        sessions: agentList(), waiting: agentList().filter(a => a.state === 'waiting'), busy: agentList().filter(a => a.state === 'working').length
+      }, { format: fmt });
+      res.writeHead(200, {
+        'Content-Type': fmt === 'csv' ? 'text/csv; charset=utf-8' : 'text/markdown; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Content-Disposition': `attachment; filename="warroom-report.${fmt}"`
+      });
+      return res.end(text);
+    }
     if (url.pathname === '/api/agents') {
       const view = req.method==='GET' && req.headers['x-widget-action']==='robot-questions' &&
         (!req.headers.origin || isLocalOrigin(req.headers.origin));
@@ -1921,8 +1992,66 @@ ipcMain.handle('config:import', storage.configChange(async (_, token) => {
   return { ok: true, note: '匯入完成。請重新登入、填入憑證並檢查監控網址後，再啟用。已還原一般設定；Teams 保持關閉，Webhook 需重新確認。' };
 }));
 
+let wallWin = null;
+const wallWinFile = () => path.join(app.getPath('userData'), 'wall-window.json');
+function readWallWinState() {
+  return storage.read(wallWinFile(), { autoOpen: false }, x => x && typeof x === 'object');
+}
+function saveWallWinState(patch) {
+  const cur = readWallWinState();
+  storage.write(wallWinFile(), { ...cur, ...patch });
+}
+function openWallWindow(focus = '') {
+  const focusStr = typeof focus === 'string' && focus.trim() ? focus.trim() : '';
+  const targetUrl = `http://localhost:${WEB_PORT}/?board=1${focusStr ? '&focus=' + encodeURIComponent(focusStr) : ''}`;
+  if (alive(wallWin)) {
+    if (wallWin.isMinimized()) wallWin.restore();
+    wallWin.show();
+    wallWin.focus();
+    if (focusStr) wallWin.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('warroom-focus',{detail:${JSON.stringify(focusStr)}}))`).catch(() => {});
+    return wallWin;
+  }
+  const saved = readWallWinState();
+  const displays = screen.getAllDisplays();
+  const primary = screen.getPrimaryDisplay();
+  const preferred = displays.find(d => d.id !== primary.id) || primary;
+  const area = preferred.workArea;
+  const bounds = {
+    x: Number.isFinite(saved.x) ? saved.x : area.x + 24,
+    y: Number.isFinite(saved.y) ? saved.y : area.y + 24,
+    width: Number.isFinite(saved.width) ? Math.max(960, saved.width) : Math.min(1600, area.width - 48),
+    height: Number.isFinite(saved.height) ? Math.max(640, saved.height) : Math.min(960, area.height - 48)
+  };
+  const onAny = displays.some(d => bounds.x >= d.workArea.x - 100 && bounds.x < d.workArea.x + d.workArea.width && bounds.y >= d.workArea.y - 60 && bounds.y < d.workArea.y + d.workArea.height);
+  if (!onAny) { bounds.x = area.x + 24; bounds.y = area.y + 24; }
+  wallWin = new BrowserWindow({
+    ...bounds,
+    minWidth: 820, minHeight: 560,
+    title: 'AI監控中心 — 系統資訊戰情室',
+    backgroundColor: '#0b1128',
+    autoHideMenuBar: true,
+    webPreferences: { contextIsolation: true, nodeIntegration: false }
+  });
+  const persistBounds = () => {
+    if (!alive(wallWin) || wallWin.isMinimized()) return;
+    const b = wallWin.getBounds();
+    saveWallWinState({ x: b.x, y: b.y, width: b.width, height: b.height, fullscreen: wallWin.isFullScreen() });
+  };
+  wallWin.on('moved', persistBounds);
+  wallWin.on('resized', persistBounds);
+  wallWin.on('enter-full-screen', persistBounds);
+  wallWin.on('leave-full-screen', persistBounds);
+  wallWin.on('closed', () => { wallWin = null; });
+  wallWin.loadURL(targetUrl).catch(logError);
+  if (saved.fullscreen) wallWin.setFullScreen(true);
+  return wallWin;
+}
 const openWeb = () => shell.openExternal(`http://localhost:${WEB_PORT}/`);
-const openWall = () => shell.openExternal(`http://localhost:${WEB_PORT}/?board=1`);
+const openWall = (focus = '') => {
+  const focusStr = typeof focus === 'string' && focus.trim() ? focus.trim() : '';
+  if (alive(wallWin)) return openWallWindow(focusStr);
+  shell.openExternal(`http://localhost:${WEB_PORT}/?board=1${focusStr ? '&focus=' + encodeURIComponent(focusStr) : ''}`);
+};
 
 // ---------- AI 員工清單：hooks 事件＋紀錄檔 ----------
 function agentList() {
@@ -2080,7 +2209,13 @@ function buildTray() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '顯示 / 隱藏小工具', click: toggleWidget },
     { label: '開啟網頁版', click: openWeb },
-    { label: '開啟常駐看板', click: openWall },
+    { label: '開啟常駐看板（瀏覽器）', click: () => openWall() },
+    { label: '開啟獨立戰情室視窗（副螢幕）', click: () => openWallWindow() },
+    {
+      label: '啟動時自動開啟戰情室視窗', type: 'checkbox',
+      checked: !!readWallWinState().autoOpen,
+      click: item => { saveWallWinState({ autoOpen: !!item.checked }); if (item.checked) openWallWindow(); }
+    },
     { label: '立即重新整理', click: refreshAll },
     { type: 'separator' },
     {
@@ -2161,6 +2296,7 @@ if (!app.requestSingleInstanceLock()) {
     buildTray();
     startServer();
     startTokenScan();
+    if (readWallWinState().autoOpen) setTimeout(() => openWallWindow(), 1200);
     for (const name of ['display-removed', 'display-metrics-changed']) screen.on(name, () => { if (widgetDock) widgetDock.displayChanged(); });
 
     ipcMain.on('refresh', () => { if (lastResults.length || !accounts.length) broadcast(); refreshAll(); });
@@ -2168,7 +2304,8 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.on('hide', () => { if (alive(widget)) widget.hide(); });
     ipcMain.on('dock-trace', (_, data) => dockTrace('page', data && typeof data === 'object' ? data : { raw: String(data) }));
     ipcMain.on('open-web', openWeb);
-    ipcMain.on('open-wall', openWall);
+    ipcMain.on('open-wall', (_, focus) => openWall(focus));
+    ipcMain.on('open-wall-window', (_, focus) => openWallWindow(focus));
     ipcMain.on('open-accounts', (_, id) => openManager(id));
     ipcMain.on('open-monitors', (_, id) => openMonitorsWindow(id));
     ipcMain.on('open-settings', () => openSettingsWindow());
