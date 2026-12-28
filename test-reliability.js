@@ -79,6 +79,24 @@ const enc = async v => 'enc:' + Buffer.from(v).toString('base64'), dec = async v
     test('simultaneous manual checks share one network request', () => assert.equal(calls,before+1));
     release();release=null;await Promise.all([first,second]);
     test('concurrent checks record a single sample', () => assert.equal(monitor.summaries()[0].checks,6));
+    {
+      const n=monitor._list().length, callsBefore=calls, pack=JSON.parse(JSON.stringify(monitor.exportConfig()));
+      const again=await monitor.importPack(pack);
+      const r=await monitor.importPack([{...pack[0],id:'EVIL',name:'新電腦',intervalSec:45,yellowFrom:2,enabled:true,headers:'X: SECRET_IN_FILE',headersEnc:'SECRET_IN_FILE',body:'SECRET_IN_FILE'},{url:'file:///x'},null,{name:'a',url:{}}]);
+      const m=monitor._list().at(-1);
+      test('API 設定檔重複匯入會略過，匯入項目一律暫停且不帶憑證',()=>{
+        assert.deepEqual([again.added,again.skipped],[0,n]);
+        assert.deepEqual(r,{added:1,skipped:0,invalid:3});
+        assert.equal(m.enabled,false);assert.equal(m.intervalSec,45);assert.equal(m.yellowFrom,2);assert.notEqual(m.id,'EVIL');
+        assert(!JSON.stringify(m).includes('SECRET_IN_FILE'));assert.equal(calls,callsBefore);
+      });
+      const both=await Promise.all([monitor.importPack([{...pack[0],name:'連按'}]),monitor.importPack([{...pack[0],name:'連按'}])]);
+      test('連按兩次匯入只新增一份',()=>assert.equal(both[0].added+both[1].added,1));
+      await assert.rejects(monitor.importPack([]));await assert.rejects(monitor.importPack(Array(501).fill({})),/500/);
+      const parsed=createMonitors.parseMonitorImport(JSON.stringify({monitors:pack}))[0];
+      test('桌面批次匯入保留檢查週期與門檻',()=>assert.deepEqual([parsed.intervalSec,parsed.redAbove],[pack[0].intervalSec,pack[0].redAbove]));
+      for(const x of monitor._list().filter(x=>['新電腦','連按'].includes(x.name)))await handlers['monitors:remove'](null,x.id);
+    }
     const temporary=await handlers['monitors:save'](null,{...input,name:'Session Monitor',sessionOnly:true});
     test('session-only monitors are usable but omitted from persistent configuration',()=>{assert(monitor._list().some(m=>m.id===temporary.id));assert(!fs.readFileSync(path.join(temp,'monitors.json'),'utf8').includes(temporary.id));});
     await monitor.reload();

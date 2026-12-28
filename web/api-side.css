@@ -30,7 +30,7 @@
 .isle-card .api-light i, .isle-head .api-light i { position: absolute; inset: 0; border-radius: 50%; background: var(--lc);
   box-shadow: 0 0 10px var(--lc), inset 0 -2px 3px rgba(0, 0, 0, .25), inset 0 2px 3px rgba(255, 255, 255, .45); }
 .isle-card.lv-r .isle-head .api-light::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid #ef4444;
-  animation: ripple 1.4s ease-out infinite; }
+  animation: ripple 1.4s ease-out 4; }
 .isle-stats { display: flex; gap: 14px; align-items: flex-end; }
 .isle-stats > div { display: flex; align-items: center; gap: 6px; }
 .isle-stats .num { font-size: 30px; font-weight: 900; line-height: 1; color: var(--lc); font-variant-numeric: tabular-nums; }
@@ -73,11 +73,12 @@ body.theme-rocket .api-row small.err, body.theme-miner .api-row small.err { colo
                box-shadow: 0 0 10px var(--lc), inset 0 -2px 3px rgba(0, 0, 0, .25), inset 0 2px 3px rgba(255, 255, 255, .45); }
 .api-card.r .api-light::after { /* 紅燈擴散波紋 */
   content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid #ef4444;
-  animation: ripple 1.4s ease-out infinite;
+  animation: ripple 1.4s ease-out 4;
 }
 @keyframes ripple { from { transform: scale(1); opacity: .9; } to { transform: scale(2.6); opacity: 0; } }
-.api-card.y .api-light i { animation: glow 2s ease-in-out infinite; }
-@keyframes glow { 50% { box-shadow: 0 0 2px var(--lc); } }
+/* 閃幾次提醒後就停。無限動畫會讓高更新率螢幕每一格都重新合成，GPU 閒不下來 */
+.api-card.y .api-light i { animation: glow 2s ease-in-out 4; }
+@keyframes glow { 50% { opacity: .45; } }
 .api-card.u .api-light i, .api-card.p .api-light i { background: transparent; border: 2px dashed #94a3b8; box-shadow: none; }
 
 .api-name { flex: 1; min-width: 0; }

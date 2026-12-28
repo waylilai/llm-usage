@@ -1,6 +1,8 @@
 // 驗證系統關聯拓撲：設定清洗、匯入匯出、故障影響推算、循環依賴與座標
 const assert = require('assert');
 const T = require('./web/topology');
+const createStore = require('./topology-store');
+const createMerge = require('./alert-merge');
 let pass = 0, fail = 0;
 function test(name, fn) {
   try { fn(); console.log('  ✓', name); pass++; }
@@ -127,6 +129,89 @@ test('區塊大小隨 API 數量增加，單支 API 是最小的區塊', () => {
   for (let n = 2; n <= T.MAX_CELLS; n++) assert(area(n) >= area(n - 1), `${n} 支不應小於 ${n - 1} 支`);
   assert(area(5) > area(1) * 2 && area(12) > area(5) * 1.5);
   assert.deepStrictEqual(T.blockSize(5000), T.blockSize(T.MAX_CELLS));
+});
+test('只看異常：只留異常與受影響的節點，可與單獨查閱並用', () => {
+  const links = [L('A', 'B'), L('B', 'C'), L('D', 'E')];
+  const sys = S({ A: 'green', B: 'green', C: 'red', D: 'green', E: 'green', F: 'red', G: 'green' });
+  const names = cfg => T.analyze({ links, onlyIssues: true, ...cfg }, sys).nodes.map(n => n.name).sort().join();
+  assert.strictEqual(names({}), 'A,B,C,F');
+  assert.strictEqual(names({ showIsolated: false }), 'A,B,C,F', '沒有關聯的異常項目也要出現');
+  assert.strictEqual(names({ focus: 'B' }), 'A,B,C');
+  assert.strictEqual(names({ focus: 'D' }), '');
+});
+test('建議關聯：排除斷網、長期異常、偶發與已設定的組合', () => {
+  const hours = n => Array.from({ length: n }, (_, i) => i), row = (name, failed, seen = hours(100)) => ({ name, seen, failed });
+  const base = [row('A', [1, 2, 3, 50]), row('B', [1, 2, 3, 50]), row('C', [7, 50]), row('D', [50]), row('E', hours(90))];
+  assert.deepStrictEqual(T.suggest(base).map(s => [s.a, s.b, s.together]), [['A', 'B', 3]]);
+  assert.deepStrictEqual(T.suggest(base, [L('B', 'A')]), []);
+  assert.deepStrictEqual(T.suggest([row('A', [1, 2]), row('B', [1, 2])]), [], '不到三次不建議');
+  assert.deepStrictEqual(T.suggest([]), []);
+});
+test('共用設定：版本不符不覆蓋，重送不重複，寫入失敗維持原版', () => {
+  const files = {}, sent = [];
+  const make = write => createStore({ file: 'x', read: (f, d) => files[f] || d, write: write || ((f, v) => { files[f] = v; }), onChange: d => sent.push(d.rev) });
+  const s = make(), body = { rev: 0, links: [L('A', 'B')], hostLinks: [], view: 'api', focus: 'A' };
+  assert(s.save(body).ok && s.save(body).ok);
+  assert.deepStrictEqual([s.get().rev, sent.length, 'view' in files.x], [1, 1, false]);
+  const stale = s.save({ rev: 0, links: [], hostLinks: [] });
+  assert(!stale.ok && stale.conflict && stale.doc.links.length === 1);
+  for (const bad of [null, [], {}, { links: 1, hostLinks: [] }]) assert.strictEqual(s.save(bad).ok, false);
+  assert.strictEqual(make().get().rev, 1, '重開後讀回');
+  const broken = make(() => { throw new Error('disk'); });
+  assert.throws(() => broken.save({ rev: 1, links: [], hostLinks: [] }));
+  assert.strictEqual(broken.get().links.length, 1);
+});
+test('合併：兩邊的關聯都保留，強度衝突以前者為準', () => {
+  const u = T.union({ links: [L('A', 'B')] }, { links: [L('A', 'B', 'weak'), L('C', 'D')], hostLinks: [L('x', 'y')] });
+  assert.deepStrictEqual([u.links, u.hostLinks.length], [[L('A', 'B'), L('C', 'D')], 1]);
+});
+test('告警合併：根因通知一次，被牽連的只留紀錄，根因恢復後仍異常會補發', () => {
+  let down = ['DB'];
+  const cfg = { links: [L('Web', 'DB'), L('Log', 'DB', 'weak')] };
+  const m = createMerge({ getConfig: () => cfg, getMonitors: () => ['DB', 'Web', 'Log'].map(n => ({ system: n, name: n, host: n, current: down.includes(n) ? 'red' : 'green' })) });
+  assert.match(m.explain('DB', true).note, /Web、Log/);
+  down = ['DB', 'Web', 'Log'];
+  assert(m.explain('Web', true).silent);
+  assert(!m.explain('Log', true).silent, '弱依賴照常通知');
+  assert.deepStrictEqual(m.overdue(), []);
+  down = ['Web'];
+  assert(!m.explain('DB', false).silent);
+  assert.deepStrictEqual([m.overdue().length, m.overdue().length, m.overdue().length], [0, 1, 0]);
+  down = [];
+  assert(!m.explain('Web', false).silent, '補發過就要有恢復通知');
+});
+test('告警合併：根因還沒通知過時照常通知；牽連後自行恢復不另外通知', () => {
+  let down = ['Web', 'DB'];
+  const m = createMerge({ getConfig: () => ({ links: [L('Web', 'DB')] }), getMonitors: () => ['DB', 'Web'].map(n => ({ system: n, name: n, host: n, current: down.includes(n) ? 'red' : 'green' })) });
+  assert(!m.explain('Web', true).silent);
+  assert(!m.explain('DB', true).silent);
+  down = ['DB']; assert(!m.explain('Web', false).silent);
+  down = ['DB', 'Web']; assert(m.explain('Web', true).silent);
+  down = ['DB']; assert(m.explain('Web', false).silent);
+  assert.deepStrictEqual(m.overdue(), []);
+});
+test('告警合併：主機關聯需要每支異常 API 都找得到根因', () => {
+  const rows = [['Shop', 'shop.test', 'red'], ['Shop', 'other.test', 'red'], ['Core', 'db.test', 'red']];
+  const m = createMerge({ getConfig: () => ({ hostLinks: [L('shop.test', 'db.test')] }), getMonitors: () => rows.map(([system, host, current], i) => ({ system, host, current, name: 'n' + i })) });
+  m.explain('Core', true);
+  assert(!m.explain('Shop', true).silent, '另一支與根因無關');
+  rows[1][2] = 'green';
+  const n = createMerge({ getConfig: () => ({ hostLinks: [L('shop.test', 'db.test')] }), getMonitors: () => rows.map(([system, host, current], i) => ({ system, host, current, name: 'n' + i })) });
+  n.explain('Core', true);
+  assert(n.explain('Shop', true).silent);
+});
+test('設定檔：拓撲與 API 可同檔或分開，接受舊格式，不含查閱範圍', () => {
+  const cfg = { links: [L('A', 'B')], focus: 'A', view: 'api' }, mons = [{ name: 'x', url: 'https://x.test/' }];
+  const all = T.readFile('\uFEFF' + T.buildFile({ topology: cfg, monitors: mons }));
+  assert.deepStrictEqual([all.hasTopology, all.links, all.monitors.length], [true, 1, 1]);
+  assert(!T.buildFile({ topology: cfg }).includes('focus'));
+  assert.strictEqual(T.importJSON(T.buildFile({ topology: cfg }), {}).config.links.length, 1);
+  const api = T.readFile(T.buildFile({ monitors: mons }));
+  assert.deepStrictEqual([api.hasTopology, api.monitors.length], [false, 1]);
+  assert.strictEqual(T.importJSON(T.buildFile({ monitors: mons })).ok, false, '沒有拓撲時不可清空關聯');
+  assert.strictEqual(T.readFile(T.exportJSON(cfg)).links, 1);
+  for (const bad of ['', '{', 'x'.repeat(2000001)]) assert.strictEqual(T.readFile(bad).ok, false);
+  for (const odd of ['null', '[]', '3', '{"topology":[]}']) assert.deepStrictEqual([T.readFile(odd).hasTopology, T.readFile(odd).monitors.length], [false, 0]);
 });
 console.log(`\n系統關聯拓撲測試：${pass} 通過，${fail} 失敗`);
 process.exit(fail ? 1 : 0);

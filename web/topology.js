@@ -7,10 +7,10 @@
 (function (root) {
   const STORAGE_KEY = 'llm-wall-topology-v1';
   const KINDS = { strong: '強依賴', weak: '弱依賴' };
-  const MAX_LINKS = 200, MAX_NAME = 120, MAX_IMPORT = 200000;
+  const MAX_LINKS = 200, MAX_NAME = 120, MAX_IMPORT = 2000000;
   const FIELD = { system: 'links', api: 'hostLinks' };
   const NOUN = { system: '系統', api: '主機' };
-  const DEFAULTS = Object.freeze({ view: 'system', focus: '', showIsolated: true, links: Object.freeze([]), hostLinks: Object.freeze([]) });
+  const DEFAULTS = Object.freeze({ view: 'system', focus: '', onlyIssues: false, showIsolated: true, links: Object.freeze([]), hostLinks: Object.freeze([]) });
   const DEMO = Object.freeze({
     view: 'system', showIsolated: true,
     links: Object.freeze([
@@ -65,9 +65,56 @@
     const focus = cleanName(src.focus);
     // focus：單獨查閱的系統或主機名稱，空字串為全圖
     return {
-      view: src.view === 'api' ? 'api' : 'system', focus: focus.length > MAX_NAME ? '' : focus, showIsolated: src.showIsolated !== false,
+      view: src.view === 'api' ? 'api' : 'system', focus: focus.length > MAX_NAME ? '' : focus, onlyIssues: src.onlyIssues === true, showIsolated: src.showIsolated !== false,
       links: cleanLinks(src.links), hostLinks: cleanLinks(src.hostLinks)
     };
+  }
+
+  // 所有畫面共用的部分；分類方式、查閱範圍與篩選各畫面自己決定
+  function shared(config) {
+    const { links, hostLinks, showIsolated } = normalize(config);
+    return { links, hostLinks, showIsolated };
+  }
+  // 兩份都改過、無法判斷新舊時取聯集，不丟掉任何一邊的關聯；強度不同時以 a 為準
+  function union(a, b) {
+    const x = normalize(a), y = normalize(b);
+    return { links: cleanLinks([...x.links, ...y.links]), hostLinks: cleanLinks([...x.hostLinks, ...y.hostLinks]), showIsolated: x.showIsolated };
+  }
+
+  // 從歷史找出常常同時異常的項目。rows：[{ name, seen: 有檢查的小時, failed: 有失敗的小時 }]
+  // 同時異常不代表有依賴，也看不出方向，只能當作建議。
+  function suggest(rows, links = []) {
+    const nodes = new Map();
+    for (const r of rows) {
+      if (!nodes.has(r.name)) nodes.set(r.name, { seen: new Set(), failed: new Set() });
+      const n = nodes.get(r.name);
+      for (const h of r.seen) n.seen.add(h);
+      for (const h of r.failed) n.failed.add(h);
+    }
+    // 一直都壞的項目會和誰都對得上，先排除
+    for (const [name, n] of nodes) if (n.failed.size / n.seen.size > 0.5) nodes.delete(name);
+    // 多數項目同一小時都失敗，通常是這台電腦斷網，不列入
+    const seenAt = new Map(), failedAt = new Map();
+    for (const n of nodes.values()) {
+      for (const h of n.seen) seenAt.set(h, (seenAt.get(h) || 0) + 1);
+      for (const h of n.failed) failedAt.set(h, (failedAt.get(h) || 0) + 1);
+    }
+    const outage = h => seenAt.get(h) >= 4 && failedAt.get(h) / seenAt.get(h) >= 0.6;
+    const list = [...nodes].map(([name, n]) => ({ name, failed: new Set([...n.failed].filter(h => !outage(h))) }))
+      .filter(n => n.failed.size >= 3);
+    const known = new Set(links.flatMap(l => [keyOf(l.from, l.to), keyOf(l.to, l.from)]));
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i], b = list[j];
+        if (known.has(keyOf(a.name, b.name))) continue;
+        let together = 0;
+        for (const h of a.failed) if (b.failed.has(h)) together++;
+        const ratio = together / (a.failed.size + b.failed.size - together);
+        if (together >= 3 && ratio >= 0.5) out.push({ a: a.name, b: b.name, together, ratio: Math.round(ratio * 100) });
+      }
+    }
+    return out.sort((x, y) => y.ratio - x.ratio || y.together - x.together).slice(0, 8);
   }
 
   function addLink(config, link, scope = 'system') {
@@ -91,19 +138,37 @@
   }
 
   function exportJSON(config) {
-    const { focus, ...shared } = normalize(config);
-    return JSON.stringify({ version: 2, ...shared }, null, 2);
+    const { focus, onlyIssues, ...rest } = normalize(config);
+    return JSON.stringify({ version: 2, ...rest }, null, 2);
+  }
+  // 設定檔：拓撲與 API 可以各自匯出，也可以放在同一個檔案
+  const FILE_FORMAT = 'ai-monitor-config';
+  function buildFile({ topology, monitors }, now = new Date()) {
+    return JSON.stringify({
+      format: FILE_FORMAT, version: 1, exportedAt: now.toISOString(),
+      ...(topology ? { topology: shared(topology) } : {}), ...(monitors ? { monitors } : {})
+    }, null, 2);
+  }
+  // 也接受只有拓撲的舊版 JSON、單一系統的監控包，以及桌面設定視窗匯出的備份
+  function readFile(text) {
+    const raw = String(text || '').replace(/^\uFEFF/, '');
+    if (raw.length > MAX_IMPORT) return { ok: false, error: '設定內容過大' };
+    let data;
+    try { data = JSON.parse(raw); }
+    catch { return { ok: false, error: 'JSON 格式不正確，請檢查括號與引號' }; }
+    const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
+    const topology = isObj(data) ? isObj(data.topology) ? data.topology : data : {};
+    const count = Object.values(FIELD).reduce((n, f) => n + (Array.isArray(topology[f]) ? topology[f].length : 0), 0);
+    return { ok: true, topology, hasTopology: Object.values(FIELD).some(f => Array.isArray(topology[f])), links: count, monitors: isObj(data) && Array.isArray(data.monitors) ? data.monitors : [] };
   }
   // 檔案沒帶到的檢視保留目前的關聯，匯入舊版設定不會清掉主機關聯。
   function importJSON(text, current) {
-    const raw = String(text || '');
-    if (raw.length > MAX_IMPORT) return { ok: false, error: '設定內容過大' };
-    let parsed;
-    try { parsed = JSON.parse(raw); }
-    catch { return { ok: false, error: 'JSON 格式不正確，請檢查括號與引號' }; }
+    const file = readFile(text);
+    if (!file.ok) return file;
+    const parsed = file.topology;
     const fields = Object.values(FIELD).filter(f => Array.isArray(parsed?.[f]));
     if (!fields.length) return { ok: false, error: '這不是拓撲設定：缺少 links 或 hostLinks 清單' };
-    const config = normalize({ ...normalize(current), ...parsed, focus: '' });
+    const config = normalize({ ...normalize(current), ...parsed, focus: '', onlyIssues: false });
     const count = src => fields.reduce((n, f) => n + src[f].length, 0);
     const total = count(parsed), imported = count(config);
     if (total && !imported) return { ok: false, error: '清單內沒有可用的關聯，未變更設定' };
@@ -243,11 +308,21 @@
 
   // systems：[{ name, level, rows }]，依 API 檢視時傳入 groupHosts 的結果。只有「異常」視為故障來源；注意、待確認、恢復中不推算影響。
   function analyze(config, systems, scope = 'system') {
-    const cfg = normalize(config), all = cfg[FIELD[scope]], focus = cfg.focus;
+    const cfg = normalize(config);
+    if (!cfg.onlyIssues) return build(cfg, systems, scope);
+    const full = build({ ...cfg, showIsolated: true }, systems, scope);
+    return build(cfg, systems, scope, new Set(full.nodes.filter(n => ['red', 'impacted', 'degraded'].includes(n.state)).map(n => n.name)));
+  }
+  // only：只保留這些節點（只看異常與受影響）
+  function build(cfg, systems, scope, only = null) {
+    const all = cfg[FIELD[scope]], focus = cfg.focus;
     // 單獨查閱只縮小顯示範圍，影響仍以全部關聯推算，狀態與全圖一致
-    const links0 = focus ? related(all, focus) : all;
+    const within = focus ? related(all, focus) : all;
+    const links0 = only ? within.filter(l => only.has(l.from) && only.has(l.to)) : within;
     const level = new Map(systems.map(s => [s.name, s.level]));
-    const solo = [...level.keys()].filter(n => focus ? n === focus : cfg.showIsolated);
+    const linked = new Set(within.flatMap(l => [l.from, l.to]));
+    const solo = [...level.keys()].filter(n => only ? only.has(n) && (focus ? n === focus || linked.has(n) : true)
+      : focus ? n === focus : cfg.showIsolated);
     const plan = layout(links0, solo, new Map(systems.map(s => [s.name, s.rows?.length || 0])));
     const reach = new Map([...plan.at.keys()].map(n => [n, blast(all, n)]));
     const hit = new Map();
@@ -273,11 +348,11 @@
       const to = byName.get(l.to);
       return { ...l, hot: to.state === 'red' || to.strongCauses.length > 0 };
     });
-    return { ...plan, nodes, links, failed: focus ? failed.filter(n => byName.has(n)) : failed, affected: nodes.filter(n => ['impacted', 'degraded'].includes(n.state)) };
+    return { ...plan, nodes, links, failed: focus || only ? failed.filter(n => byName.has(n)) : failed, affected: nodes.filter(n => ['impacted', 'degraded'].includes(n.state)) };
   }
 
   const api = {
-    STORAGE_KEY, KINDS, FIELD, NOUN, MAX_LINKS, MAX_CELLS, CELL_W, CELL_H, HEAD_H, DEFAULTS, DEMO, hostOf, groupHosts, blockSize, related,
+    STORAGE_KEY, KINDS, FIELD, NOUN, MAX_LINKS, MAX_CELLS, CELL_W, CELL_H, HEAD_H, DEFAULTS, DEMO, hostOf, groupHosts, blockSize, related, shared, union, suggest, buildFile, readFile,
     normalize, addLink, removeLink, setKind, exportJSON, importJSON, blast, analyze
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

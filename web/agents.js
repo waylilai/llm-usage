@@ -86,8 +86,10 @@
       emit(d.agents, { hooks: d.hooks, now: d.now });
     }
   });
-  window.addEventListener('snapshot-refresh', poll);
-  window.addEventListener('robot-refresh', poll);
+  // 上一次讀取還沒回來時先記下，結束後補抓一次，否則會停在較舊的清單
+  const refresh = () => { if (busy) queued = true; else poll(); };
+  window.addEventListener('snapshot-refresh', refresh);
+  window.addEventListener('robot-refresh', refresh);
   poll();
   // 每 5 秒（SSE 連線中則每 10 秒）保持 view() 活躍，讓本機 Hooks 知道 3D 頁面正開著可以接收互動提問
   let tickN = 0;

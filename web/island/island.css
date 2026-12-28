@@ -82,7 +82,7 @@
 .isl-pill .no { font: 700 10px ui-monospace, Consolas, monospace; letter-spacing: 1px; color: var(--coral); }
 .isl-pill .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--lc, #a8a29e); box-shadow: 0 0 6px var(--lc, transparent); }
 .isl-pill .cnt { font-weight: 600; font-size: 11px; color: #7a6a61; }
-.isl-pill.r .dot { animation: islBlink .8s steps(2) infinite; }
+.isl-pill.r .dot { animation: islBlink .8s steps(2) 6; }
 .isl-pill.sel { background: var(--ink); color: #fff; }
 .isl-pill.sel .cnt { color: #d6cfc9; }
 .isl-pill.dim { opacity: .45; }

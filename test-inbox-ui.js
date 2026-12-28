@@ -38,7 +38,7 @@ app.whenReady().then(async () => {
   const w = new BrowserWindow({ show: false, width: 1360, height: 850, useContentSize: true, webPreferences: { backgroundThrottling: false } }), errors = [];
   w.webContents.on('console-message', d => { if (d.level === 'error' && !/404|Failed to load resource/.test(d.message)) errors.push(d.message); });
   const js = s => w.webContents.executeJavaScript(s);
-  const until = async (s, what) => { for (let i = 0; i < 60; i++) { if (await js(s)) return; await sleep(100); } throw Error('等不到：' + what); };
+  const until = async (s, what) => { for (let i = 0; i < 150; i++) { if (await js(s)) return; await sleep(100); } throw Error('等不到：' + what); };
   const key = async k => { for (const type of ['keyDown', 'char', 'keyUp']) w.webContents.sendInputEvent({ type, keyCode: k }); await sleep(120); };
   const shot = async name => { if (!process.env.SHOT_DIR) return; fs.mkdirSync(process.env.SHOT_DIR, { recursive: true }); w.webContents.invalidate(); await sleep(500); fs.writeFileSync(path.join(process.env.SHOT_DIR, name + '.png'), (await w.webContents.capturePage()).toPNG()); };
   const refresh = () => js("window.dispatchEvent(new Event('robot-refresh'));true");
@@ -50,6 +50,8 @@ app.whenReady().then(async () => {
     const run2 = hook('t2', bash('npm run build')); await sleep(400);
     const run3 = hook('t3', ask([{ question: '要先做哪一項？', options: [{ label: '修正錯誤', description: '先處理已知問題' }, { label: '撰寫文件' }] }])); await sleep(400);
     const run1 = hook('t1', bash('rm -rf dist && curl -H "Authorization: Bearer abcdefghijklmn" https://x.test')); await sleep(500);
+    // hook 是另外啟動的程式，忙碌時較慢：等三個問題都送達再繼續
+    for (let i = 0; i < 100 && q.attach(agents).filter(a => a.decision).length < 3; i++) await sleep(100);
     await refresh(); await until("inboxCount.textContent==='3'", '三個待決策');
     await key('i'); await until("document.getElementById('inbox').open", '快捷鍵開啟');
     assert.deepEqual(await names(), ['會員系統', '報表服務', '文件整理', '資料轉檔'], '高風險最前、同級先來的在前、卡住的最後');

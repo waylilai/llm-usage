@@ -209,6 +209,7 @@
       <div><kbd>F</kbd><span>切換全螢幕</span></div>
       <div><kbd>E</kbd><span>切換「只看異常」</span></div>
       <div><kbd>G</kbd><span>輪換 Global 態勢分頁</span></div>
+      <div><kbd>T</kbd><span>放大檢視關聯拓撲</span></div>
       <div><kbd>P</kbd><span>開關電視牆自動巡檢劇本</span></div>
       <div><kbd>N</kbd><span>切換深夜護眼暗光模式</span></div>
       <div><kbd>M</kbd><span>切換分級告警提示音</span></div>
@@ -231,6 +232,7 @@
       if (k === '?') { e.preventDefault(); helpDlg.showModal(); return; }
       if (k === 'f') { e.preventDefault(); actions.fullscreen?.(); }
       else if (k === 'e') { e.preventDefault(); actions.filter?.(); }
+      else if (k === 't') { e.preventDefault(); actions.topology?.(); }
       else if (k === 'g') { e.preventDefault(); actions.cycleGlobal?.(); }
       else if (k === 'p') { e.preventDefault(); actions.togglePlaylist?.(); }
       else if (k === 'n') { e.preventDefault(); actions.toggleNight?.(); }

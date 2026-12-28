@@ -215,6 +215,9 @@
         events.addEventListener('tokens', event => {
           try { window.dispatchEvent(new CustomEvent('sse-tokens', { detail: JSON.parse(event.data) })); } catch { /* 忽略 */ }
         });
+        events.addEventListener('topology', event => {
+          try { window.dispatchEvent(new CustomEvent('sse-topology', { detail: window.__topologyDoc = JSON.parse(event.data) })); } catch { /* 忽略 */ }
+        });
         window.addEventListener('pagehide', () => { window.__sseLive = false; events.close(); });
         window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
       }

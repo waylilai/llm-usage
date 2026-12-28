@@ -29,6 +29,11 @@ const createSelfHealth = require('./self-health');
 const selfHealth = createSelfHealth();
 const Workspaces = require('./web/workspaces');
 const createDock = require('./widget-dock');
+const Topology = require('./web/topology');
+const createTopologyStore = require('./topology-store');
+const createAlertMerge = require('./alert-merge');
+let topologyStore = null;                 // 關聯拓撲設定（app ready 後才知道放哪）
+const alertMerge = createAlertMerge({ getConfig: () => topologyStore ? topologyStore.get() : {}, getMonitors: () => monitors ? monitors.summaries() : [] });
 // ---- 收合診斷紀錄：預設關閉。要查收合跑版時，用 set LLM_DOCK_TRACE=1 再啟動 ----
 // 紀錄寫在使用者資料夾（%APPDATA%），不寫程式資料夾；打包後程式資料夾是唯讀的 asar
 const DOCK_TRACE_ON = process.env?.LLM_DOCK_TRACE === '1';
@@ -1608,7 +1613,10 @@ function startServer() {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       res.write('data: ' + JSON.stringify(insights.publicSettings()) + '\n\n');
       configStreams.add(res);
-      if (wantAll) fullStreams.add(res);
+      if (wantAll) {
+        fullStreams.add(res);
+        if (topologyStore) res.write('event: topology\ndata: ' + JSON.stringify(topologyStore.get()) + '\n\n');   // 重新連線時也能補到最新版
+      }
       const heartbeat = setInterval(() => {
         try { if (!res.destroyed && !res.writableEnded) res.write(': keepalive\n\n'); } catch { close(); }
       }, 20000);
@@ -1622,6 +1630,18 @@ function startServer() {
       req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(parts).toString('utf8') || '{}')); } catch (e) { reject(e); } });
       req.on('error', reject);
     });
+    if (url.pathname === '/api/topology') {
+      if (!topologyStore) { res.writeHead(503); return res.end(); }
+      if (req.method === 'GET') return sendJSON(res, topologyStore.get());
+      if (req.method !== 'POST' || !isLocalOrigin(req.headers.origin) || req.headers['x-widget-action'] !== 'topology') { res.writeHead(403); return res.end(); }
+      let body; try { body = await readJsonBody(256 * 1024); } catch { res.writeHead(400); return res.end(); }
+      return sendJSON(res, topologyStore.save(body));
+    }
+    if (url.pathname === '/api/topology-suggest' && req.method === 'GET') {
+      const scope = url.searchParams.get('scope') === 'api' ? 'api' : 'system';
+      const rows = monitors ? monitors.failHours().map(r => ({ ...r, name: scope === 'api' ? Topology.hostOf(r.host) : r.system })) : [];
+      return sendJSON(res, { items: Topology.suggest(rows, topologyStore ? topologyStore.get()[Topology.FIELD[scope]] : []) });
+    }
     if (url.pathname === '/api/workspace' && req.method === 'POST') {
       if (!isLocalOrigin(req.headers.origin) || req.headers['x-widget-action'] !== 'workspace') { res.writeHead(403); return res.end(); }
       try { return sendJSON(res, await changeWorkspace('select', url.searchParams.get('id'))); } catch (e) { res.writeHead(400); return res.end(JSON.stringify({ error: e.message })); }
@@ -1814,6 +1834,12 @@ function startServer() {
       const pack = monitors && monitors.exportSystemPack ? monitors.exportSystemPack(sys) : [];
       return sendJSON(res, { ok: true, system: sys || 'all', exportedAt: new Date().toISOString(), monitors: pack });
     }
+    if (url.pathname === '/api/monitor-import' && req.method === 'POST') {
+      if (!isLocalOrigin(req.headers.origin) || req.headers['x-widget-action'] !== 'monitor-import') { res.writeHead(403); return res.end(); }
+      let body; try { body = await readJsonBody(2 * 1024 * 1024); } catch { res.writeHead(400); return res.end(); }
+      try { return sendJSON(res, { ok: true, ...await monitors.importPack(body?.monitors) }); }
+      catch (e) { return sendJSON(res, { ok: false, error: e.message }); }
+    }
     if (url.pathname === '/api/warroom-report' && req.method === 'GET') {
       const fmt = url.searchParams.get('format') === 'csv' ? 'csv' : 'md';
       const warTools = require('./web/warroom-tools');
@@ -1956,7 +1982,7 @@ ipcMain.handle('config:export', async () => {
   const r = await dialog.showSaveDialog({ defaultPath: 'llm-energy-config.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
   if (r.canceled || !r.filePath) return { canceled: true };
   const cleanOptions = a => Object.fromEntries(Object.entries(a.options || {}).filter(([k]) => ['org','models','gu','username','monthlyQuota','credsPath','project'].includes(k)));
-  const data = { format: 'llm-energy-config', version: 1, accounts: accounts.map(a => ({ name: a.name, type: a.type, favorite: !!a.favorite, monthlyCost: a.monthlyCost || 0, currency: a.currency || 'TWD', temporarySecrets: !!a.temporarySecrets, options: cleanOptions(a) })), monitors: monitors.exportConfig(), settings: { ...insights.publicSettings(), teams: { on: false }, snoozeUntil: 0, maintenanceUntil: 0 } };
+  const data = { format: 'llm-energy-config', version: 1, accounts: accounts.map(a => ({ name: a.name, type: a.type, favorite: !!a.favorite, monthlyCost: a.monthlyCost || 0, currency: a.currency || 'TWD', temporarySecrets: !!a.temporarySecrets, options: cleanOptions(a) })), monitors: monitors.exportConfig(), topology: Topology.shared(topologyStore ? topologyStore.get() : {}), settings: { ...insights.publicSettings(), teams: { on: false }, snoozeUntil: 0, maintenanceUntil: 0 } };
   storage.write(r.filePath, data); return { ok: true, file: r.filePath };
 });
 ipcMain.handle('config:preview', async () => {
@@ -1984,6 +2010,11 @@ ipcMain.handle('config:import', storage.configChange(async (_, token) => {
   accounts = nextAccounts;
   await insights.load({ settingsOnly: true });
   await monitors.reload();
+  // 拓撲與現有關聯合併，不覆蓋；舊版備份沒有這一段
+  if (topologyStore && data.topology && typeof data.topology === 'object') {
+    const cur = topologyStore.get();
+    try { topologyStore.save({ rev: cur.rev, ...Topology.union(cur, data.topology) }); } catch (e) { logError(e); }
+  }
   applyWorkspace();
   scheduleRefresh();
   broadcast();
@@ -2276,12 +2307,14 @@ if (!app.requestSingleInstanceLock()) {
       dir: () => app.getPath('userData'), encrypt, decrypt,
       fetchImpl: (url, init) => net.fetch(url, init),
       desktopNotify, onAlert: event => { if (!event.muted && (event.level === 'bad' || event.kind === 'agent-waiting') && widgetDock) widgetDock.reveal(event.title); }, version: VERSION,
-      dailyExtra: () => reportLib.dailyLines({ summary: tokenUsage ? tokenUsage.summary() : null })   // 每日摘要附上 AI 用量與估算花費
+      dailyExtra: () => reportLib.dailyLines({ summary: tokenUsage ? tokenUsage.summary() : null }),   // 每日摘要附上 AI 用量與估算花費
+      explainApi: alertMerge.explain
     });
     await insights.load();
     news = createNews({ fetchImpl: (u, i) => net.fetch(u, i) });   // 3D 場景新聞看板（AI 與科技新聞）
     agentLog = createAgentLog({ file: path.join(app.getPath('userData'), 'agent-events.jsonl') });
     decisionLog = createDecisionLog({ file: path.join(app.getPath('userData'), 'decisions.json'), onError: logError });
+    topologyStore = createTopologyStore({ file: path.join(app.getPath('userData'), 'topology.json'), onChange: doc => publishStream('topology', doc) });
     monitors = createMonitors({
       app, net, encrypt, decrypt,
       notify: (title, body, group) => insights.onApiNotify(title, body, group),   // 走同一個出口：事件紀錄＋安靜時段＋Teams
@@ -2329,6 +2362,7 @@ if (!app.requestSingleInstanceLock()) {
         const list = agentList();
         if (insights.checkLongWaiting) insights.checkLongWaiting(list);
         for (const { agent, why } of stuck.news(list)) insights.agentStuck(agent, why);
+        for (const x of alertMerge.overdue()) insights.alert({ kind: 'api-down', level: 'bad', channel: 'api', title: `🔴 API 異常 · ${x.name}`, body: x.body });
       } catch (e) { logError(e); }
     }, 60 * 1000);
     if (heartbeat.unref) heartbeat.unref();

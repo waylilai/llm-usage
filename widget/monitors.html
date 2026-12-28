@@ -22,7 +22,10 @@
 
   <main>
     <section id="importBox" class="editor" hidden style="margin-bottom:12px">
-      <h2>批次匯入 cURL／OpenAPI／網址清單</h2>
+      <h2>批次匯入 cURL／OpenAPI／網址清單／設定檔</h2>
+      <label class="field"><span>選擇匯出的設定檔（JSON），或在下方貼上內容</span>
+        <input type="file" id="impFile" accept=".json,application/json">
+      </label>
       <label class="field"><span>預設系統別（選填，OpenAPI 若有 tags 會優先使用）</span>
         <input id="impSystem" maxlength="30" placeholder="例如：OneCMS">
       </label>

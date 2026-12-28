@@ -184,7 +184,7 @@ body .layout{padding-bottom:48px;grid-template-columns:minmax(0,1fr) clamp(20px,
 .quota-row[data-band="mid"] .quota-meter{box-shadow:inset 0 1px 2px rgba(0,0,0,.45),0 0 10px rgba(251,191,36,.18)}
 .quota-row[data-band="low"] .quota-meter{box-shadow:inset 0 1px 2px rgba(0,0,0,.45),0 0 10px rgba(255,148,77,.22)}
 .quota-row[data-band="crit"] .quota-meter{box-shadow:inset 0 1px 2px rgba(0,0,0,.45),0 0 12px rgba(255,92,108,.35)}
-.quota-row[data-band="crit"] .quota-meter i{animation:quotaPulse 1.5s ease-in-out infinite}
+.quota-row[data-band="crit"] .quota-meter i{animation:quotaPulse 1.5s ease-in-out 4}
 @keyframes quotaPulse{50%{filter:brightness(1.28)}}
 .no-animation .quota-row[data-band="crit"] .quota-meter i{animation:none}
 body .legend{color:var(--muted);font-size:12px;line-height:1.65;margin:14px 0 22px}
@@ -265,7 +265,7 @@ body:is(.theme-miner,.theme-canal,.theme-rocket) #scene.no-results::after{
   font-size:9.5px;color:rgba(226,238,250,.68);width:100%;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 2px;
 }
-.pano-col[data-band="crit"] .pano-pct{animation:quotaPulse 1.5s ease-in-out infinite}
+.pano-col[data-band="crit"] .pano-pct{animation:quotaPulse 1.5s ease-in-out 4}
 .no-animation .pano-col[data-band="crit"] .pano-pct{animation:none}
 
 /* ---------- Token 與趨勢預測 ---------- */

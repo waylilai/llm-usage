@@ -27,7 +27,7 @@ const slow = run('偏慢：降檔後穩定，不來回跳', scaled(40)); assert(
 assert.equal(run('很順：升到上限', scaled(8), { start: 1 }).pr, 2.5);
 assert.equal(run('操作中很順：不升檔，避免換解析度的停頓', scaled(8), { start: 1, active: true }).pr, 1);
 assert.equal(run('20ms 左右：不動', 20).changes, 0);
-assert.equal(run('失焦時本來就是 30fps：不算卡', 33, { focus: false }).changes, 0);
+assert.equal(run('失焦時本來就是 12fps：不算卡', 83, { focus: false }).changes, 0);
 assert.equal(run('單次長停頓：不算卡', f => f % 40 ? 16.7 : 900, { start: 2.5 }).changes, 0);
 assert.equal(run('剛載入場景：不算卡', 60, { warm: 1e9 }).changes, 0);
 console.log('自動畫質：8 項檢查通過');

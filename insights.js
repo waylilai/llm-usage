@@ -40,7 +40,7 @@ const pad = n => String(n).padStart(2, '0');
 const fmtTime = t => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const fmtDate = t => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${fmtTime(t)}`; };
 
-module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, desktopNotify, onAlert, now = () => Date.now(), version = '', dailyExtra = null }) {
+module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, desktopNotify, onAlert, now = () => Date.now(), version = '', dailyExtra = null, explainApi = null }) {
   const file = name => path.join(dir(), name);
   const readJSON = (name, fallback) => storage.read(file(name), fallback, x => Array.isArray(fallback) ? Array.isArray(x) : x && typeof x === 'object' && !Array.isArray(x));
   const writeJSON = (name, data) => storage.write(file(name), data);
@@ -431,11 +431,12 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
   }
 
   // 所有提醒的唯一出口：一定寫進事件紀錄；安靜時段內不彈通知也不發 Teams
-  function alert({ kind, level = 'info', title, body, channel }) {
+  // silent：仍寫進事件紀錄，但不彈通知（例如已由根因的通知涵蓋）
+  function alert({ kind, level = 'info', title, body, channel, silent = '' }) {
     const policy = Workspaces.resolve(settings.workspaces)?.notifications || 'all';
     const sceneMuted = policy === 'none' || (policy === 'critical' && level !== 'bad');
-    const muted = inQuiet() || sceneMuted;
-    const event = { id: require('crypto').randomUUID(), t: now(), kind, level, title, body, muted, mutedReason: sceneMuted ? '情境設定' : muted ? '安靜／維護設定' : '', acknowledged: false, delivery: muted ? 'muted' : 'desktop' };
+    const muted = !!silent || inQuiet() || sceneMuted;
+    const event = { id: require('crypto').randomUUID(), t: now(), kind, level, title, body, muted, mutedReason: silent || (sceneMuted ? '情境設定' : muted ? '安靜／維護設定' : ''), acknowledged: false, delivery: muted ? 'muted' : 'desktop' };
     events.push(event);
     if (events.length > MAX_EVENTS) events = events.slice(-MAX_EVENTS);
     saveEvents();
@@ -523,19 +524,24 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
 
   // API 監控那邊的通知也走同一個出口
   const apiGroups = new Map();
-  function onApiNotify(title, body, group) {
+  function onApiNotify(title, body, group, extra = {}) {
     if (group) {
       const key = group + (/異常/.test(title) ? '|down' : '|up');
       let batch = apiGroups.get(key);
       if (!batch) {
         batch = { title, bodies: [] }; apiGroups.set(key, batch);
-        const timer = setTimeout(() => { apiGroups.delete(key); onApiNotify(`${batch.title} · ${group}（${batch.bodies.length} 項）`, batch.bodies.join('\n')); }, 2000);
+        const timer = setTimeout(() => {
+          apiGroups.delete(key);
+          let x = {};
+          try { x = explainApi?.(group, /異常/.test(batch.title)) || {}; } catch { /* 推算失敗就照原本的方式通知 */ }
+          onApiNotify(`${batch.title} · ${group}（${batch.bodies.length} 項）`, batch.bodies.concat(x.note || []).join('\n'), '', { silent: x.silent });
+        }, 2000);
         if (timer.unref) timer.unref();
       }
       batch.bodies.push(body); return;
     }
     const down = /異常/.test(title);
-    alert({ kind: down ? 'api-down' : 'api-up', level: down ? 'bad' : 'good', channel: 'api', title, body });
+    alert({ kind: down ? 'api-down' : 'api-up', level: down ? 'bad' : 'good', channel: 'api', title, body, silent: extra.silent });
   }
 
   // ---------- 每日摘要 ----------

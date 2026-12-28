@@ -19,6 +19,8 @@ const RAW_KEEP_MS = 24 * HOUR;     // 逐筆紀錄只留 24 小時，更早的�
 
 const UNGROUPED = '未分類';
 
+const PACK_FIELDS = ['intervalSec', 'timeoutSec', 'expectText', 'slowMs', 'yellowFrom', 'redAbove', 'failStreak', 'recoverStreak', 'favorite'];
+const MAX_PACK = 500;
 const DEFAULTS = {
   method: 'GET', intervalSec: 60, timeoutSec: 10, expectStatus: '200-399',
   expectText: '', slowMs: 0, yellowFrom: 1, redAbove: 5, enabled: true
@@ -86,6 +88,8 @@ function parseMonitorImport(raw, defaultSystem = '') {
         headers: typeof x.headers === 'string' ? x.headers : '',
         body: typeof x.body === 'string' ? x.body : (x.body ? JSON.stringify(x.body) : ''),
         expectStatus: x.expectStatus || DEFAULTS.expectStatus,
+        // 本程式匯出的檢查設定原樣帶回
+        ...Object.fromEntries(PACK_FIELDS.filter(k => x[k] !== undefined && x[k] !== null && typeof x[k] !== 'object').map(k => [k, x[k]])),
         enabled: !!x.enabled
       }));
     }
@@ -602,7 +606,7 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
         : (Array.isArray(payload) ? payload : []);
       if (!items.length) throw new Error('沒有解析到任何有效的 HTTP/HTTPS API 項目');
       const additions = [];
-      for (const raw of items.slice(0, 100)) {
+      for (const raw of items.slice(0, MAX_PACK)) {
         const m = clean({ ...raw, enabled: payload?.enabled !== undefined ? !!payload.enabled : !!raw.enabled }, { id: crypto.randomUUID().slice(0, 8) });
         if (typeof raw.headers === 'string' && raw.headers.trim()) m.headersEnc = await encrypt(raw.headers.trim(), m.sessionOnly);
         additions.push(m);
@@ -679,12 +683,48 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
     const stats = warTools.summarizePoints(raw);
     return { id: m.id, name: m.name, system: m.system || UNGROUPED, window: winKey, slowMs: Number(m.slowMs) || 0, ssl: sslOf(m.url), points, stats };
   }
+  // 給「建議關聯」用：每支 API 近 30 天哪些小時有檢查、哪些小時有失敗
+  function failHours() {
+    return list.filter(m => m.enabled).map(m => {
+      const seen = new Set(), failed = new Set();
+      for (const r of history[m.id] || []) {
+        const h = Math.floor(r.t / HOUR);
+        seen.add(h);
+        if (r.agg ? r.g < r.n : !r.ok) failed.add(h);
+      }
+      return { system: m.system || UNGROUPED, host: safeUrl(m.url), seen, failed };
+    });
+  }
+  // 匯入本程式匯出的 API 設定：只新增、一律暫停、不接受標頭與內容；完全相同的項目略過，重複匯入不會變成兩份
+  const importPack = storage.configChange(async items => {
+    if (!Array.isArray(items) || !items.length) throw new Error('檔案內沒有 API 設定');
+    if (items.length > MAX_PACK) throw new Error(`一次最多匯入 ${MAX_PACK} 支 API`);
+    const keyOf = m => JSON.stringify([m.system || UNGROUPED, m.name, m.method || 'GET', exportUrl(m.url)]);
+    const seen = new Set(list.map(keyOf)), additions = [];
+    let skipped = 0, invalid = 0;
+    for (const raw of items) {
+      let m;
+      try {
+        const src = raw && typeof raw === 'object' ? raw : {};
+        const picked = Object.fromEntries(['name', 'system', 'url', 'method', 'expectStatus', ...PACK_FIELDS].filter(k => src[k] == null || typeof src[k] !== 'object').map(k => [k, src[k]]));
+        m = clean({ ...picked, enabled: false, sessionOnly: false }, { id: crypto.randomUUID().slice(0, 8) });
+      } catch { invalid++; continue; }
+      if (seen.has(keyOf(m))) { skipped++; continue; }
+      seen.add(keyOf(m));
+      additions.push(m);
+    }
+    if (additions.length) {
+      await saveList([...list, ...additions]);
+      onChange(summaries());
+    }
+    return { added: additions.length, skipped, invalid };
+  });
   const exportUrl = u => { try { const p = new URL(u); return p.origin + p.pathname; } catch { return ''; } };
   const exportSystemPack = sysName => list
     .filter(m => !m.sessionOnly && (!sysName || (m.system || UNGROUPED) === sysName))
     .map(m => ({ ...publicMonitor(m), url: exportUrl(m.url), body: '', headersSet: false, enabled: false, sessionOnly: false }));
   return { exportConfig: () => exportSystemPack(''),
-    exportSystemPack, checkSystem, setMaintenance, setSystemInterval, historyOf,
+    exportSystemPack, checkSystem, setMaintenance, setSystemInterval, historyOf, failHours, importPack,
     prepareImport: entries => serialize([...list, ...entries.map(input => clean({ ...input, enabled: false, sessionOnly: false, headers: '', body: '' }, { id: crypto.randomUUID().slice(0,8) }))]),
     reload: async () => {
       for (const id of Object.keys(timers)) { clearTimeout(timers[id]); delete timers[id]; delete nextCheckAt[id]; }

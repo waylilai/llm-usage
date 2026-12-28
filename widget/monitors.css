@@ -7,7 +7,7 @@
 .light { width: 14px; height: 14px; border-radius: 50%; background: #64748b; flex: none; }
 .light.green { background: #4ade80; box-shadow: 0 0 10px #4ade80; }
 .light.yellow { background: #fbbf24; box-shadow: 0 0 10px #fbbf24; }
-.light.red { background: #f87171; box-shadow: 0 0 12px #f87171; animation: pulse 1.2s ease-in-out infinite; }
+.light.red { background: #f87171; box-shadow: 0 0 12px #f87171; animation: pulse 1.2s ease-in-out 5; }
 .light.paused { background: transparent; border: 2px solid #64748b; }
 @keyframes pulse { 50% { box-shadow: 0 0 2px #f87171; } }
 

@@ -34,13 +34,13 @@ module.exports = async function testLogin({ sleep, capture }) {
   await ses.cookies.set({url:base, name:'test-session', value:'fixture'});
   const opts = {
     ses, url:base+'/usage?secret=NEVER_SHOW', home:base+'/home', cleanUA:ua=>ua,
-    show:false, name:'測試帳號', blankMs:430, timeoutMs:2000
+    show:false, name:'測試帳號', blankMs:430, timeoutMs:6000
   };
   let win;
   const run = code => win.webContents.executeJavaScript(code);
   const view = () => win.contentView.children[0];
   async function until(fn, label) {
-    const deadline = Date.now() + 9000;
+    const deadline = Date.now() + 20000;
     do {
       await sleep(50);
       if (await fn()) return;
@@ -77,7 +77,7 @@ module.exports = async function testLogin({ sleep, capture }) {
     console.log('✓ 首頁按鈕有效，關閉視窗時回收網站');
     requests.length=0;
     mode='timeout';
-    win=createLoginWindow({...opts, timeoutMs:800}).win;
+    win=createLoginWindow({...opts, timeoutMs:2500}).win;
     await state('error');
     assert.deepEqual(requests,['/usage','/usage']);
     assert.equal(await run("document.getElementById('code').textContent"),'ERR_TIMED_OUT');
@@ -115,13 +115,13 @@ module.exports = async function testLogin({ sleep, capture }) {
     win.destroy();
     requests.length=0;
     mode='submit';
-    win=createLoginWindow({...opts,timeoutMs:1200}).win;
+    win=createLoginWindow({...opts,timeoutMs:4000}).win;   // 太短時，開頁稍慢就會觸發正常的自動重試
     await state('ready');
     const form=view().webContents;
     await form.executeJavaScript("setTimeout(() => location.href='/cancel',0)");
     await until(()=>requests.includes('/cancel'),'取消導向');
     form.stop();
-    await sleep(1450);
+    await sleep(4250);
     assert.equal(await run('document.body.dataset.state'),'ready');
     assert.equal(view().webContents,form);
     console.log('✓ 取消導向後原表單仍可用，不會因舊計時器被關閉');

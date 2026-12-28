@@ -256,6 +256,13 @@
       if (!box.hidden) { $('#impMsg').textContent = ''; $('#impText').focus(); }
     };
     $('#impCancel').onclick = () => { $('#importBox').hidden = true; };
+    $('#impFile').onchange = async e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      if (file.size > 4e6) { $('#impMsg').textContent = '檔案過大，無法匯入'; return; }
+      $('#impText').value = await file.text();
+      $('#impMsg').textContent = `已讀取 ${file.name}，按「一鍵匯入」加入`;
+    };
     $('#impRun').onclick = async () => {
       const text = $('#impText').value.trim();
       if (!text) { $('#impText').focus(); return; }
@@ -265,6 +272,7 @@
       try {
         const r = await M.importBatch({ text, system: $('#impSystem').value.trim(), enabled: $('#impEnable').checked });
         $('#impText').value = '';
+        $('#impFile').value = '';
         $('#importBox').hidden = true;
         await load();
         window.dispatchEvent(new Event('monitors-config-changed'));

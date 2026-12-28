@@ -29,7 +29,7 @@
     el.innerHTML = html;
     fragments.set(el, html);
     if (focus) {
-      const replacement = [...el.querySelectorAll('button,select,.ck-node')].find(b =>
+      const replacement = [...el.querySelectorAll('button,.ck-node')].find(b =>
         b.dataset.kind === focus.dataset.kind && b.dataset.id === focus.dataset.id && b.dataset.check === focus.dataset.check
         && b.dataset.openAgent === focus.dataset.openAgent && b.dataset.openTarget === focus.dataset.openTarget);
       replacement?.focus({ preventScroll: true });
@@ -367,6 +367,7 @@
   }
 
   function renderCockpitGlobal() {
+    topology.renderBig();
     const mapBox = $('cockpitMap'), barBox = $('cockpitBars');
     if (!mapBox || !barBox) return;
     const isQ = globalTab === 'quotas';
@@ -953,16 +954,13 @@
   });
 
   const topology = window.createTopologyView({
-    paint, icon, states: M.states, demo, getData: () => data,
+    host: $('watch'), paint, icon, states: M.states, demo, getData: () => data,
     onChange: () => { if (active()) renderCockpitGlobal(); }
   });
-  window.__topology = { open: topology.open };
+  window.__topology = { open: topology.open, openBig: topology.openBig };
   $('topologySettings').addEventListener('click', topology.open);
-  $('cockpitMap').addEventListener('change', e => {
-    if (e.target.matches('[data-topo-focus]')) topology.setFocus(e.target.value);
-  });
   // SVG 節點不是原生按鈕，補上鍵盤開啟
-  $('cockpitMap').addEventListener('keydown', e => {
+  $('watch').addEventListener('keydown', e => {
     const node = e.target.closest('.ck-node[data-kind]');
     if (!node || (e.key !== 'Enter' && e.key !== ' ')) return;
     e.preventDefault();
@@ -990,9 +988,6 @@
     if (rb) saveWallLayout({ ...wallLayout, preset: rb.dataset.railPreset });
     const gt = e.target.closest('[data-gtab]');
     if (gt) setGlobalTab(gt.dataset.gtab);
-    if (e.target.closest('[data-topo-open]')) topology.open();
-    const tv = e.target.closest('[data-topo-view]');
-    if (tv) topology.setView(tv.dataset.topoView);
     // #43 單顆小點點擊直接跳至對應 API 卡片
     const subDot = e.target.closest('.ck-node [data-api-id]');
     const mn = e.target.closest('.ck-node[data-kind]');
@@ -1357,6 +1352,7 @@
       toggleNight: () => $('railNight')?.click(),
       toggleSound: () => $('railSound')?.click(),
       refresh: () => $('wallRetry')?.click(),
+      topology: () => topology.openBig(),
       openSystemIndex: i => { const g = data?.systems?.[i]; if (g) details.open('system', g.name); }
     });
     UX.applyNight();

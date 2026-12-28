@@ -27,6 +27,7 @@
     const out = [];
     out.push({ group: '快速操作', icon: '▣', title: '開啟全站常駐看板', kw: 'wall monitor 常駐 看板 全螢幕', run: () => document.getElementById('wallMode')?.click() });
     out.push({ group: '快速操作', icon: '📐', title: '看板版面與遠距字體設定', sub: '調整區塊顯隱、欄位順序與 100%/125%/150% 字體', kw: 'wall layout font scale 看板 版面 遠距 字體 排序', run: () => { if (!document.body.classList.contains('wall-mode')) document.getElementById('wallMode')?.click(); window.__wallLayout?.open?.(); } });
+    out.push({ group: '戰情室指揮', icon: '🕸️', title: '放大檢視關聯拓撲', sub: '縮放、拖曳，或直接拉線設定關聯', kw: 'topology map zoom 拓撲 關聯 放大 全圖', run: () => window.__topology?.openBig() });
     out.push({ group: '戰情室指揮', icon: '🔗', title: '系統關聯拓撲設定', sub: '設定系統之間的依賴，推算故障影響範圍', kw: 'topology dependency 拓撲 關聯 依賴 影響', run: () => { if (!document.body.classList.contains('wall-mode')) document.getElementById('wallMode')?.click(); window.__topology?.open(); } });
     out.push({ group: '戰情室指揮', icon: '🎬', title: '切換戰情室自動巡檢劇本（Playlist）', sub: '快捷鍵 P · 自動輪播系統態勢／關聯拓撲／額度分布／熱力重置', kw: 'playlist tour auto 輪播 巡檢 戰情室', run: () => document.getElementById('railPlaylist')?.click() });
     out.push({ group: '戰情室指揮', icon: '🌙', title: '切換深夜護眼暗光模式', sub: '快捷鍵 N · 柔和低藍光並保留異常高對比', kw: 'night dim oled 護眼 暗光 夜間', run: () => document.getElementById('railNight')?.click() });
