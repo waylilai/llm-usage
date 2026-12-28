@@ -23,6 +23,50 @@ module.exports = async function testWall({origin,open,capture,check,sleep}) {
   await verify("document.querySelector('[data-gtab=\"burn\"]').click(); !!document.querySelector('.ck-heat-grid') && !!document.querySelector('.ck-reset-list')");
   await capture(w, 'wall-burn');
   await verify("document.querySelector('[data-gtab=\"systems\"]').click(); !!document.querySelector('.ck-subdot[data-api-id]') && !!document.getElementById('wallTicker').textContent.trim()");
+  // 關聯拓撲：示範關聯、影響推算、設定視窗的新增／重複／移除／匯入／清空
+  await verify("document.querySelector('[data-gtab=topology]').click(); cockpitMap.querySelectorAll('.tp-link').length===4 && cockpitMap.querySelector('[data-id=ROG]').dataset.state==='impacted' && cockpitMap.querySelector('[data-id=OneCMS]').dataset.state==='red'");
+  await capture(w, 'wall-topology');
+  await verify("cockpitMap.querySelector('[data-id=OneCMS]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})); watchDetail.open && detailHeading.textContent==='OneCMS'");
+  await run("watchDetail.close()");
+  await run(`
+    topologySettings.click();
+    window.tpForm=topologyDlg.querySelector('form');
+    window.tpLinks=()=>JSON.parse(localStorage.getItem('llm-wall-topology-v1-demo')).links;
+    window.tpMsg=()=>topologyDlg.querySelector('.wl-msg').textContent;
+    window.tpAct=a=>topologyDlg.querySelector('[data-tp-act='+a+']').click();
+    window.tpImport=t=>{topologyDlg.querySelector('textarea').value=t;tpAct('apply-import');};
+    window.tpAdd=(a,b)=>{tpForm.elements.from.value=a;tpForm.elements.to.value=b;tpForm.requestSubmit();};true;
+  `);
+  await verify("topologyDlg.open && topologyDlg.querySelectorAll('.tp-list .wl-row').length===4");
+  await verify("tpAdd('ProArt','ENW'); tpAdd('ProArt','ENW'); tpLinks().length===5 && tpMsg().includes('已存在') && cockpitMap.querySelectorAll('.tp-link').length===5");
+  await verify("tpAdd('ENW','ENW'); tpLinks().length===5 && tpMsg().includes('自己')");
+  await capture(w, 'wall-topology-settings');
+  await verify("topologyDlg.querySelector('[data-tp-del=\"4\"]').click(); tpLinks().length===4 && topologyDlg.contains(document.activeElement)");
+  await verify("tpImport('{壞掉'); tpLinks().length===4 && tpMsg().includes('JSON')");
+  await verify("tpImport(JSON.stringify({links:[{from:'<img src=x onerror=1>',to:'OneCMS'},{from:'OneCMS',to:'ROG'},{from:'ROG',to:'OneCMS'},{from:'ROG',to:'ROG'}]})); tpLinks().length===3 && tpMsg().includes('略過 1') && !document.querySelector('#cockpitMap img,#topologyDlg img') && cockpitMap.querySelector('[data-state=missing]').textContent.includes('<img')");
+  await verify("tpAct('clear'); tpLinks().length===3 && (tpAct('clear'), tpLinks().length===0) && !!cockpitBars.querySelector('[data-topo-open]')");
+  // 依 API：同網域合併為主機、點單支 API 直達明細、關聯與系統檢視分開保存
+  await verify("tpImport(JSON.stringify({links:[],hostLinks:[{from:'rog.example.com',to:'cms.example.com'},{from:'agent.example.com',to:'api.openai.com'}]})); topologyDlg.querySelector('[data-tp-view=api]').click(); tpForm.elements.from.options.length===8 && topologyDlg.querySelectorAll('.tp-list .wl-row').length===2 && tpLinks().length===0");
+  await verify("topologyDlg.close(); cockpitMap.querySelectorAll('.tp-node').length===8 && cockpitMap.querySelector('[data-id=\"cms.example.com\"]').querySelectorAll('.tp-api').length===5 && cockpitMap.querySelector('[data-id=\"rog.example.com\"]').dataset.state==='impacted'");
+  await verify("cockpitMap.querySelector('[data-id=\"cms.example.com\"] .tp-api text').dispatchEvent(new MouseEvent('click',{bubbles:true})); watchDetail.open && detailHeading.textContent==='cms.example.com' && watchDetail.querySelectorAll('article[data-api-id]').length===5");
+  await run("watchDetail.close(); localStorage.removeItem('llm-wall-topology-v1-demo'); window.dispatchEvent(new StorageEvent('storage',{key:'llm-wall-topology-v1-demo'})); document.querySelector('[data-topo-view=api]').click()");
+  await capture(w, 'wall-topology-api');
+  // 下拉選單：全圖／單一主機／單一系統，資料更新時選單不重建
+  await run("window.tpFocus=v=>{const s=cockpitMap.querySelector('[data-topo-focus]');s.focus();s.value=v;s.dispatchEvent(new Event('change',{bubbles:true}));};window.tpNames=()=>[...cockpitMap.querySelectorAll('.tp-node')].map(n=>n.dataset.id).sort().join();true");
+  await verify("cockpitMap.querySelector('[data-topo-focus]').value==='' && cockpitMap.querySelectorAll('[data-topo-focus] optgroup').length===2");
+  await verify("tpFocus('api:agent.example.com'); tpNames()==='agent.example.com,api.anthropic.com,api.openai.com,brainhub.example.com' && document.activeElement.matches('[data-topo-focus]') && document.activeElement.value==='api:agent.example.com'");
+  await capture(w, 'wall-topology-focus');
+  await verify("(async()=>{const s=cockpitMap.querySelector('[data-topo-focus]'),old=window.__monitorsData.list,send=list=>window.dispatchEvent(new CustomEvent('monitors-data',{detail:{list}}));const svg=cockpitMap.querySelector('svg');send(old.map(m=>({...m,current:'red',level:'red'})));await new Promise(r=>setTimeout(r,50));const kept=s.isConnected&&cockpitMap.querySelector('svg')!==svg&&cockpitMap.querySelectorAll('.tp-node[data-state=red]').length===4;send(old);await new Promise(r=>setTimeout(r,50));return kept})()");
+  await verify("tpFocus('system:OneCMS'); tpNames()==='ENW,OneCMS,ROG' && document.querySelector('[data-topo-view=system]').getAttribute('aria-pressed')==='true'");
+  await verify("tpFocus('system:ProArt'); tpNames()==='ProArt' && !!cockpitBars.querySelector('[data-topo-open]')");
+  await verify("tpFocus(''); cockpitMap.querySelectorAll('.tp-link').length===4 && cockpitMap.querySelectorAll('.tp-node').length>4");
+  await run("topologySettings.click(); tpAct('clear'); tpAct('clear'); topologyDlg.close()");
+  // 區塊依 API 數量配置：5 支的 OneCMS 大於 3 支的 ProArt
+  await verify("(()=>{const a=n=>{const r=cockpitMap.querySelector('[data-id='+n+']>rect');return r.getAttribute('width')*r.getAttribute('height')};return a('OneCMS')>a('ProArt') && cockpitMap.querySelectorAll('.tp-api').length===22})()");
+  // 折線顏色依目前狀態變化
+  await verify("new Set(['red','yellow','green'].map(l=>getComputedStyle(systemRows.querySelector('.watch-spark[data-level='+l+'] .wl-stroke')).stroke)).size===3");
+  await verify("cockpitBars.querySelector('[data-topo-open]').click(); topologyDlg.open");
+  await run("topologyDlg.close(); document.querySelector('[data-gtab=systems]').click()");
   await verify("document.getElementById('railNight').click(); document.body.dataset.night==='1'");
   await run("document.getElementById('railNight').click()");
   await verify("document.querySelector('#agentRows button').click(); watchDetail.open && !!watchDetail.querySelector('.robot-form')");

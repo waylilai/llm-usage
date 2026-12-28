@@ -138,10 +138,12 @@
           <h3>全域監控態勢 Global</h3>
           <div class="cockpit-tabs" role="tablist" aria-label="態勢切換">
             <button type="button" role="tab" data-gtab="systems" aria-selected="true">系統延遲態勢</button>
+            <button type="button" role="tab" data-gtab="topology" aria-selected="false">關聯拓撲</button>
             <button type="button" role="tab" data-gtab="quotas" aria-selected="false">額度餘量分布</button>
             <button type="button" role="tab" data-gtab="burn" aria-selected="false">熱力與重置</button>
           </div>
           <span id="cockpitGlobalSub">即時更新</span>
+          <button type="button" id="topologySettings" data-icon="settings" title="系統關聯拓撲設定" aria-label="系統關聯拓撲設定"></button>
         </header>
         <div class="cockpit-global-body">
           <div id="cockpitMap" class="cockpit-map"></div>
@@ -158,7 +160,7 @@
         <div id="nocSysTiles" class="noc-sys-tiles" aria-label="系統節點總覽"></div>
         <div class="system-grid wall-columns"><span>系統 / API</span><span>目前狀態</span><span>最近 30 次延遲走勢</span><span>成功率</span><span>最慢 P95</span></div>
         <div class="wall-rows" id="systemRows"></div>
-        <footer><span class="wall-key"><i></i>成功<i></i>失敗</span><span>成功率與 P95 統計近 1 小時</span></footer>
+        <footer><span class="wall-key" title="折線顏色代表系統目前狀態"><i data-level="green"></i>正常<i data-level="yellow"></i>注意<i data-level="red"></i>異常<i class="is-fail"></i>單次失敗</span><span>成功率與 P95 統計近 1 小時</span></footer>
       </section>
       <section class="wall-panel quotas" aria-label="訂閱額度">
         <header><h3 data-icon="energy">訂閱額度容量</h3><span>四色餘量監控</span><div class="wall-pages"></div></header>
@@ -298,6 +300,8 @@
   <script src="island/scenes/park.js"></script>
   <script src="watch-model.js"></script>
   <script src="wall-layout.js"></script>
+  <script src="topology.js"></script>
+  <script src="topology-view.js"></script>
   <script src="warroom-tools.js"></script>
   <script src="warroom-ux.js"></script>
   <script src="dashboard.js"></script>

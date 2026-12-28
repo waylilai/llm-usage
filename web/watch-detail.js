@@ -92,7 +92,7 @@ window.createWatchDetail = function createWatchDetail({ paint, state, agentName,
           ${['1h', '6h', '24h', '7d'].map(w => `<button type="button" data-win-api="${esc(m.id)}" data-win="${w}" aria-pressed="${winKey === w}">${w}</button>`).join('')}
         </span>
       </div>
-      ${apiLineSvg ? `<div class="detail-api-chart" role="img" aria-label="${esc(m.name)} ${winKey} 檢查折線圖，失敗 ${failures} 次">${apiLineSvg(points, { detailed: true, slowMs, label: m.name })}</div>` : ''}
+      ${apiLineSvg ? `<div class="detail-api-chart" role="img" aria-label="${esc(m.name)} ${winKey} 檢查折線圖，失敗 ${failures} 次">${apiLineSvg(points, { detailed: true, slowMs, label: m.name, level })}</div>` : ''}
       ${causeSummary}
       <div class="detail-api-meta">
         <div>
@@ -120,8 +120,9 @@ window.createWatchDetail = function createWatchDetail({ paint, state, agentName,
   function render() {
     let html, form;
     heading.textContent = title[kind] || id;
-    if (['systems', 'system', 'issues'].includes(kind)) {
+    if (['systems', 'system', 'host', 'issues'].includes(kind)) {
       const rows = kind === 'system' ? data.systems.find(g => g.name === id)?.rows || []
+        : kind === 'host' ? data.items.filter(x => window.Topology.hostOf(x.m.host) === id)
         : kind === 'issues' ? data.issues : data.items;
       const bar = kind === 'system' && rows.length ? systemToolbar(id, rows) : '';
       html = source('monitors') + bar + (rows.map(monitor).join('') || empty(kind === 'issues' ? '目前沒有待處理項目' : '沒有 API 資料'));

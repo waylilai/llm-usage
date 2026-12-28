@@ -291,7 +291,7 @@ body.wall-mode[data-tone=light] .ck-leg,body.wall-mode[data-tone=light] .ck-ax{f
 .cockpit-empty{color:var(--noc-sub);font-size:var(--small)}
 
 /* 右上：Global 態勢卡（分頁＋地圖拓撲＋直條圖） */
-.cockpit-tabs{display:flex;gap:4px;margin-left:8px}
+.cockpit-tabs{display:flex;flex:none;gap:4px;margin-left:8px;white-space:nowrap}
 #watch .cockpit-tabs button{
   padding:3px 10px;border-radius:4px;font-size:clamp(11px,.74vw,13px);font-weight:600;
   color:rgba(226,238,255,.78);background:rgba(15,23,42,.38);border:1px solid transparent;
@@ -478,21 +478,28 @@ body.wall-mode[data-tone=light] #watch .noc-sys-tile{background:#f1f7fd}
 }
 .watch-line{display:flex;align-items:center;min-width:0;height:clamp(24px,3.6vh,44px);overflow:hidden}
 .watch-spark{width:100%;height:100%;display:block}
+/* 折線用高對比色標示目前狀態，與背景對比皆在 4.5:1 以上；單次失敗另以白心紅圈標示 */
+:is(#watch,#watchDetail){--trend-bg:#050a1c;--trend-ok:#2bff9a;--trend-warn:#ffe11a;--trend-bad:#ff5468;--trend-none:#cbd5e1;--trend-core:#ffffff}
+[data-tone=light] :is(#watch,#watchDetail){--trend-bg:#ffffff;--trend-ok:#047857;--trend-warn:#9a5b00;--trend-bad:#c8102e;--trend-none:#475569}
+.watch-spark,.watch-line,.wall-key i{--trend:var(--trend-none)}
+:is(.watch-spark,.watch-line,.wall-key i)[data-level=green]{--trend:var(--trend-ok)}
+:is(.watch-spark,.watch-line,.wall-key i):is([data-level=yellow],[data-level=recovering]){--trend:var(--trend-warn)}
+:is(.watch-spark,.watch-line,.wall-key i)[data-level=red]{--trend:var(--trend-bad)}
+.watch-line{background:var(--trend-bg);border-radius:4px;border-left:3px solid var(--trend)}
 .wl-grid{stroke:rgba(148,163,184,.16);stroke-width:.8;stroke-dasharray:2 3}
 .wl-base{stroke:rgba(148,163,184,.24);stroke-width:.9}
 .wl-empty-line{stroke:var(--line-strong);stroke-width:1.2;stroke-dasharray:4 4;opacity:.6}
-.wl-area{fill:var(--watch-green);opacity:.15}
-.wl-area.is-fail{fill:var(--watch-red);opacity:.16}
-.wl-stroke{fill:none;stroke:var(--watch-green);stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
-.wl-stroke.is-fail{stroke:var(--watch-red);stroke-dasharray:3 2}
-.wl-fail-stem{stroke:var(--watch-red);stroke-width:1;opacity:.55;stroke-dasharray:2 2}
-.wl-fail-dot{fill:var(--watch-red);stroke:#0b1129;stroke-width:1}
-.wl-ok-dot{fill:var(--watch-green);stroke:#0b1129;stroke-width:.8;opacity:.85}
-.wl-last-dot{fill:#facc15;stroke:#0b1129;stroke-width:1.1}
-.wl-last-dot.is-fail{fill:var(--watch-red)}
+.wl-area{fill:var(--trend);opacity:.2}
+.wl-stroke{fill:none;stroke:var(--trend);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.watch-spark[data-level=red] .wl-stroke{stroke-width:2.6}
+.wl-stroke.is-fail{stroke-dasharray:3 2}
+.wl-fail-stem{stroke:var(--trend-bad);stroke-width:1;opacity:.75;stroke-dasharray:2 2}
+.wl-fail-dot{fill:var(--trend-core);stroke:var(--trend-bad);stroke-width:1.6}
+.wl-ok-dot{fill:var(--trend);stroke:#0b1129;stroke-width:.8;opacity:.85}
+.wl-last-dot{fill:var(--trend);stroke:#0b1129;stroke-width:1.1}
+.wl-last-dot.is-fail{fill:var(--trend-bad)}
 .wl-ax{font:9px ui-monospace,Consolas,monospace;fill:#94a3b8}
 .wl-empty-txt{font:10px var(--font-sans);fill:#94a3b8}
-body[data-tone=light] .wl-fail-dot,
 body[data-tone=light] .wl-ok-dot,
 body[data-tone=light] .wl-last-dot{stroke:#ffffff}
 body[data-tone=light] .wl-ax,
@@ -521,8 +528,9 @@ body.no-animation .api-flash-ok,body.no-animation .api-flash-fail{animation:none
 }
 body.wall-mode[data-tone=light] .wall-panel footer{background:rgba(15,32,53,.03)}
 .wall-key{display:flex;align-items:center;gap:5px}
-.wall-key i{color:var(--watch-green);border-radius:2px;width:11px;height:3px}
-.wall-key i+i{color:var(--watch-red);margin-left:9px;width:7px;height:7px;border-radius:50%}
+.wall-key i{color:var(--trend);border-radius:2px;width:14px;height:4px}
+.wall-key i:not(:first-child){margin-left:7px}
+.wall-key i.is-fail{width:9px;height:9px;border-radius:50%;background:var(--trend-core);border:2px solid var(--trend-bad)}
 .wall-rows{--min-row:46px;min-height:0;flex:1;display:grid;grid-auto-rows:minmax(0,1fr)}
 #systemRows{--min-row:50px}
 #agentRows{--min-row:38px}
@@ -839,45 +847,45 @@ body[data-tone=light] .detail-api-chart{background:rgba(15,32,53,.03)}
 }
 
 /* 看板版面與遠距字體設定對話框（#34） */
-#wallLayoutDlg{
+:is(#wallLayoutDlg,#topologyDlg){
   width:min(480px,94vw);max-height:86dvh;margin:auto;padding:0;
   border:1px solid var(--line-strong);border-radius:14px;
   background:var(--surface-1);color:var(--text);box-shadow:0 16px 80px #0007;
 }
-#wallLayoutDlg[open]{display:flex;flex-direction:column}
-#wallLayoutDlg::backdrop{background:#050b14b0}
-#wallLayoutDlg header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--line)}
-#wallLayoutDlg h2{font-size:17px;margin:0}
-#wallLayoutDlg .wl-close{display:flex;align-items:center;justify-content:center;border:1px solid var(--line-strong);border-radius:8px;background:transparent;color:var(--text);padding:6px;cursor:pointer}
-#wallLayoutDlg .wl-body{padding:14px 18px 18px;overflow:auto;display:grid;gap:14px}
-#wallLayoutDlg .wl-sec{display:grid;gap:8px}
-#wallLayoutDlg .wl-label{font-size:12.5px;font-weight:650;color:var(--sub)}
-#wallLayoutDlg .wl-seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-#wallLayoutDlg .wl-seg button,#wallLayoutDlg .wl-io-acts button,#wallLayoutDlg .wl-import button{
+:is(#wallLayoutDlg,#topologyDlg)[open]{display:flex;flex-direction:column}
+:is(#wallLayoutDlg,#topologyDlg)::backdrop{background:#050b14b0}
+:is(#wallLayoutDlg,#topologyDlg) header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--line)}
+:is(#wallLayoutDlg,#topologyDlg) h2{font-size:17px;margin:0}
+:is(#wallLayoutDlg,#topologyDlg) .wl-close{display:flex;align-items:center;justify-content:center;border:1px solid var(--line-strong);border-radius:8px;background:transparent;color:var(--text);padding:6px;cursor:pointer}
+:is(#wallLayoutDlg,#topologyDlg) .wl-body{padding:14px 18px 18px;overflow:auto;display:grid;gap:14px}
+:is(#wallLayoutDlg,#topologyDlg) .wl-sec{display:grid;gap:8px}
+:is(#wallLayoutDlg,#topologyDlg) .wl-label{font-size:12.5px;font-weight:650;color:var(--sub)}
+:is(#wallLayoutDlg,#topologyDlg) .wl-seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+:is(#wallLayoutDlg,#topologyDlg) .wl-seg button,:is(#wallLayoutDlg,#topologyDlg) .wl-io-acts button,:is(#wallLayoutDlg,#topologyDlg) .wl-import button{
   padding:8px 10px;border-radius:8px;border:1px solid var(--line-strong);
   background:color-mix(in srgb,var(--text) 4%,transparent);color:var(--text);font:inherit;font-size:13px;cursor:pointer;
 }
-#wallLayoutDlg .wl-seg button[aria-pressed=true]{color:var(--mint);border-color:var(--mint);background:color-mix(in srgb,var(--mint) 12%,transparent);font-weight:650}
-#wallLayoutDlg .wl-panels{display:grid;gap:6px}
-#wallLayoutDlg .wl-row{
+:is(#wallLayoutDlg,#topologyDlg) .wl-seg button[aria-pressed=true]{color:var(--mint);border-color:var(--mint);background:color-mix(in srgb,var(--mint) 12%,transparent);font-weight:650}
+:is(#wallLayoutDlg,#topologyDlg) .wl-panels{display:grid;gap:6px}
+:is(#wallLayoutDlg,#topologyDlg) .wl-row{
   display:flex;align-items:center;justify-content:space-between;gap:10px;
   padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:color-mix(in srgb,var(--text) 3%,transparent);font-size:13.5px;
 }
-#wallLayoutDlg .wl-row label{display:flex;align-items:center;gap:8px;cursor:pointer;flex:1}
-#wallLayoutDlg .wl-stats-toggle{justify-content:flex-start;gap:8px;cursor:pointer}
-#wallLayoutDlg .wl-order-acts{display:flex;gap:4px}
-#wallLayoutDlg .wl-order-acts button{
+:is(#wallLayoutDlg,#topologyDlg) .wl-row label{display:flex;align-items:center;gap:8px;cursor:pointer;flex:1}
+:is(#wallLayoutDlg,#topologyDlg) .wl-stats-toggle{justify-content:flex-start;gap:8px;cursor:pointer}
+:is(#wallLayoutDlg,#topologyDlg) .wl-order-acts{display:flex;gap:4px}
+:is(#wallLayoutDlg,#topologyDlg) .wl-order-acts button{
   width:28px;height:28px;border-radius:6px;border:1px solid var(--line-strong);
   background:transparent;color:var(--text);cursor:pointer;font-size:13px;
 }
-#wallLayoutDlg .wl-order-acts button:disabled{opacity:.35;cursor:not-allowed}
-#wallLayoutDlg .wl-io-acts{display:flex;flex-wrap:wrap;gap:6px}
-#wallLayoutDlg .wl-import{display:grid;gap:6px}
-#wallLayoutDlg .wl-import textarea{
+:is(#wallLayoutDlg,#topologyDlg) .wl-order-acts button:disabled{opacity:.35;cursor:not-allowed}
+:is(#wallLayoutDlg,#topologyDlg) .wl-io-acts{display:flex;flex-wrap:wrap;gap:6px}
+:is(#wallLayoutDlg,#topologyDlg) .wl-import{display:grid;gap:6px}
+:is(#wallLayoutDlg,#topologyDlg) .wl-import textarea{
   width:100%;box-sizing:border-box;padding:8px;border-radius:8px;border:1px solid var(--line-strong);
   background:var(--base);color:var(--text);font:12px ui-monospace,Consolas,monospace;resize:vertical;
 }
-#wallLayoutDlg .wl-msg{margin:0;font-size:12.5px;color:var(--mint);min-height:1.2em}
+:is(#wallLayoutDlg,#topologyDlg) .wl-msg{margin:0;font-size:12.5px;color:var(--mint);min-height:1.2em}
 
 /* =========================================================
    #41–#60 戰情室進階互動、診斷徽章、跑馬燈、熱力分頁與夜間護眼
@@ -1033,3 +1041,75 @@ body.wall-mode[data-night="1"]{
 body.wall-mode[data-night="1"] #watch{filter:brightness(.86) sepia(.12)}
 body.wall-mode[data-night="1"] #watch [data-level=red]{filter:brightness(1.22)}
 body.wall-mode[data-idle-dim="1"] #watch{filter:brightness(.76) sepia(.14);transition:filter .8s ease}
+
+/* 系統關聯拓撲分頁與設定視窗 */
+#watch #topologySettings{flex:none;padding:4px;border-radius:5px;border:1px solid transparent;color:var(--noc-sub);background:none}
+#watch #topologySettings:hover{color:var(--noc-cyan);border-color:var(--noc-border-strong)}
+.cockpit-global-body[data-view=topology]{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}
+.tp-link{fill:none;stroke:#7f93b2;stroke-width:1.3}
+.tp-link[data-dep=weak]{stroke-dasharray:4 3}
+.tp-link.is-hot{stroke:var(--watch-red);stroke-width:1.8}
+.tp-arrow path{fill:#7f93b2}
+.tp-arrow.is-hot path{fill:var(--watch-red)}
+.tp-node{--tone:var(--watch-unknown)}
+.tp-node[data-state=green]{--tone:var(--watch-green)}
+.tp-node:is([data-state=yellow],[data-state=recovering],[data-state=degraded]){--tone:var(--watch-yellow)}
+.tp-node[data-state=impacted]{--tone:var(--watch-orange)}
+.tp-node[data-state=red]{--tone:var(--watch-red)}
+.tp-node>rect{fill:#141d3d;stroke:var(--tone);stroke-width:1.2}
+.tp-node[data-state=missing]>rect{stroke-dasharray:3 2}
+.tp-node.ck-node:is(:hover,:focus-visible)>rect{fill:#22305c;stroke-width:2.2}
+.tp-name{font:600 9.5px var(--font-sans);fill:#f1f5f9}
+.tp-name.is-small{font-size:8.2px}
+.tp-state{font:7.2px var(--font-sans);fill:var(--tone)}
+.tp-api{--tone:var(--watch-unknown)}
+.tp-api[data-state=green]{--tone:var(--watch-green)}
+.tp-api:is([data-state=yellow],[data-state=recovering]){--tone:var(--watch-yellow)}
+.tp-api[data-state=red]{--tone:var(--watch-red)}
+.tp-api circle{fill:var(--tone)}
+.tp-api text{font:7.4px var(--font-sans);fill:#dbe5f5}
+.tp-api[data-state=red] text{fill:var(--tone);font-weight:700}
+.tp-hit{fill:transparent}
+.tp-api:hover .tp-hit{fill:rgba(125,211,252,.2)}
+body.wall-mode[data-tone=light] .tp-api:not([data-state=red]) text{fill:#1e293b}
+.tp-head{display:flex;align-items:center;justify-content:center;gap:10px}
+.tp-views{display:flex;flex:none;gap:3px}
+#watch .tp-views button{padding:2px 9px;border-radius:4px;border:1px solid var(--noc-border-strong);font-size:11px;color:var(--noc-sub)}
+#watch .tp-views button[aria-pressed=true]{color:var(--noc-cyan);border-color:var(--noc-cyan);background:rgba(56,189,248,.16)}
+#watch .tp-focus{
+  flex:0 1 auto;min-width:0;max-width:230px;padding:2px 6px;border-radius:4px;border:1px solid var(--noc-border-strong);
+  background:#0d1530;color:#f1f5f9;font:inherit;font-size:11px;cursor:pointer;
+}
+#watch .tp-focus:focus-visible{outline:2px solid var(--noc-cyan);outline-offset:1px}
+body.wall-mode[data-tone=light] #watch .tp-focus{background:#fff;color:#0f172a}
+.tp-note{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tp-canvas{display:contents}
+.tp-node.is-focus>rect{stroke-width:2.6}
+#topologyDlg .tp-scope{grid-template-columns:repeat(2,minmax(0,1fr))}
+.tp-iso{font:7.5px var(--font-sans);fill:#94a3b8}
+body.wall-mode[data-tone=light] .tp-node>rect{fill:#ffffff}
+body.wall-mode[data-tone=light] .tp-node.ck-node:is(:hover,:focus-visible)>rect{fill:#e5f1fc}
+body.wall-mode[data-tone=light] .tp-name{fill:#0f172a}
+body.wall-mode[data-tone=light] .tp-iso{fill:#475569}
+.ck-map-foot .tp-key{width:16px;height:0;border-radius:0;border-top:2px solid #7f93b2}
+.ck-map-foot .tp-key.is-weak{border-top-style:dashed}
+.ck-map-foot .tp-key.is-hot{border-top-color:var(--watch-red)}
+.tp-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center}
+#watch .tp-setup{padding:6px 14px;border-radius:6px;border:1px solid var(--noc-cyan);color:var(--noc-cyan)}
+.tp-ok,.tp-more{margin:0;flex:none;font-size:11.5px;color:var(--noc-sub);text-align:center}
+.tp-ok{color:var(--watch-green)}
+#watch .cockpit-global-body[data-view=topology] .ck-reset-row{flex:0 1 40px}
+#topologyDlg{width:min(600px,94vw)}
+#topologyDlg select{
+  min-width:0;padding:7px 8px;border-radius:8px;border:1px solid var(--line-strong);
+  background:var(--base);color:var(--text);font:inherit;font-size:13px;
+}
+#topologyDlg .tp-add{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto auto;align-items:center;gap:8px;font-size:13px}
+#topologyDlg .tp-add button{padding:8px 14px;border-radius:8px;border:1px solid var(--mint);background:transparent;color:var(--mint);font:inherit;font-size:13px;cursor:pointer}
+#topologyDlg .tp-add button:disabled{opacity:.4;cursor:not-allowed}
+#topologyDlg .tp-hint{margin:0;font-size:12.5px;color:var(--sub)}
+#topologyDlg .tp-list{max-height:34dvh;overflow:auto}
+#topologyDlg .tp-pair{flex:1;min-width:0;overflow-wrap:anywhere}
+#topologyDlg .tp-pair :is(em,small){font-style:normal;color:var(--sub);font-size:12px}
+#topologyDlg .tp-del{flex:none;display:flex;padding:6px;border:1px solid var(--line-strong);border-radius:6px;background:transparent;color:var(--text);cursor:pointer}
+@media(max-width:560px){#topologyDlg .tp-add{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}}

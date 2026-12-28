@@ -29,7 +29,7 @@
     el.innerHTML = html;
     fragments.set(el, html);
     if (focus) {
-      const replacement = [...el.querySelectorAll('button')].find(b =>
+      const replacement = [...el.querySelectorAll('button,select,.ck-node')].find(b =>
         b.dataset.kind === focus.dataset.kind && b.dataset.id === focus.dataset.id && b.dataset.check === focus.dataset.check
         && b.dataset.openAgent === focus.dataset.openAgent && b.dataset.openTarget === focus.dataset.openTarget);
       replacement?.focus({ preventScroll: true });
@@ -87,7 +87,7 @@
         unavailable('agents') ? '等待同步' : `工作中 ${busy}`, unavailable('agents') ? 'unknown' : waiting.length ? 'waiting' : 'green', icon('messages')));
   }
 
-  function apiLineSvg(recent, { detailed = false, slowMs = 0, label = '' } = {}) {
+  function apiLineSvg(recent, { detailed = false, slowMs = 0, label = '', level = 'unknown' } = {}) {
     const arr = Array.isArray(recent) ? recent.slice(-60) : [];
     const W = detailed ? 460 : 260, H = detailed ? 82 : 36;
     const L = detailed ? 44 : 5, R = detailed ? 10 : 5, T = detailed ? 10 : 5, B = detailed ? 18 : 4;
@@ -107,7 +107,7 @@
       : `<line class="wl-grid" x1="${L}" x2="${W - R}" y1="${midY}" y2="${midY}"/>
          <line class="wl-base" x1="${L}" x2="${W - R}" y1="${bot}" y2="${bot}"/>`;
     if (!arr.length) {
-      return `<svg class="watch-spark${detailed ? ' is-detail' : ''}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+      return `<svg class="watch-spark${detailed ? ' is-detail' : ''}" data-level="${level}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
         ${axis}<line class="wl-empty-line" x1="${L}" x2="${W - R}" y1="${midY}" y2="${midY}"/>
         ${detailed ? `<text class="wl-empty-txt" x="${(L + pw / 2).toFixed(1)}" y="${(T + ph * 0.5 - 5).toFixed(1)}" text-anchor="middle">等待首次檢查紀錄</text>` : ''}
       </svg>`;
@@ -166,7 +166,7 @@
       }))))}"`
       : '';
     const failCls = allFail ? ' is-fail' : '';
-    return `<svg class="watch-spark${detailed ? ' is-detail' : ''}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" aria-hidden="true"${xhairAttr}>
+    return `<svg class="watch-spark${detailed ? ' is-detail' : ''}" data-level="${level}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" aria-hidden="true"${xhairAttr}>
       ${axis}${slaLine}
       <path class="wl-area${failCls}" d="${areaD}"/>
       <path class="wl-stroke${failCls}" d="${d}"/>
@@ -234,8 +234,8 @@
     return `<button class="system-grid" data-kind="system" data-id="${esc(g.name)}" title="${esc(g.name + ' · ' + label)}">
       <span class="watch-name"><b>${esc(g.name)}</b><small>${esc(label)}</small></span>
       ${state(g.level)}
-      <span class="watch-line" role="img" aria-label="最近 ${g.recent.length} 次檢查，失敗 ${failures} 次">
-        ${apiLineSvg(g.recent)}
+      <span class="watch-line" data-level="${g.level}" role="img" aria-label="目前${M.states[g.level]}，最近 ${g.recent.length} 次檢查，失敗 ${failures} 次">
+        ${apiLineSvg(g.recent, { level: g.level })}
       </span>
       <span class="uptime">${g.uptime == null ? '—' : g.uptime + '%'}</span>
       <span class="p95"><b>${ms(g.p95)}</b><small class="api-cd" data-next-at="${cd.nextAt}" data-iv="${cd.ivSec}" data-paused="${cd.paused ? '1' : ''}"></small></span>
@@ -372,6 +372,8 @@
     const isQ = globalTab === 'quotas';
     const isBurn = globalTab === 'burn';
     const sub = $('cockpitGlobalSub');
+    mapBox.parentElement.dataset.view = globalTab;
+    if (globalTab === 'topology') { topology.render(mapBox, barBox, sub); return; }
     if (sub) text(sub, isBurn ? '24h 消耗熱力與即將重置排程' : isQ ? `${data.accounts.length} 個帳號 · ${data.sessions.length} 個 AI` : `${data.systems.length} 個系統 · ${data.active} 支啟用 API`);
 
     // #45 第 3 分頁：熱力與重置（供手動切換與電視牆 Playlist 自動巡檢）
@@ -916,7 +918,7 @@
   });
   // #45 電視牆自動巡檢、#54 分級音效、#55 報表快照匯出、#56 快捷鍵、#60 深夜護眼
   let playlistOn = UX ? UX.readBool(UX.STORAGE.playlist, false) : false;
-  const GLOBAL_TABS = ['systems', 'quotas', 'burn'];
+  const GLOBAL_TABS = ['systems', 'topology', 'quotas', 'burn'];
   function setGlobalTab(tab) {
     globalTab = GLOBAL_TABS.includes(tab) ? tab : 'systems';
     $('cockpitGlobal')?.querySelectorAll('[data-gtab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.gtab === globalTab)));
@@ -950,6 +952,23 @@
     if (msgEl) msgEl.textContent = msg;
   });
 
+  const topology = window.createTopologyView({
+    paint, icon, states: M.states, demo, getData: () => data,
+    onChange: () => { if (active()) renderCockpitGlobal(); }
+  });
+  window.__topology = { open: topology.open };
+  $('topologySettings').addEventListener('click', topology.open);
+  $('cockpitMap').addEventListener('change', e => {
+    if (e.target.matches('[data-topo-focus]')) topology.setFocus(e.target.value);
+  });
+  // SVG 節點不是原生按鈕，補上鍵盤開啟
+  $('cockpitMap').addEventListener('keydown', e => {
+    const node = e.target.closest('.ck-node[data-kind]');
+    if (!node || (e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    details.open(node.dataset.kind, node.dataset.id);
+  });
+
   $('wallLayout')?.addEventListener('click', openWallLayout);
   $('railLayout')?.addEventListener('click', openWallLayout);
   $('railFilter')?.addEventListener('click', () => $('wallFilter')?.click());
@@ -971,8 +990,11 @@
     if (rb) saveWallLayout({ ...wallLayout, preset: rb.dataset.railPreset });
     const gt = e.target.closest('[data-gtab]');
     if (gt) setGlobalTab(gt.dataset.gtab);
+    if (e.target.closest('[data-topo-open]')) topology.open();
+    const tv = e.target.closest('[data-topo-view]');
+    if (tv) topology.setView(tv.dataset.topoView);
     // #43 單顆小點點擊直接跳至對應 API 卡片
-    const subDot = e.target.closest('.ck-subdot[data-api-id]');
+    const subDot = e.target.closest('.ck-node [data-api-id]');
     const mn = e.target.closest('.ck-node[data-kind]');
     if (mn) details.open(mn.dataset.kind, mn.dataset.id, subDot ? { focusApiId: subDot.dataset.apiId } : undefined);
   });
@@ -1275,6 +1297,7 @@
       requested = false; syncWake();
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       if (layoutDlg.open) layoutDlg.close();
+      topology.close();
     }
     window.dispatchEvent(new Event('wall-change'));
     nextCycle = Date.now() + 15000;
@@ -1307,7 +1330,9 @@
     nextCycle = Date.now() + 15000;
     if (!$('watchDetail').open) {
       if (playlistOn && !$('cockpitGlobal')?.matches(':hover,:focus-within')) {
-        setGlobalTab(GLOBAL_TABS[(GLOBAL_TABS.indexOf(globalTab) + 1) % GLOBAL_TABS.length]);
+        // 還沒設定關聯時，巡檢略過空的拓撲頁
+        const tour = GLOBAL_TABS.filter(t => t !== 'topology' || topology.hasLinks());
+        setGlobalTab(tour[(tour.indexOf(globalTab) + 1) % tour.length]);
       }
       if (rotate) {
         for (const p of panels) {
