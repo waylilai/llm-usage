@@ -54,10 +54,16 @@
   }
 
   // #47 SSL 憑證到期狀態判讀
-  function sslBadge(ssl) {
-    if (!ssl || !Number.isFinite(ssl.daysLeft)) return null;
-    const d = Math.floor(ssl.daysLeft);
-    if (d <= 0) return { level: 'red', label: 'SSL 已過期', daysLeft: d };
+  function sslBadge(ssl, nowMs = Date.now()) {
+    const remaining = Number.isFinite(ssl?.expiresAt) ? ssl.expiresAt - nowMs
+      : Number.isFinite(ssl?.daysLeft) ? ssl.daysLeft * 86400e3 : NaN;
+    if (!Number.isFinite(remaining)) return null;
+    const d = Math.floor(remaining / 86400e3);
+    if (remaining <= 0) return { level: 'red', label: 'SSL 已過期', daysLeft: d };
+    if (d === 0) {
+      const hours = Math.floor(remaining / 3600e3);
+      return { level: 'red', label: hours ? `SSL 剩 ${hours} 小時` : 'SSL 剩不到 1 小時', daysLeft: 0 };
+    }
     if (d <= 7) return { level: 'red', label: `SSL 剩 ${d} 天`, daysLeft: d };
     if (d <= 30) return { level: 'yellow', label: `SSL 剩 ${d} 天`, daysLeft: d };
     return { level: 'green', label: `SSL ${d} 天`, daysLeft: d };
@@ -131,25 +137,27 @@
   }
 
   // #51 & #53 額度速率、歸零倒數與防浪費標記
+  function resetTimestamp(value) {
+    if (typeof value === 'number') return value;
+    if (typeof value !== 'string' || !value.trim()) return NaN;
+    return Number.isFinite(Number(value)) ? Number(value) : Date.parse(value);
+  }
+
   function quotaInsights(q, predictions, nowMs = Date.now()) {
     const left = q?.left;
     const preds = Array.isArray(predictions) ? predictions : [];
-    const match = preds.find(r => r && r.id === q?.p?.id && (!q?.win?.label || r.label === q.win.label)) ||
-      preds.find(r => r && r.id === q?.p?.id) || null;
+    const win = q?.win, reset = resetTimestamp(win?.resetAt);
+    const resetMin = Number.isFinite(reset) && reset > nowMs ? Math.ceil((reset - nowMs) / 60000) : null;
+    const match = resetMin && q?.p?.id && win.label && Number.isFinite(win.used) && preds.find(r =>
+      r && r.id === q.p.id && r.label === win.label && r.used === win.used && resetTimestamp(r.resetAt) === reset
+      && Number.isFinite(r.sampleTo) && r.sampleTo >= nowMs - 15 * 60000 && r.sampleTo <= nowMs);
     const ratePerHour = match && Number.isFinite(match.ratePerHour) && match.ratePerHour > 0.2
       ? Math.round(match.ratePerHour * 10) / 10
       : null;
     let etaMin = null;
-    if (match && Number.isFinite(match.etaAt) && match.etaAt > nowMs) {
+    if (match && match.state === 'short' && match.beforeReset !== false
+        && Number.isFinite(match.etaAt) && match.etaAt > nowMs && match.etaAt < reset) {
       etaMin = Math.max(1, Math.round((match.etaAt - nowMs) / 60000));
-    } else if (ratePerHour && left != null && left > 0) {
-      etaMin = Math.max(1, Math.round((left / ratePerHour) * 60));
-    }
-    let resetMin = null;
-    const rAt = q?.win?.resetAt;
-    if (rAt) {
-      const ts = typeof rAt === 'number' ? rAt : Date.parse(rAt);
-      if (Number.isFinite(ts) && ts > nowMs) resetMin = Math.ceil((ts - nowMs) / 60000);
     }
     const expiringHigh = left != null && left >= 60 && resetMin != null && resetMin <= 180;
     const burnText = ratePerHour ? `-${ratePerHour}%/h` : '';
@@ -167,19 +175,29 @@
   }
 
   // #55 產出戰情室 Markdown / CSV 報表
+  function formatReportTime(now = new Date()) {
+    const offset = -now.getTimezoneOffset(), abs = Math.abs(offset);
+    const pad = n => String(n).padStart(2, '0');
+    const local = new Date(now.getTime() + offset * 60000).toISOString().slice(0, 19).replace('T', ' ');
+    return `${local} ${offset < 0 ? '-' : '+'}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+  }
+
+  const mdCell = value => String(value ?? '').replace(/[\\|]/g, '\\$&').replace(/[\r\n]+/g, ' ');
+  const mdRow = cells => '| ' + cells.map(mdCell).join(' | ') + ' |';
+
   function buildWarRoomReport(snapshot, opts = {}) {
     const now = opts.now || new Date();
     const fmt = opts.format === 'csv' ? 'csv' : 'md';
     const systems = Array.isArray(snapshot?.systems) ? snapshot.systems : [];
     const accounts = Array.isArray(snapshot?.accounts) ? snapshot.accounts : [];
     const sessions = Array.isArray(snapshot?.sessions) ? snapshot.sessions : [];
-    const ts = now.toISOString().replace('T', ' ').slice(0, 19);
+    const ts = formatReportTime(now);
 
     if (fmt === 'csv') {
       const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
       const lines = ['類別,名稱,狀態,數值/可用率,P95/重置,備註'];
       for (const g of systems) {
-        const sslWarn = g.rows.map(r => sslBadge(r.m.ssl)).filter(b => b && b.level !== 'green').map(b => b.label).join(';');
+        const sslWarn = g.rows.map(r => sslBadge(r.m.ssl, now.getTime())).filter(b => b && b.level !== 'green').map(b => b.label).join(';');
         lines.push([
           'API系統', g.name, g.level,
           g.uptime == null ? '' : g.uptime + '%',
@@ -200,13 +218,15 @@
       return '\uFEFF' + lines.join('\r\n');
     }
 
+    const { green = 0, yellow = 0, recovering = 0, red = 0 } = snapshot?.counts || {};
+    const unknown = snapshot?.counts?.unknown ?? Math.max(0, (snapshot?.active ?? 0) - green - yellow - recovering - red);
     const out = [
       `# AI監控中心 — 戰情室營運報告`,
       `> 產出時間：${ts}`,
       ``,
       `## 1. 全站摘要`,
-      `- 啟用 API：${snapshot?.active ?? 0} 支（正常 ${snapshot?.counts?.green ?? 0}／注意 ${(snapshot?.counts?.yellow ?? 0) + (snapshot?.counts?.recovering ?? 0)}／異常 ${snapshot?.counts?.red ?? 0}）`,
-      `- 訂閱帳號：${accounts.length} 個（最低剩餘：${snapshot?.minimum ? `${snapshot.minimum.p.name} ${Math.round(snapshot.minimum.left)}%` : '—'}）`,
+      `- 啟用 API：${snapshot?.active ?? 0} 支（正常 ${green}／注意 ${yellow + recovering}／異常 ${red}／待確認 ${unknown}）`,
+      `- 訂閱帳號：${accounts.length} 個（最低剩餘：${snapshot?.minimum ? `${mdCell(snapshot.minimum.p.name)} ${Math.round(snapshot.minimum.left)}%` : '—'}）`,
       `- AI 工作階段：${sessions.length} 個（待回應 ${snapshot?.waiting?.length ?? 0}／工作中 ${snapshot?.busy ?? 0}）`,
       ``,
       `## 2. 系統與 API 健康矩陣`,
@@ -215,16 +235,17 @@
     ];
     for (const g of systems) {
       const notes = [];
-      if (g.issues?.length) notes.push(`異常：${g.issues.map(x => x.m.name).join('、')}`);
-      const sslWarns = g.rows.map(r => sslBadge(r.m.ssl)).filter(b => b && b.level !== 'green');
+      if (g.issues?.length) notes.push(`需關注：${g.issues.map(x => x.m.name).join('、')}`);
+      const sslWarns = g.rows.map(r => sslBadge(r.m.ssl, now.getTime())).filter(b => b && b.level !== 'green');
       if (sslWarns.length) notes.push(sslWarns.map(b => b.label).join('、'));
       const anom = g.rows.map(r => detectLatencyAnomaly(r.m)).filter(Boolean);
       if (anom.length) notes.push(`效能劣化 ×${Math.max(...anom.map(a => a.ratio))}`);
-      out.push(`| ${g.name} | ${g.level} | ${g.rows.length} | ${g.uptime == null ? '—' : g.uptime + '%'} | ${g.p95 == null ? '—' : g.p95 + ' ms'} | ${notes.join('；') || '正常'} |`);
+      out.push(mdRow([g.name, g.level, g.rows.length, g.uptime == null ? '—' : g.uptime + '%',
+        g.p95 == null ? '—' : g.p95 + ' ms', notes.join('；') || (g.level === 'green' ? '正常' : '—')]));
     }
     out.push(``, `## 3. 訂閱額度餘量`, `| 平台 | 週期 | 剩餘額度 | 狀態 |`, `|---|---|---:|---|`);
     for (const q of accounts) {
-      out.push(`| ${q.p?.name || '—'} | ${q.win?.label || '—'} | ${q.left == null ? '—' : Math.round(q.left) + '%'} | ${q.level || 'unknown'} |`);
+      out.push(mdRow([q.p?.name || '—', q.win?.label || '—', q.left == null ? '—' : Math.round(q.left) + '%', q.level || 'unknown']));
     }
     return out.join('\n');
   }
@@ -239,6 +260,7 @@
     synthesizeWindowPoints,
     quotaInsights,
     activeMuteUntil,
+    formatReportTime,
     buildWarRoomReport
   };
 });

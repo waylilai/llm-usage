@@ -20,7 +20,7 @@ const RAW_KEEP_MS = 24 * HOUR;     // 逐筆紀錄只留 24 小時，更早的�
 const UNGROUPED = '未分類';
 
 const PACK_FIELDS = ['intervalSec', 'timeoutSec', 'expectText', 'slowMs', 'yellowFrom', 'redAbove', 'failStreak', 'recoverStreak', 'favorite'];
-const MAX_PACK = 500;
+const MAX_IMPORT_BYTES = 12 * 1024 * 1024;
 const DEFAULTS = {
   method: 'GET', intervalSec: 60, timeoutSec: 10, expectStatus: '200-399',
   expectText: '', slowMs: 0, yellowFrom: 1, redAbove: 5, enabled: true
@@ -80,7 +80,10 @@ function parseMonitorImport(raw, defaultSystem = '') {
     let data;
     try { data = JSON.parse(text); } catch { throw new Error('JSON 格式無法解析'); }
     if (Array.isArray(data)) {
-      return data.filter(x => x && x.url).map(x => ({
+      const invalid = data.findIndex(x => !x || typeof x.url !== 'string' || !x.url.trim());
+      if (invalid >= 0) throw new Error('第 ' + (invalid + 1) + ' 項缺少有效網址');
+      return data.map(x => ({
+        redacted: x.redacted === true,
         name: String(x.name || '').slice(0, 40),
         system: String(x.system || defaultSystem || UNGROUPED).slice(0, 30),
         url: String(x.url),
@@ -111,7 +114,6 @@ function parseMonitorImport(raw, defaultSystem = '') {
           const tag = Array.isArray(op.tags) && op.tags[0] ? String(op.tags[0]).slice(0, 30) : sys;
           const title = String(op.summary || op.operationId || `${m.toUpperCase()} ${p}`).slice(0, 40);
           out.push({ name: title, system: defaultSystem ? sys : tag, url: fullUrl, method: m.toUpperCase(), headers: '', body: '', enabled: false });
-          if (out.length >= 100) return out;
         }
       }
       return out;
@@ -132,7 +134,7 @@ function parseMonitorImport(raw, defaultSystem = '') {
       }
     }
   }
-  return out.filter(Boolean).slice(0, 100);
+  return out.filter(Boolean);
 }
 
 module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, onChange, directFetch = typeof fetch === 'function' ? fetch : null }) {
@@ -150,6 +152,7 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
   const sslCache = new Map(); // host:port -> { checkedAt, info }（#47 SSL 憑證到期掃描）
   const sslInFlight = new Set();
   const inFlight = new Map();
+  const scheduledChecks = new WeakSet();
   let dirty = false;
 
   // #47 非同步背景探測 HTTPS 憑證到期日（快取 6 小時，絕不阻塞正常 API 檢查）
@@ -273,10 +276,10 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
     return out.concat(arr.slice(i));
   }
   // 加權百分位數：逐筆成功的延遲權重 1；統計裡每個樣本的權重 = 該小時成功次數 / 樣本數
-  function weightedP95(items) {
+  function weightedPercentile(items, p = .95) {
     if (!items.length) return null;
     items.sort((a, b) => a.v - b.v);
-    const total = items.reduce((s, x) => s + x.w, 0), need = total * .95 - 1e-9;
+    const total = items.reduce((s, x) => s + x.w, 0), need = total * p - 1e-9;
     let cum = 0;
     for (const x of items) { cum += x.w; if (cum >= need) return x.v; }
     return items[items.length - 1].v;
@@ -333,7 +336,7 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       } catch (e) {
         // Chromium 網路層（net.fetch）長時間執行後可能因網路／Proxy 切換卡在錯誤狀態，
         // 而直接呼叫同一個網址是通的。逾時以外的連線錯誤改用 Node 直接連線再試一次。
-        if (ctrl.signal.aborted || !directFetch) throw e;
+        if (ctrl.signal.aborted || !directFetch || !['GET', 'HEAD'].includes(method)) throw e;
         try { r = await directFetch(m.url, init()); }
         catch (e2) { if (!ctrl.signal.aborted) e2.firstErr = e; throw e2; }
       }
@@ -354,7 +357,7 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       const detail = aborted ? '' : [...new Set([e && e.firstErr && errDetail(e.firstErr), errDetail(e)].filter(Boolean))].join(' / ');
       return {
         t: started, ok: false, ms: Date.now() - started, status: 0,
-        err: aborted ? '逾時' : '無法連線' + (detail ? `（${detail}）` : '（請檢查網路、DNS 或憑證）')
+        err: (!['GET', 'HEAD'].includes(method) ? '執行結果未知，未重送。' : '') + (aborted ? '逾時' : '無法連線' + (detail ? `（${detail}）` : '（請檢查網路、DNS 或憑證）'))
       };
     } finally {
       clearTimeout(timer);
@@ -394,7 +397,7 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
         samples += a.n; goodCount += a.g;
         for (const v of a.lat) items.push({ v, w: a.g / a.lat.length });
       }
-      return { days, samples, successRate: samples ? Math.round(goodCount / samples * 1000) / 10 : null, p95: weightedP95(items) };
+      return { days, samples, successRate: samples ? Math.round(goodCount / samples * 1000) / 10 : null, p95: weightedPercentile(items) };
     });
     const sysName = m.system || UNGROUPED;
     const recentRows = h.slice(-30).map(r => ({
@@ -446,12 +449,13 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       probeTlsSoon(m.url);
       (history[m.id] = history[m.id] || []).push(rec);
       dirty = true; trimSoon();
-      if (m.enabled) nextCheckAt[m.id] = Date.now() + Math.max(10, Number(m.intervalSec) || DEFAULTS.intervalSec) * 1000;
+      // 只有排程器在等這次請求時，下一次檢查才從完成時間起算。
+      if (scheduledChecks.has(m)) nextCheckAt[m.id] = Date.now() + Math.max(10, Number(m.intervalSec) || DEFAULTS.intervalSec) * 1000;
       const s = remember(m, summary(m));
       const isMuted = mutedUntilOf(m.system || UNGROUPED) > Date.now();
-      if (s.current === 'red' && !incidents[m.id]) {
+      if (!isMuted && s.current === 'red' && !incidents[m.id]) {
         incidents[m.id] = true;
-        if (!isMuted) notify('🔴 API 異常', `${m.system || UNGROUPED} / ${m.name}：連續異常 ${s.streak} 次（${rec.err}）`, m.system || UNGROUPED);
+        notify('🔴 API 異常', `${m.system || UNGROUPED} / ${m.name}：連續異常 ${s.streak} 次（${rec.err}）`, m.system || UNGROUPED);
       }
       if (incidents[m.id] && rec.ok && s.streak >= (m.recoverStreak || 2)) {
         incidents[m.id] = false;
@@ -474,7 +478,9 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       if (timerGen[m.id] !== gen) return;
       const cur = list.find(x => x.id === m.id);
       if (!cur || !cur.enabled) { delete nextCheckAt[m.id]; return; }
+      scheduledChecks.add(cur);
       try { await check(cur); } catch (e) { console.error(e); }
+      finally { scheduledChecks.delete(cur); }
       if (timerGen[m.id] === gen && list.find(x => x.id === m.id) === cur && cur.enabled) {
         const ivMs = Math.max(10, Number(cur.intervalSec) || DEFAULTS.intervalSec) * 1000;
         nextCheckAt[cur.id] = Date.now() + ivMs;
@@ -506,17 +512,23 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
     if (/^[a-z][a-z\d+.-]*:/i.test(url) && !/^https?:\/\//i.test(url)) throw new Error('只接受 HTTP / HTTPS 網址');
     if (url && !/^https?:\/\//i.test(url)) url = 'https://' + url;
     try { if (!['http:', 'https:'].includes(new URL(url).protocol)) throw new Error(); } catch { throw new Error('網址格式不正確，只接受 HTTP / HTTPS'); }
-    if (input.expectStatus && !/^\d{3}(-\d{3})?(\s*,\s*\d{3}(-\d{3})?)*$/.test(String(input.expectStatus))) throw new Error('狀態碼格式不正確');
+    const method = String(input.method || DEFAULTS.method).trim().toUpperCase();
+    if (!['GET', 'POST', 'HEAD', 'PUT'].includes(method)) throw new Error('不支援的 HTTP 方法，僅接受 GET、POST、HEAD 或 PUT');
+    const spec = String(input.expectStatus || DEFAULTS.expectStatus).trim();
+    for (const part of spec.split(',')) {
+      const range = /^([1-5]\d{2})(?:-([1-5]\d{2}))?$/.exec(part.trim());
+      if (!range || (range[2] && Number(range[1]) > Number(range[2]))) throw new Error('狀態碼格式不正確，請使用 100–599 並依小到大設定範圍');
+    }
     const m = {
       ...old,
       name: String(input.name || '').trim().slice(0, 40) || safeUrl(url),
       system: String(input.system || '').trim().slice(0, 30) || UNGROUPED,
       url,
-      method: ['GET', 'POST', 'HEAD', 'PUT'].includes(String(input.method).toUpperCase()) ? String(input.method).toUpperCase() : 'GET',
+      method,
       body: String(input.body || ''),
       intervalSec: n(input.intervalSec, DEFAULTS.intervalSec, 10),
       timeoutSec: n(input.timeoutSec, DEFAULTS.timeoutSec, 1),
-      expectStatus: String(input.expectStatus || DEFAULTS.expectStatus).trim(),
+      expectStatus: spec,
       expectText: String(input.expectText || ''),
       slowMs: n(input.slowMs, 0),
       yellowFrom: n(input.yellowFrom, DEFAULTS.yellowFrom, 1),
@@ -601,20 +613,13 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
 
     // 批次匯入 cURL／OpenAPI／JSON 清單
     ipcMain.handle('monitors:importBatch', storage.configChange(async (_, payload) => {
+      if (typeof payload?.text === 'string' && Buffer.byteLength(payload.text) > MAX_IMPORT_BYTES) throw new Error('設定內容超過 12 MiB，請分批匯入');
       const items = typeof payload?.text === 'string'
         ? parseMonitorImport(payload.text, payload.system || '')
         : (Array.isArray(payload) ? payload : []);
       if (!items.length) throw new Error('沒有解析到任何有效的 HTTP/HTTPS API 項目');
-      const additions = [];
-      for (const raw of items.slice(0, MAX_PACK)) {
-        const m = clean({ ...raw, enabled: payload?.enabled !== undefined ? !!payload.enabled : !!raw.enabled }, { id: crypto.randomUUID().slice(0, 8) });
-        if (typeof raw.headers === 'string' && raw.headers.trim()) m.headersEnc = await encrypt(raw.headers.trim(), m.sessionOnly);
-        additions.push(m);
-      }
-      await saveList([...list, ...additions]);
-      additions.forEach((m, i) => schedule(m, 400 + i * 250));
-      onChange(summaries());
-      return { added: additions.length, monitors: list.map(publicMonitor) };
+      const result = await addMonitors(items, { desktop: true, enabled: payload?.enabled });
+      return { ...result, monitors: list.map(publicMonitor) };
     }));
   }
 
@@ -636,7 +641,7 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
     return { system: k, mutedUntil: mutedUntilOf(k) };
   }
   // #50 系統批次調整檢查週期
-  async function setSystemInterval(sysName, intervalSec) {
+  const setSystemInterval = storage.configChange(async (sysName, intervalSec) => {
     const k = String(sysName || UNGROUPED).trim();
     const sec = Math.max(10, Math.min(3600, Math.round(Number(intervalSec) || DEFAULTS.intervalSec)));
     let updated = 0;
@@ -650,7 +655,7 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
     next.filter(m => (m.system || UNGROUPED) === k && m.enabled).forEach((m, i) => schedule(m, 300 + i * 200));
     onChange(summaries());
     return { updated, system: k, intervalSec: sec };
-  }
+  });
   // #42 單支 API 多時間窗歷史查詢（1h / 6h / 24h / 7d）
   function historyOf(id, winKey = '1h') {
     const m = list.find(x => x.id === id);
@@ -658,13 +663,21 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
     const all = history[m.id] || [];
     const spanHours = ({ '1h': 1, '6h': 6, '24h': 24, '7d': 168 })[winKey] || 1;
     const from = Date.now() - spanHours * HOUR;
-    const raw = [];
+    const raw = [], latencies = [];
+    let samples = 0, failures = 0, unknownFailures = 0;
     for (const r of all) {
       if (r.agg) {
-        if (r.t + HOUR < from) continue;
+        if (r.t + HOUR <= from) continue;
+        samples += r.n;
+        failures += r.n - r.g;
+        unknownFailures += r.n - r.g;
+        for (const v of r.lat) latencies.push({ v, w: r.g / r.lat.length });
         const avg = Array.isArray(r.lat) && r.lat.length ? Math.round(r.lat.reduce((a, b) => a + b, 0) / r.lat.length) : 0;
-        raw.push({ t: r.t, ok: r.g >= r.n, ms: avg, err: r.g < r.n ? `失敗 ${r.n - r.g}/${r.n}` : '' });
+        raw.push({ t: r.t, agg: true, ok: r.g >= r.n, ms: avg, err: r.g < r.n ? `失敗 ${r.n - r.g}/${r.n}` : '' });
       } else if (r.t >= from) {
+        samples++;
+        if (r.ok) latencies.push({ v: r.ms, w: 1 });
+        else failures++;
         raw.push({ t: r.t, ok: r.ok, ms: r.ms, status: r.status, err: r.err, errType: r.ok ? null : warTools.classifyError(r.err, r.status) });
       }
     }
@@ -680,7 +693,14 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
         return { t: chunk[chunk.length - 1].t, ok: true, ms: okMs.length ? Math.round(Math.max(...okMs)) : 0, err: '' };
       });
     }
-    const stats = warTools.summarizePoints(raw);
+    // 折線圖只留代表點，統計使用實際樣本數。彙總後無法還原原始錯誤類型。
+    const breakdown = warTools.errorBreakdown(raw.filter(r => !r.agg));
+    if (unknownFailures) breakdown.push({ code: 'UNKNOWN', label: '已彙總，原因未知', tone: 'yellow', count: unknownFailures });
+    const stats = {
+      total: samples, fails: failures, uptime: samples ? Math.round((samples - failures) * 1000 / samples) / 10 : null,
+      p50: weightedPercentile(latencies, .5), p95: weightedPercentile(latencies), p99: weightedPercentile(latencies, .99),
+      breakdown: breakdown.sort((a, b) => b.count - a.count)
+    };
     return { id: m.id, name: m.name, system: m.system || UNGROUPED, window: winKey, slowMs: Number(m.slowMs) || 0, ssl: sslOf(m.url), points, stats };
   }
   // 給「建議關聯」用：每支 API 近 30 天哪些小時有檢查、哪些小時有失敗
@@ -695,36 +715,91 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       return { system: m.system || UNGROUPED, host: safeUrl(m.url), seen, failed };
     });
   }
-  // 匯入本程式匯出的 API 設定：只新增、一律暫停、不接受標頭與內容；完全相同的項目略過，重複匯入不會變成兩份
-  const importPack = storage.configChange(async items => {
+  // 匯入本程式匯出的 API 設定：只新增、匯入後自動啟用；接受明文的網址參數、標頭與內容，不接受密文欄位。
+  // 完整設定依請求與檢查規則去重。明確標示脫敏的清單只能比較匯出時可見的部分。
+  function importKey(m, headers, redacted = false) {
+    return JSON.stringify([m.system || UNGROUPED, m.name, m.method || 'GET',
+      redacted ? exportUrl(m.url) : m.url, redacted ? '' : m.body || '', redacted ? '' : headers,
+      m.expectStatus || DEFAULTS.expectStatus, ...PACK_FIELDS.map(k => m[k] ?? DEFAULTS[k] ?? (k === 'favorite' ? false : 2))]);
+  }
+  const importPack = storage.configChange((items, combined) => addMonitors(items, { combined }));
+  async function addMonitors(items, { desktop = false, enabled, combined } = {}) {
     if (!Array.isArray(items) || !items.length) throw new Error('檔案內沒有 API 設定');
-    if (items.length > MAX_PACK) throw new Error(`一次最多匯入 ${MAX_PACK} 支 API`);
-    const keyOf = m => JSON.stringify([m.system || UNGROUPED, m.name, m.method || 'GET', exportUrl(m.url)]);
-    const seen = new Set(list.map(keyOf)), additions = [];
-    let skipped = 0, invalid = 0;
-    for (const raw of items) {
-      let m;
+    const seen = new Set(), publicKeys = new Set(), additions = [];
+    for (const x of list) {
+      const headers = x.headersEnc ? (await decrypt(x.headersEnc)).trim() : '';
+      seen.add(importKey(x, headers));
+      publicKeys.add(importKey(x, '', true));
+    }
+    let skipped = 0, invalid = 0, firstError;
+    for (const [index, raw] of items.entries()) {
+      let m, headers;
       try {
         const src = raw && typeof raw === 'object' ? raw : {};
-        const picked = Object.fromEntries(['name', 'system', 'url', 'method', 'expectStatus', ...PACK_FIELDS].filter(k => src[k] == null || typeof src[k] !== 'object').map(k => [k, src[k]]));
-        m = clean({ ...picked, enabled: false, sessionOnly: false }, { id: crypto.randomUUID().slice(0, 8) });
-      } catch { invalid++; continue; }
-      if (seen.has(keyOf(m))) { skipped++; continue; }
-      seen.add(keyOf(m));
+        if (typeof src.url !== 'string' || (src.method != null && typeof src.method !== 'string')) throw new Error('網址或方法格式不正確');
+        const picked = Object.fromEntries(['name', 'system', 'url', 'method', 'expectStatus', ...PACK_FIELDS]
+          .filter(k => src[k] == null || typeof src[k] !== 'object').map(k => [k, src[k]]));
+        headers = typeof src.headers === 'string' ? src.headers.trim() : '';
+        const body = src.body && typeof src.body === 'object' ? JSON.stringify(src.body) : src.body;
+        m = clean({ ...picked, body, enabled: desktop ? !!(enabled ?? src.enabled) : true, sessionOnly: desktop && !!src.sessionOnly },
+          { id: crypto.randomUUID().slice(0, 8) });
+      } catch (e) {
+        const reason = '第 ' + (index + 1) + ' 項：' + e.message;
+        if (desktop || combined) throw new Error(reason);
+        firstError ||= reason;
+        invalid++;
+        continue;
+      }
+      const key = importKey(m, headers);
+      if (seen.has(key) || (raw.redacted === true && publicKeys.has(importKey(m, '', true)))) { skipped++; continue; }
+      seen.add(key);
+      publicKeys.add(importKey(m, '', true));
+      if (headers) m.headersEnc = await encrypt(headers, m.sessionOnly);
       additions.push(m);
     }
+    if (invalid === items.length) throw new Error(firstError);
+    const next = list.concat(additions);
+    const result = { added: additions.length, skipped, invalid };
+    if (firstError) result.firstError = firstError;
+    if (combined) {
+      // 先完成所有非同步加密，再同步檢查版本與寫檔。衝突時不新增也不啟動任何監控。
+      const encrypted = additions.length ? await serialize(next) : null;
+      let savedTogether = false;
+      const saved = combined.store.save(combined.input, (file, doc) => {
+        if (encrypted) storage.saveMonitorTopology(dir(), encrypted, doc);
+        else storage.write(file, doc);
+        savedTogether = true;
+      });
+      if (!saved.ok) throw new Error(saved.error || '拓撲已由其他畫面修改，請重新確認再匯入');
+      if (!savedTogether && encrypted) storage.write(listFile(), encrypted); // 拓撲內容沒有變動
+      result.topology = saved.doc;
+      list = next;
+    } else if (additions.length) await saveList(next);
     if (additions.length) {
-      await saveList([...list, ...additions]);
+      additions.forEach((m, i) => schedule(m, 400 + i * 250));
       onChange(summaries());
     }
-    return { added: additions.length, skipped, invalid };
-  });
+    return result;
+  }
   const exportUrl = u => { try { const p = new URL(u); return p.origin + p.pathname; } catch { return ''; } };
   const exportSystemPack = sysName => list
     .filter(m => !m.sessionOnly && (!sysName || (m.system || UNGROUPED) === sysName))
-    .map(m => ({ ...publicMonitor(m), url: exportUrl(m.url), body: '', headersSet: false, enabled: false, sessionOnly: false }));
+    .map(m => ({ ...publicMonitor(m), redacted: true, url: exportUrl(m.url), body: '', headersSet: false, enabled: false, sessionOnly: false }));
+  // 使用者主動匯出的完整設定：明文包含網址參數、標頭與請求內容。暫存項目不匯出。
+  // 解不開的項目（例如換過電腦）不放進檔案：缺網址匯不回去，缺標頭匯入後只會一直認證失敗。
+  const exportFullPack = async sysName => {
+    const unreadable = [];
+    const rows = await Promise.all(list
+      .filter(m => !m.sessionOnly && (!sysName || (m.system || UNGROUPED) === sysName))
+      .map(async m => {
+        const headers = m.headersEnc ? (await decrypt(m.headersEnc)).trim() : '';
+        if ((m.headersEnc && !headers) || (m.bodyEnc && !m.body) || !m.url) { unreadable.push(m.name); return null; }
+        return { ...publicMonitor(m), headers, headersSet: !!headers, enabled: false };
+      }));
+    return { monitors: rows.filter(Boolean), unreadable };
+  };
   return { exportConfig: () => exportSystemPack(''),
-    exportSystemPack, checkSystem, setMaintenance, setSystemInterval, historyOf, failHours, importPack,
+    exportSystemPack, exportFullPack, checkSystem, setMaintenance, setSystemInterval, historyOf, failHours, importPack,
     prepareImport: entries => serialize([...list, ...entries.map(input => clean({ ...input, enabled: false, sessionOnly: false, headers: '', body: '' }, { id: crypto.randomUUID().slice(0,8) }))]),
     reload: async () => {
       for (const id of Object.keys(timers)) { clearTimeout(timers[id]); delete timers[id]; delete nextCheckAt[id]; }

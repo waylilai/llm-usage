@@ -216,7 +216,20 @@ module.exports = async function testWall({origin,open,capture,check,sleep}) {
     send([item]);
     const original=window.fetch;
     window.rechecks=0;
+    window.tones=[];
+    window.WarRoomUX.playTone=kind=>tones.push(kind);
+    window.historyCalls=[];
+    window.historyResponse=(p95=null)=>Response.json({ok:true,
+      points:Array.from({length:60},(_,i)=>({t:Date.now()-(60-i)*30000,ok:p95!=null,ms:p95})),
+      stats:{total:120,fails:p95==null?120:0,p95}});
+    window.historyFetch=async win=>historyResponse();
     window.fetch=async(url,options)=>{
+      const u=new URL(url, location.href);
+      if(u.pathname==='/api/monitor-history'){
+        const win=u.searchParams.get('window');
+        historyCalls.push(win);
+        return historyFetch(win);
+      }
       if(!String(url).startsWith('/api/monitor-check'))return original(url,options);
       if(options.method!=='POST'||options.headers['x-widget-action']!=='monitor-check')throw Error('missing header');
       rechecks++;
@@ -226,7 +239,34 @@ module.exports = async function testWall({origin,open,capture,check,sleep}) {
     true;
   `);
   await confirm("systemRows.innerText.includes('異常') && watchStats.querySelector('[data-kind=issues] b').textContent==='1'");
-  await simulate("systemRows.querySelector('button').click(); watchDetail.querySelector('[data-check]').click();watchDetail.querySelector('[data-check]').click()");
+  await confirm("cockpitBars.querySelector('.ck-bar-val').textContent==='—' && +cockpitBars.querySelector('.ck-bar').getAttribute('height')===0");
+  await simulate(`
+    window.nextFailure=mutedUntil=>{
+      item={...item,mutedUntil,last:{...item.last,t:item.last.t+1}};
+      send([item]);
+    };
+    tones.length=0;
+    nextFailure(Date.now()+60000);
+  `);
+  await confirm("!tones.includes('crit') && systemRows.innerText.includes('異常')");
+  await simulate("nextFailure(Date.now()-1)");
+  await confirm("tones.filter(t=>t==='crit').length===1");
+  await simulate(`
+    window.tabWin=win=>watchDetail.querySelector('[data-win="'+win+'"]').click();
+    window.chartLabel=()=>watchDetail.querySelector('.detail-api-chart').getAttribute('aria-label');
+    systemRows.querySelector('button').click();
+  `);
+  await confirm("historyCalls.join()==='1h' && chartLabel().includes('60 個圖點，共 120 次檢查，失敗 120 次') && watchDetail.querySelector('.detail-sla-txt').textContent.includes('P95 —')");
+  await simulate("window.historyFetch=async()=>{throw Error('offline')}; tabWin('6h')");
+  await confirm("!watchDetail.querySelector('.detail-api-chart svg') && watchDetail.innerText.includes('歷史載入失敗')");
+  await simulate("window.historyFetch=()=>new Promise(r=>window.resolveOld=r); tabWin('6h'); tabWin('6h')");
+  await confirm("historyCalls.join()==='1h,6h,6h' && watchDetail.innerText.includes('歷史載入中') && !chartLabel()");
+  await simulate("window.historyFetch=async()=>historyResponse(123); nextFailure(Date.now()+60000)");
+  await simulate("resolveOld(historyResponse(999)); send([item])");
+  await confirm("historyCalls.join()==='1h,6h,6h,6h' && watchDetail.querySelector('.detail-sla-txt').textContent.includes('P95 123 ms')");
+  await simulate("watchDetail.close(); systemRows.querySelector('button').click()");
+  await confirm("historyCalls.join()==='1h,6h,6h,6h,6h' && chartLabel().includes('6h')");
+  await simulate("watchDetail.querySelector('[data-check]').click();watchDetail.querySelector('[data-check]').click()");
   await sleep(250);
   await confirm("rechecks===1 && watchDetail.innerText.includes('重測成功') && systemRows.innerText.includes('正常') && !systemRows.innerText.includes('異常') && (document.body.classList.contains('no-animation') || matchMedia('(prefers-reduced-motion: reduce)').matches || (!!watchDetail.querySelector('article.api-flash-ok') && !!systemRows.querySelector('button.api-flash-ok')))");
   await simulate(`
@@ -273,6 +313,17 @@ module.exports = async function testWall({origin,open,capture,check,sleep}) {
   await simulate("watchDetail.querySelector('[data-open-target=vscode]').click();watchDetail.querySelector('[data-kind=agent]').click()");
   await sleep(200);
   await confirm("watchDetail.open && !watchDetail.querySelector('.watch-feedback').innerText && detailHeading.textContent===wallAgents[0].project");
+  await simulate(`
+    watchDetail.close();
+    wallAgents.push({...wallAgents[0], id:'codex:other-1234', state:'working'}, {...wallAgents[0]});
+    window.dispatchEvent(new CustomEvent('agents-data',{detail:{agents:wallAgents}}));
+  `);
+  await sleep(100);
+  await confirm("agentRows.childElementCount===3 && sessionCount.textContent.includes('4 工作階段') && agentRows.querySelector('[data-kind=agent-group]').innerText.includes('待回應')");
+  await simulate("agentRows.querySelector('[data-kind=agent-group]').click()");
+  await confirm("watchDetail.open && watchDetail.querySelectorAll('.detail-agent').length===2 && watchDetail.querySelectorAll('[data-open-agent]').length===4");
+  await simulate("watchDetail.querySelectorAll('.detail-agent')[1].click()");
+  await confirm("watchDetail.querySelector('[data-open-agent]').dataset.openAgent==='codex:other-1234'");
   await simulate("window.UsageCommon.setConnection('agents',false,'測試斷線')");
   await confirm("!document.querySelector('[data-open-agent]:enabled') && launches.length===4");
   await simulate("window.UsageCommon.setConnection('agents',true);watchDetail.close();wallExit.click()");

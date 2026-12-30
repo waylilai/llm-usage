@@ -555,7 +555,9 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
   }
   function computeSummary(days) {
     const t = new Date(now()), today = localDay(t);
-    const dayList = Array.from({ length: days }, (_, k) => localDay(new Date(t.getFullYear(), t.getMonth(), t.getDate() - (days - 1 - k))));
+    // 日表可短於一週，週用量、花費與排行榜固定統計今天及前六天。
+    const span = Math.max(7, days);
+    const dayList = Array.from({ length: span }, (_, k) => localDay(new Date(t.getFullYear(), t.getMonth(), t.getDate() - (span - 1 - k))));
     const d7 = new Set(dayList.slice(-7)), daySet = new Set(dayList);
     const perDay = Object.fromEntries(dayList.map(d => [d, {}]));
     const perDayProj = Object.fromEntries(dayList.map(d => [d, {}]));
@@ -605,7 +607,7 @@ module.exports = function createTokenUsage({ roots = defaultRoots(), cacheFile =
     }
     return {
       updated, scanning: !!scanning, today,
-      days: dayList.map(date => ({ date, src: perDay[date], proj: perDayProj[date], usd: dayUsd[date] || 0 })),
+      days: dayList.slice(span - days).map(date => ({ date, src: perDay[date], proj: perDayProj[date], usd: dayUsd[date] || 0 })),
       hours, totals,
       models: Object.entries(models).sort((a, b) => total(b[1]) - total(a[1])).slice(0, 12)
         .map(([m, b]) => [m, b, modelUsd[m] ?? null, modelBySrc[m] || {}, modelByProj[m] || {}]),

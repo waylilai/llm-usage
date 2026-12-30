@@ -20,9 +20,17 @@ window.createTopologyView = function createTopologyView({ host, paint, icon, sta
   }
   function save(next, note) {
     const before = JSON.stringify(T.shared(config));
-    config = T.normalize(next);
+    const normalized = T.normalize(next);
+    // 匯入完成時會換成伺服器版本，途中改的關聯會被蓋掉，所以先不接受
+    if (importing && JSON.stringify(T.shared(normalized)) !== before) {
+      const busy = '匯入中，完成後再修改關聯';
+      paintDialog(busy);
+      if (big.open) { message = busy; renderBig(); }
+      return;
+    }
+    config = normalized;
     const changed = JSON.stringify(T.shared(config)) !== before;
-    if (changed && online) sync.dirty = true;
+    if (changed && !demo) sync.dirty = true;
     const stored = persist();
     paintDialog(stored || sync.dirty ? note : '已套用，但瀏覽器無法儲存，重新整理後會消失');
     onChange();
@@ -41,11 +49,11 @@ window.createTopologyView = function createTopologyView({ host, paint, icon, sta
   function loadSync() {
     try {
       const s = JSON.parse(localStorage.getItem(syncKey));
-      if (s && Number.isInteger(s.rev)) return { rev: s.rev, dirty: s.dirty === true };
+      if (s && (s.rev === null || Number.isInteger(s.rev))) return { rev: s.rev, dirty: s.dirty === true };
     } catch { /* 當作還沒同步過 */ }
     return { rev: null, dirty: false };
   }
-  let online = false, pushing = false, waitingDoc = null;
+  let online = false, pushing = false, waitingDoc = null, conflictDoc = null, importing = false;
   const same = (a, b) => JSON.stringify(T.shared(a)) === JSON.stringify(T.shared(b));
   function adopt(doc, note) {
     const changed = !same(config, doc);
@@ -59,11 +67,24 @@ window.createTopologyView = function createTopologyView({ host, paint, icon, sta
   }
   function receive(doc) {
     if (!doc || !Number.isInteger(doc.rev) || demo) return;
+    const first = !online;
     online = true;
-    if (pushing) { waitingDoc = doc; return; }
+    if (pushing) { if (!waitingDoc || doc.rev >= waitingDoc.rev) waitingDoc = doc; return; }
     const local = config.links.length + config.hostLinks.length;
-    if (!doc.rev) { if (local) { sync = { rev: 0, dirty: true }; push(); } return; }
     if (sync.dirty && sync.rev === doc.rev) { push(); return; }
+    if ((first || conflictDoc) && sync.dirty && sync.rev !== null && !same(config, doc)) {
+      conflictDoc = doc;
+      if (dlg.open) paintDialog();
+      onChange();          // 設定視窗關著時，拓撲圖上也要看得到衝突
+      return;
+    }
+    conflictDoc = null;
+    if (!doc.rev) {
+      sync = { rev: 0, dirty: !!local || sync.dirty };
+      persist();
+      push();
+      return;
+    }
     if (local && (sync.dirty || sync.rev === null) && !same(config, doc)) {
       // 這個瀏覽器有尚未同步的關聯：合併兩邊，不丟掉任何一邊
       const merged = T.union(doc, config);
@@ -80,7 +101,7 @@ window.createTopologyView = function createTopologyView({ host, paint, icon, sta
     adopt(doc, '其他畫面已更新設定');
   }
   async function push() {
-    if (demo || !online || pushing || !sync.dirty) return;
+    if (demo || !online || pushing || conflictDoc || !sync.dirty) return;
     pushing = true;
     const sent = T.shared(config);
     let failed = false;
@@ -90,7 +111,11 @@ window.createTopologyView = function createTopologyView({ host, paint, icon, sta
         body: JSON.stringify({ rev: sync.rev, ...sent })
       });
       if (res.ok) sync = { rev: res.doc.rev, dirty: !same(config, sent) };
-      else if (res.conflict) { waitingDoc = null; adopt(res.doc, '其他畫面剛更新了設定，已載入最新內容，請再操作一次'); }
+      else if (res.conflict) {
+        conflictDoc = res.doc;
+        if (dlg.open) paintDialog();
+        onChange();
+      }
       else throw new Error(res.error);
       persist();
     } catch {
@@ -114,6 +139,9 @@ window.createTopologyView = function createTopologyView({ host, paint, icon, sta
     return out;
   }
 
+  // 連接線中間的斷線圖示：兩段斷開的鏈節
+  window.brokenLinkIcon = (x, y, label) => `<g class="link-broken" role="img" aria-label="${esc(label)}" transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"><title>${esc(label)}</title><circle r="6"/><path d="M-3.6 .6 L-1.4 -1.6 M-2.8 2.6 L-.8 .6 M3.6 -.6 L1.4 1.6 M2.8 -2.6 L.8 -.6 M-1 -3.8 L-.6 -2.4 M1 3.8 L.6 2.4"/></g>`;
+
   function edge(l, a, b, editing) {
     const back = b.x <= a.x;
     const x1 = a.x + a.w / 2, x2 = b.x - b.w / 2;
@@ -123,8 +151,16 @@ window.createTopologyView = function createTopologyView({ host, paint, icon, sta
       ? `M${a.x.toFixed(1)} ${(a.y + a.h / 2).toFixed(1)} C${a.x.toFixed(1)} ${low.toFixed(1)} ${b.x.toFixed(1)} ${low.toFixed(1)} ${b.x.toFixed(1)} ${(b.y + b.h / 2 + 3).toFixed(1)}`
       : `M${x1.toFixed(1)} ${a.y.toFixed(1)} C${(x1 + bend).toFixed(1)} ${a.y.toFixed(1)} ${(x2 - bend).toFixed(1)} ${b.y.toFixed(1)} ${(x2 - 3).toFixed(1)} ${b.y.toFixed(1)}`;
     const line = `<path class="tp-link${l.hot ? ' is-hot' : ''}${editing && isPicked(l) ? ' is-picked' : ''}" data-dep="${l.kind}" d="${d}" marker-end="url(#${l.hot ? 'tpHot' : 'tpArrow'})"><title>${esc(`${l.from} 依賴 ${l.to}（${T.KINDS[l.kind]}）`)}</title></path>`;
+    // 封包沿「依賴方 → 被依賴方」流動；異常路徑只走到中點的斷線圖示
+    const pts = d.match(/-?\d+(\.\d+)?/g).map(Number);
+    const [p0, p1, p2, p3] = [0, 2, 4, 6].map(i => [pts[i], pts[i + 1]]);
+    const mix = (...ws) => [0, 1].map(k => (ws[0] * p0[k] + ws[1] * p1[k] + ws[2] * p2[k] + ws[3] * p3[k]) / 8);
+    const at = p => p.map(n => n.toFixed(1)).join(' ');
+    const mid = mix(1, 3, 3, 1);
+    const flowD = l.hot ? `M${at(p0)} C${at(mix(4, 4, 0, 0))} ${at(mix(2, 4, 2, 0))} ${at(mid)}` : d;
+    const flow = `<path class="tp-flow${l.hot ? ' is-hot' : ''}" d="${flowD}"/>${l.hot ? window.brokenLinkIcon(mid[0], mid[1], `${l.from} → ${l.to} 連線異常`) : ''}`;
     // 編輯時另外鋪一條較寬的透明線，才點得到
-    return editing ? `${line}<path class="tp-link-hit" data-from="${esc(l.from)}" data-to="${esc(l.to)}" d="${d}"/>` : line;
+    return editing ? `${line}${flow}<path class="tp-link-hit" data-from="${esc(l.from)}" data-to="${esc(l.to)}" d="${d}"/>` : line + flow;
   }
 
   // 區塊內每支 API 一格，最嚴重的在前；點單支可直達該 API 明細
@@ -207,7 +243,7 @@ window.createTopologyView = function createTopologyView({ host, paint, icon, sta
     const rowsOf = new Map(list.map(s => [s.name, s.rows]));
     const offline = data.offline.includes('monitors'), pending = data.pending.includes('monitors');
     const blind = offline || pending;
-    if (sub) sub.textContent = blind ? '等待 API 資料' : `${config.focus ? `${config.focus} · ` : ''}${g.links.length} 條關聯 · ${g.affected.length} 個受影響`;
+    if (sub) sub.textContent = conflictDoc ? '設定版本衝突，暫停同步' : blind ? '等待 API 資料' : `${config.focus ? `${config.focus} · ` : ''}${g.links.length} 條關聯 · ${g.affected.length} 個受影響`;
 
     const at = new Map(g.nodes.map(n => [n.name, n]));
     const marker = (id, cls) => `<marker id="${id}" class="${cls}" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L8 4 L0 8 Z"/></marker>`;
@@ -218,6 +254,7 @@ window.createTopologyView = function createTopologyView({ host, paint, icon, sta
           <button type="button" data-topo-view="api" data-id="view-api" aria-pressed="${api}">依 API</button>
         </span>
         <button type="button" class="tp-pick" data-topo-pick data-id="pick" aria-haspopup="listbox" title="選擇查閱範圍"><span>${esc(config.focus || '全圖')}</span></button>
+        ${conflictDoc ? '<button type="button" class="tp-tool tp-conflict" data-topo-open data-topo-conflict data-id="conflict" title="其他畫面也改了關聯。打開設定，選擇保留哪一版">⚠ 版本衝突，請選擇</button>' : ''}
         <button type="button" class="tp-tool" data-topo-issues data-id="issues" aria-pressed="${config.onlyIssues}" title="只顯示異常與受影響的${noun()}">只看異常</button>
         ${wide ? `<button type="button" class="tp-tool" data-topo-edit data-id="edit" aria-pressed="${edit}">編輯關聯</button>
         <span class="tp-views" role="group" aria-label="縮放">
@@ -432,6 +469,13 @@ window.createTopologyView = function createTopologyView({ host, paint, icon, sta
   dlg.innerHTML = `
     <header><h2 id="topologyTitle">系統關聯拓撲設定</h2><button type="button" class="wl-close" title="關閉" aria-label="關閉">${icon('close')}</button></header>
     <div class="wl-body">
+      <div data-tp-conflict hidden>
+        <p>拓撲版本衝突，這個瀏覽器有未同步的修改。請選擇要保留的版本。</p>
+        <div class="wl-io-acts">
+          <button type="button" data-tp-act="local">保留本機並同步</button>
+          <button type="button" data-tp-act="remote">載入桌面版本</button>
+        </div>
+      </div>
       <div class="wl-sec">
         <div class="wl-label">分類方式（關聯分開保存）</div>
         <div class="wl-seg tp-scope">
@@ -466,8 +510,9 @@ window.createTopologyView = function createTopologyView({ host, paint, icon, sta
           <button type="button" data-tp-file="topology">只匯出拓撲</button>
           <button type="button" data-tp-file="monitors">只匯出 API</button>
         </div>
-        <p class="tp-hint">API 設定不含標頭、請求內容與網址查詢參數，避免金鑰外流。</p>
-        <div class="wl-label">匯入設定檔</div>
+        <p class="tp-hint">API 設定包含標頭、請求內容與網址參數的<strong>明文</strong>，可能含 Token 或密碼。請勿分享匯出檔。</p>
+        <div class="wl-io-acts" data-tp-downloads></div>
+        <div class="wl-label">匯入設定檔（每檔上限 12 MiB）</div>
         <div class="wl-io-acts">
           <button type="button" data-tp-act="pick-file">選擇檔案…</button>
           <button type="button" data-tp-act="toggle-import">貼上 JSON…</button>
@@ -491,6 +536,7 @@ window.createTopologyView = function createTopologyView({ host, paint, icon, sta
   function disarm() { clearArmed = false; clearBtn.textContent = '清空關聯'; }
 
   function paintDialog(note = '') {
+    find('[data-tp-conflict]').hidden = !conflictDoc;
     const api = scope() === 'api', cur = links();
     const list = groups().slice().sort((a, b) => a.name.localeCompare(b.name, 'zh-TW')), names = list.map(s => s.name);
     const label = s => !api ? s.name
@@ -530,24 +576,44 @@ window.createTopologyView = function createTopologyView({ host, paint, icon, sta
     dlg.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
+  const downloads = find('[data-tp-downloads]');
+  dlg.addEventListener('close', () => downloads.replaceChildren());
   async function exportFile(kind) {
-    let monitors = null;
+    downloads.replaceChildren();
+    let monitors = null, unreadable = [];
     if (kind !== 'topology') {
       if (demo) { paintDialog('示範模式沒有 API 設定可以匯出，請改用「只匯出拓撲」'); return; }
       try {
-        const d = await window.UsageCommon.fetchJSON('/api/monitor-pack');
+        const d = await window.UsageCommon.fetchJSON('/api/monitor-pack-full', { method: 'POST', headers: { 'x-widget-action': 'monitor-export-full' } });
         if (!Array.isArray(d.monitors)) throw new Error();
         monitors = d.monitors;
-      } catch { paintDialog('讀不到 API 設定，請確認桌面程式正在執行。未產生檔案'); return; }
+        unreadable = d.unreadable || [];
+      } catch (e) {
+        paintDialog(e.message === 'HTTP 404' ? '桌面程式還是舊版本。請從系統匣結束 AI監控中心後重新啟動，再匯出。未產生檔案' : '讀不到 API 設定，請確認桌面程式正在執行。未產生檔案');
+        return;
+      }
+      if (!monitors.length && kind === 'monitors') { paintDialog('目前沒有可匯出的 API（暫存項目不匯出）。未產生檔案'); return; }
     }
     const d = new Date(), stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-    download(T.buildFile({ topology: kind === 'monitors' ? null : config, monitors }), `AI監控中心-${({ all: '拓撲與API', topology: '拓撲', monitors: 'API' })[kind]}-${stamp}.json`);
-    paintDialog(`已匯出 ${[kind !== 'monitors' && `${config.links.length + config.hostLinks.length} 條關聯`, monitors && `${monitors.length} 支 API`].filter(Boolean).join('、')}`);
+    const name = `AI監控中心-${({ all: '拓撲與API', topology: '拓撲', monitors: 'API' })[kind]}${monitors ? '-含金鑰' : ''}-${stamp}`;
+    let files;
+    try { files = T.buildFiles({ topology: kind === 'monitors' ? null : config, monitors }); }
+    catch (e) { paintDialog(e.message); return; }
+    if (files.length === 1) download(files[0], name + '.json');
+    else files.forEach((text, i) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = `下載第 ${i + 1}／${files.length} 份`;
+      button.onclick = () => download(text, `${name}-${i + 1}-of-${files.length}.json`);
+      downloads.append(button);
+    });
+    const status = files.length === 1 ? '已匯出' : `超過 12 MiB，請依序下載並逐份匯入全部 ${files.length} 份。共`;
+    paintDialog(`${status} ${[kind !== 'monitors' && `${config.links.length + config.hostLinks.length} 條關聯`, monitors && `${monitors.length} 支 API`].filter(Boolean).join('、')}${unreadable.length ? `。${unreadable.join('、')} 的加密內容讀不出來（可能換過電腦），沒有放進檔案，請重新設定後再匯出` : ''}`);
   }
   // 套用前先列出檔案內容，由使用者勾選
   function preview() {
     const f = T.readFile(area.value), has = { topology: f.ok && f.hasTopology, monitors: f.ok && f.monitors.length > 0 };
-    const text = { topology: has.topology ? `拓撲：${f.links} 條關聯（取代目前設定）` : '拓撲：檔案內沒有', monitors: has.monitors ? `API：${f.monitors.length} 支（新增為暫停狀態，不覆蓋現有項目）` : 'API：檔案內沒有' };
+    const text = { topology: has.topology ? `拓撲：${f.links} 條關聯（取代目前設定）` : '拓撲：檔案內沒有', monitors: has.monitors ? `API：${f.monitors.length} 支（新增後自動啟用，不覆蓋現有項目）` : 'API：檔案內沒有' };
     for (const k of ['topology', 'monitors']) {
       const box = parts(k);
       if (box.disabled || !has[k]) box.checked = has[k];
@@ -557,35 +623,51 @@ window.createTopologyView = function createTopologyView({ host, paint, icon, sta
     return f;
   }
   async function applyFile() {
+    if (importing) return;
     const f = preview(), want = k => !parts(k).disabled && parts(k).checked;
     if (!f.ok) { paintDialog(f.error); return; }
     if (!f.hasTopology && !f.monitors.length) { paintDialog('這不是設定檔：找不到拓撲或 API 設定'); return; }
     if (!want('topology') && !want('monitors')) { paintDialog('請至少勾選一項'); return; }
+    const res = want('topology') ? T.importJSON(area.value, config) : null;
+    if (res && !res.ok) { paintDialog(res.error); return; }
     const notes = [];
-    if (want('topology')) {
-      const res = T.importJSON(area.value, config);
-      if (!res.ok) { paintDialog(res.error); return; }      // 拓撲有問題就整份不匯入，避免只套用一半
-      save(res.config, '');
-      notes.push(`已匯入 ${res.imported} 條關聯${res.skipped ? `，略過 ${res.skipped} 條無效或重複的項目` : ''}`);
-    }
-    let failed = false;
-    if (want('monitors')) {
-      if (demo) notes.push('示範模式不會匯入 API');
-      else {
-        paintDialog('匯入 API 中…');
-        try {
-          const r = await window.UsageCommon.fetchJSON('/api/monitor-import', {
-            method: 'POST', headers: { 'Content-Type': 'application/json', 'x-widget-action': 'monitor-import' }, body: JSON.stringify({ monitors: f.monitors })
-          });
-          if (!r.ok) throw new Error(r.error);
-          notes.push(`已新增 ${r.added} 支 API${r.skipped ? `，略過 ${r.skipped} 支已存在的項目` : ''}${r.invalid ? `，${r.invalid} 支格式不正確` : ''}${r.added ? '。請在 API 監控設定補上標頭後啟用' : ''}`);
-        } catch (e) {
-          failed = true;
-          notes.push(`API 未匯入：${/^HTTP|fetch|abort/i.test(e.message) ? '請確認桌面程式已更新並正在執行' : e.message}`);
+    if (res) notes.push(`已匯入 ${res.imported} 條關聯${res.skipped ? `，略過 ${res.skipped} 條無效或重複的項目` : ''}`);
+    if (!want('monitors')) save(res.config, '');
+    else {
+      if (demo) { paintDialog('示範模式不會匯入 API，請改為只匯入拓撲'); return; }
+      if (res && (res.skipped || Object.values(T.FIELD).some(k => k in f.topology && !Array.isArray(f.topology[k])))) { paintDialog('關聯無效或重複，整份設定未匯入'); return; }
+      if (res && (!online || pushing || sync.dirty || !Number.isInteger(sync.rev))) { paintDialog('請等拓撲同步完成後再匯入，並確認桌面程式已更新'); return; }
+      const body = JSON.stringify({ monitors: f.monitors, ...(res ? { topology: T.shared(res.config), rev: sync.rev } : {}) });
+      if (!T.fits(body)) { paintDialog(T.TOO_LARGE); return; }
+      importing = find('.wl-body').inert = true;
+      if (res) pushing = true;
+      try {
+        paintDialog('匯入設定中…');
+        const r = await window.UsageCommon.fetchJSON('/api/monitor-import', {
+          timeoutMs: 180000, method: 'POST', headers: { 'Content-Type': 'application/json', 'x-widget-action': res ? 'monitor-import-combined' : 'monitor-import' }, body
+        });
+        if (!r.ok) throw new Error(r.error || '請重新同步後再試');
+        if (res) {
+          if (!Number.isInteger(r.topology?.rev)) throw new Error('請更新桌面程式');
+          adopt(r.topology);
+        }
+        notes.push(`已新增 ${r.added} 支 API${r.skipped ? `，略過 ${r.skipped} 支已存在的項目` : ''}${r.invalid ? `，${r.invalid} 支格式不正確` : ''}${r.added ? '，已自動啟用' : ''}`);
+        if (r.firstError) notes.push(r.firstError);
+      } catch (e) {
+        paintDialog(`匯入失敗：${/^HTTP|fetch|abort/i.test(e.message) ? '請確認桌面程式已更新並正在執行' : e.message}`);
+        return;
+      } finally {
+        importing = find('.wl-body').inert = false;
+        if (res) {
+          pushing = false;
+          const next = waitingDoc;
+          waitingDoc = null;
+          if (next && next.rev > sync.rev) receive(next);
         }
       }
     }
-    if (!failed) { find('.wl-import').hidden = true; area.value = ''; }
+    find('.wl-import').hidden = true;
+    area.value = '';
     paintDialog(notes.join('；'));
   }
   area.addEventListener('input', preview);
@@ -593,8 +675,11 @@ window.createTopologyView = function createTopologyView({ host, paint, icon, sta
     const file = fileInput.files[0];
     fileInput.value = '';                      // 同一個檔案可以再選一次
     if (!file) return;
-    if (file.size > 4e6) { paintDialog('檔案過大，不是這個程式匯出的設定檔'); return; }
-    area.value = await file.text();
+    area.value = '';
+    preview(); // 清除上一份檔案的勾選狀態
+    if (file.size > T.MAX_IMPORT) { paintDialog(T.TOO_LARGE); return; }
+    try { area.value = await file.text(); }
+    catch { preview(); paintDialog('無法讀取設定檔，請重新選擇'); return; }
     find('.wl-import').hidden = false;
     const f = preview();
     paintDialog(f.ok ? `已讀取 ${file.name}，請確認內容後按「套用匯入」` : f.error);
@@ -659,6 +744,19 @@ window.createTopologyView = function createTopologyView({ host, paint, icon, sta
     const act = e.target.closest('[data-tp-act]')?.dataset.tpAct;
     if (!act) return;
     const box = find('.wl-import');
+    if (conflictDoc && (act === 'local' || act === 'remote')) {
+      const remote = conflictDoc;
+      conflictDoc = null;
+      if (act === 'remote') adopt(remote);
+      else {
+        sync.rev = remote.rev;
+        persist();
+        push();
+      }
+      paintDialog();
+      onChange();
+      return;
+    }
     if (act === 'clear') {
       if (!links().length) { paintDialog('目前沒有關聯'); return; }
       if (!clearArmed) { clearArmed = true; clearBtn.textContent = `再按一次清空 ${links().length} 條${noun()}關聯`; return; }

@@ -56,7 +56,47 @@ function write(file, value, { compact = false } = {}) {
   } catch (e) { report(file, e); throw new Error('無法儲存 ' + path.basename(file) + '：' + e.message); }
 }
 const allowed = new Set(['accounts.json', 'monitors.json', 'settings.json']);
+// API 與拓撲共同匯入。寫入任一檔前先記下原值，若程序中斷，下次開啟先還原。
+const pairNames = ['monitors.json', 'topology.json'];
+const rollbackFile = dir => path.join(dir, 'monitor-topology.rollback.json');
+function rollbackPair(dir) {
+  const journal = rollbackFile(dir);
+  if (!fs.existsSync(journal)) return;
+  const previous = JSON.parse(fs.readFileSync(journal, 'utf8'));
+  if (!Array.isArray(previous) || previous.length !== pairNames.length ||
+      previous.some(v => v !== null && typeof v !== 'string')) throw new Error('無法還原監控匯入紀錄');
+  for (const [i, name] of pairNames.entries()) {
+    const file = path.join(dir, name);
+    const old = previous[i];
+    if (old === null) {
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+    } else if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== old) {
+      fs.writeFileSync(file + '.restore', old, { mode: 0o600 });
+      fs.renameSync(file + '.restore', file);
+    }
+    verified.delete(file);
+  }
+  fs.unlinkSync(journal);
+}
+function saveMonitorTopology(dir, monitors, topology) {
+  const journal = rollbackFile(dir);
+  if (fs.existsSync(journal)) throw new Error('前次匯入尚未還原，請重新啟動');
+  const previous = pairNames.map(name => {
+    const file = path.join(dir, name);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  });
+  write(journal, previous, { compact: true });
+  try {
+    write(path.join(dir, pairNames[0]), monitors);
+    write(path.join(dir, pairNames[1]), topology);
+    fs.unlinkSync(journal);
+  } catch (e) {
+    rollbackPair(dir);
+    throw e;
+  }
+}
 function recover(dir) {
+  rollbackPair(dir);
   const journal = path.join(dir, 'config-import.pending.json');
   if (!fs.existsSync(journal)) return;
   const entries = read(journal, null, x => Array.isArray(x) && x.length === 3 && new Set(x.map(e => e.name)).size === 3 && x.every(e => allowed.has(e.name) && e.value && typeof e.value === 'object'));
@@ -69,4 +109,4 @@ function transaction(dir, entries) {
   write(path.join(dir, 'config-import.pending.json'), entries);
   recover(dir);
 }
-module.exports = { read, write, issues, transaction, recover, configChange };
+module.exports = { read, write, issues, saveMonitorTopology, transaction, recover, configChange };

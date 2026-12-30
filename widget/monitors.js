@@ -259,7 +259,7 @@
     $('#impFile').onchange = async e => {
       const file = e.target.files[0];
       if (!file) return;
-      if (file.size > 4e6) { $('#impMsg').textContent = '檔案過大，無法匯入'; return; }
+      if (file.size > 12 * 1024 * 1024) { $('#impMsg').textContent = '檔案超過 12 MiB，請分檔匯入'; return; }
       $('#impText').value = await file.text();
       $('#impMsg').textContent = `已讀取 ${file.name}，按「一鍵匯入」加入`;
     };
@@ -276,7 +276,7 @@
         $('#importBox').hidden = true;
         await load();
         window.dispatchEvent(new Event('monitors-config-changed'));
-        alert(`成功匯入 ${r.added} 支 API 監控項目！`);
+        alert(`成功匯入 ${r.added} 支 API，略過 ${r.skipped || 0} 支重複項目。`);
       } catch (e) {
         $('#impMsg').textContent = String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
       } finally { $('#impRun').disabled = false; }

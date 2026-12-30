@@ -185,6 +185,35 @@ const claudeLine = (id, model, i, o, ts = '2026-12-10T10:00:00+08:00') => JSON.s
   });
 
   // ---------------- 報告 ----------------
+  await check('日表查一天仍保留七日統計、花費、專案和模型，排除第八天', () => {
+    let t = NOW - 7 * 86400e3;
+    const usage = createTokenUsage({ roots: {}, now: () => t });
+    const push = input => usage.push({ source: 'claude', project: 'demo', model: 'claude-sonnet-4-5', input });
+    push(999);
+    t = NOW - 86400e3; push(100);
+    t = NOW; push(200);
+    const one = usage.summary(1), week = usage.summary(7);
+    assert.equal(one.days.length, 1);
+    assert.equal(one.totals.week.claude[0], 300);
+    assert.deepEqual(one.costs.week, week.costs.week);
+    assert.deepEqual(one.models, week.models);
+    assert.deepEqual(one.projects, week.projects);
+    assert(report.buildReport({ summary: one, days: 1, now: NOW }).includes('| Claude | 200 | 300 |'));
+  });
+  await check('報告讀取保留的所有事件，回放維持上限，讀到中斷的行也不重複計數', () => {
+    const file = path.join(root, 'high-activity.jsonl');
+    const log = createAgentLog({ file, now: () => NOW });
+    log.append({ id: 'early', e: 'tool', k: 'edit' });
+    for (let i = 0; i < 5000; i++) log.append({ id: 'later', e: 'tool', k: 'bash' });
+    log.flush();
+    fs.appendFileSync(file, '{"t":');
+    assert.equal(log.read().length, 5000);
+    const build = () => report.buildReport({ events: log.read({ limit: Infinity }), now: NOW });
+    const md = build();
+    assert(md.includes('5001 筆') && md.includes('工作階段：2') && md.includes('edit 1') && md.includes('bash 5000'));
+    assert.equal(build(), md);
+    assert.match(read('main.js'), /const aiReport[^;]*agentLog\.read\(\{[^}]*limit:\s*Infinity/);
+  });
   await check('AI 工作報告：用量、估算花費、專案、模型、AI 員工活動；每日摘要附一行', () => {
     const events = [{ t: 1000, id: 'a', e: 'prompt' }, { t: 2000, id: 'a', e: 'tool', k: 'edit' }, { t: 62000, id: 'a', e: 'tool', k: 'bash' }, { t: 63000, id: 'a', e: 'idle' }];
     const md = report.buildReport({ summary: tu.summary(), events, days: 7, now: NOW });

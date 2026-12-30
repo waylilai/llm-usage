@@ -169,8 +169,9 @@
     cfg.staleAfterMs = Math.max(120000, (Number(settings.usageRefreshSec) || 60) * 2500);
     window.dispatchEvent(new CustomEvent('settings-data', { detail: settings }));
   }
-  async function fetchJSON(url, init = {}) {
-    const ctrl = new AbortController(), timeout = setTimeout(() => ctrl.abort(), 10000);
+  // timeoutMs：預設 10 秒；大量匯入這類主程式要處理很久的請求可以延長
+  async function fetchJSON(url, { timeoutMs = 10000, ...init } = {}) {
+    const ctrl = new AbortController(), timeout = setTimeout(() => ctrl.abort(), timeoutMs);
     try { const r = await fetch(url, { cache: 'no-store', ...init, signal: ctrl.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
     finally { clearTimeout(timeout); }
   }

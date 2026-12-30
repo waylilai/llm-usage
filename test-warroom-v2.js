@@ -33,6 +33,10 @@ async function test(name, fn) {
     assert.strictEqual(WT.sslBadge({ daysLeft: 20 }).level, 'yellow');
     assert.strictEqual(WT.sslBadge({ daysLeft: 90 }).level, 'green');
     assert.strictEqual(WT.sslBadge(null), null);
+    const now = Date.now();
+    assert.equal(WT.sslBadge({ expiresAt: now + 12 * 3600e3, daysLeft: 0 }, now).label, 'SSL 剩 12 小時');
+    assert.equal(WT.sslBadge({ expiresAt: now + 1 }, now).label, 'SSL 剩不到 1 小時');
+    assert.equal(WT.sslBadge({ expiresAt: now, daysLeft: 1 }, now).label, 'SSL 已過期');
   });
 
   await test('#49 detectLatencyAnomaly：正常 200 OK 但延遲達基線 ≥2.5 倍且 ≥250ms 標記效能劣化', () => {
@@ -58,12 +62,25 @@ async function test(name, fn) {
 
   await test('#51 & #53 quotaInsights：輸出消耗速率、歸零預估與即將重置高餘額防浪費標記', () => {
     const now = Date.now();
-    const q = { p: { id: 'claude', name: 'Claude' }, left: 78, win: { label: '5h', resetAt: new Date(now + 90 * 60000).toISOString() } };
-    const preds = [{ id: 'claude', label: '5h', ratePerHour: 15.4, etaAt: now + 300 * 60000 }];
+    const resetAt = now + 90 * 60000;
+    const q = { p: { id: 'claude', name: 'Claude' }, left: 78, win: { label: '5h', used: 22, resetAt: new Date(resetAt).toISOString() } };
+    const preds = [{ id: 'claude', label: '5h', used: 22, resetAt, sampleTo: now, state: 'ok', ratePerHour: 15.4, etaAt: now + 300 * 60000 }];
     const qi = WT.quotaInsights(q, preds, now);
     assert.strictEqual(qi.ratePerHour, 15.4);
     assert.strictEqual(qi.burnText, '-15.4%/h');
     assert.strictEqual(qi.expiringHigh, true);
+    assert.equal(qi.etaText, '');
+    const short = { ...preds[0], state: 'short', etaAt: now + 60 * 60000 };
+    assert.equal(WT.quotaInsights(q, [short], now).etaMin, 60);
+    for (const invalid of [{ id: 'b' }, { label: 'week' }, { resetAt: resetAt + 1 }, { used: 23 },
+      { sampleTo: now - 16 * 60000 }, { sampleTo: now + 1 }, { sampleTo: null }]) {
+      const stale = WT.quotaInsights(q, [{ ...short, ...invalid }], now);
+      assert.equal(stale.etaMin, null);
+      assert.equal(stale.ratePerHour, null);
+    }
+    for (const etaAt of [now, resetAt, resetAt + 1, undefined]) {
+      assert.equal(WT.quotaInsights(q, [{ ...short, etaAt }], now).etaText, '');
+    }
   });
 
   await test('#55 buildWarRoomReport：正確產出 Markdown 與 UTF-8 BOM CSV 報表', () => {
@@ -79,6 +96,21 @@ async function test(name, fn) {
     assert(md.includes('AI監控中心 — 戰情室營運報告') && md.includes('OneCMS') && md.includes('SSL 剩 6 天'));
     const csv = WT.buildWarRoomReport(snap, { format: 'csv' });
     assert(csv.startsWith('\uFEFF') && csv.includes('"API系統","OneCMS"') && csv.includes('"訂閱額度","Grok"'));
+  });
+
+  await test('報告標出當地時區與待確認數，名稱含直線及換行時仍維持表格欄位', () => {
+    const now = new Date('2026-12-30T01:00:00Z');
+    const md = WT.buildWarRoomReport({
+      active: 2, counts: { recovering: 1, unknown: 1 },
+      systems: [{ name: 'A|B', level: 'unknown', rows: [{ m: {} }], issues: [{ m: { name: 'A\r\nB|C' } }] }],
+      accounts: [{ p: { name: '訂閱|帳號' }, win: { label: '5|h' } }]
+    }, { now });
+    assert(md.includes('正常 0／注意 1／異常 0／待確認 1'));
+    assert(md.includes('A\\|B') && md.includes('A B\\|C') && md.includes('訂閱\\|帳號') && md.includes('5\\|h'));
+    const ts = WT.formatReportTime(now);
+    assert(md.includes(ts) && /[+-]\d\d:\d\d$/.test(ts));
+    assert.equal(Date.parse(ts.replace(' ', 'T').replace(' ', '')), now.getTime());
+    assert(WT.buildWarRoomReport({ active: 1, counts: {} }).includes('待確認 1'));
   });
 
   await test('#42/#48/#50 monitors.js：整組重測、維護靜音壓抑通知、批次調速、多時間窗查詢與系統監控包', async () => {
