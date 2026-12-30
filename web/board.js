@@ -28,10 +28,13 @@
     const offset = el.scrollTop;
     el.innerHTML = html;
     fragments.set(el, html);
+    // 重畫後讓封包動畫對齊文件時間軸，資料更新時不會跳回起點
+    el.getAnimations?.({ subtree: true }).forEach(a => { if (a.animationName === 'linkPacket') a.startTime = 0; });
     if (focus) {
       const replacement = [...el.querySelectorAll('button,.ck-node')].find(b =>
         b.dataset.kind === focus.dataset.kind && b.dataset.id === focus.dataset.id && b.dataset.check === focus.dataset.check
-        && b.dataset.openAgent === focus.dataset.openAgent && b.dataset.openTarget === focus.dataset.openTarget);
+        && b.dataset.openAgent === focus.dataset.openAgent && b.dataset.openTarget === focus.dataset.openTarget
+        && b.dataset.winApi === focus.dataset.winApi && b.dataset.win === focus.dataset.win);
       replacement?.focus({ preventScroll: true });
     }
     el.scrollTop = offset;
@@ -87,7 +90,7 @@
         unavailable('agents') ? '等待同步' : `工作中 ${busy}`, unavailable('agents') ? 'unknown' : waiting.length ? 'waiting' : 'green', icon('messages')));
   }
 
-  function apiLineSvg(recent, { detailed = false, slowMs = 0, label = '', level = 'unknown' } = {}) {
+  function apiLineSvg(recent, { detailed = false, slowMs = 0, label = '', level = 'unknown', total } = {}) {
     const arr = Array.isArray(recent) ? recent.slice(-60) : [];
     const W = detailed ? 460 : 260, H = detailed ? 82 : 36;
     const L = detailed ? 44 : 5, R = detailed ? 10 : 5, T = detailed ? 10 : 5, B = detailed ? 18 : 4;
@@ -155,7 +158,7 @@
     };
     const xLabels = detailed
       ? `<text class="wl-ax" x="${L}" y="${H - 4}">${esc(fmtStart(arr[0]?.t))}</text>` +
-        `<text class="wl-ax" x="${(L + pw / 2).toFixed(1)}" y="${H - 4}" text-anchor="middle">近 ${arr.length} 次檢查</text>` +
+        `<text class="wl-ax" x="${(L + pw / 2).toFixed(1)}" y="${H - 4}" text-anchor="middle">${total ?? arr.length} 次檢查 · ${arr.length} 個圖點</text>` +
         `<text class="wl-ax" x="${W - R}" y="${H - 4}" text-anchor="end">${last.t ? esc(time.format(last.t)) : '最新'}</text>`
       : '';
     // #41 十字準星懸停資料點
@@ -218,7 +221,7 @@
     const baseLabel = g.issues.length ? g.issues.map(x => x.m.name).join('、') : g.rows.length + ' 支 API';
     // #46 根因 / #47 SSL / #48 維護靜音 / #49 效能劣化 精簡標籤
     const tags = [];
-    if (g.rows.some(r => Number(r.m.mutedUntil) > 0)) tags.push('維護靜音');
+    if (g.rows.some(r => Number(r.m.mutedUntil) > Date.now())) tags.push('維護靜音');
     if (WT) {
       const firstErr = g.issues.map(x => x.m.last && !x.m.last.ok ? (x.m.last.errType || WT.classifyError(x.m.last.err, x.m.last.status)) : null).find(Boolean);
       if (firstErr) tags.push(firstErr.label);
@@ -475,7 +478,7 @@
         const xy = slots[i % slots.length];
         return {
           kind: 'system', id: g.name, name: g.name, val: `${g.rows.length} 支 API`,
-          total: g.rows.length, color: toneColor(g.level), alert: g.level === 'red',
+          total: g.rows.length, color: toneColor(g.level), alert: g.level === 'red', broken: g.level === 'red',
           xy, cluster: clusterLayout(xy[0], xy[1], items)
         };
       });
@@ -492,7 +495,15 @@
           <path d="M262 104 L298 102 L306 126 L278 134 L258 120 Z"/>
         </g>
         <g class="ck-links">
-          ${nodes.map(n => `<line x1="170" y1="82" x2="${n.xy[0]}" y2="${n.xy[1]}" stroke="${n.color}" stroke-opacity=".38" stroke-width="1.1" stroke-dasharray="3 3"/>`).join('')}
+          ${nodes.map(n => {
+            const [x, y] = n.xy, dx = x - 170, dy = y - 82, len = Math.hypot(dx, dy) || 1;
+            const line = `<line x1="170" y1="82" x2="${x}" y2="${y}" stroke="${n.color}" stroke-opacity=".38" stroke-width="1.1" stroke-dasharray="3 3"/>`;
+            // 斷點放在中樞邊緣與系統圈邊緣的正中間，異常時封包只走到斷點
+            const t = Math.max(.2, (len + 7 - n.cluster.ringR) / 2 / len), bx = 170 + dx * t, by = 82 + dy * t;
+            const broken = !isQ && n.broken;
+            const flow = `<line class="ck-flow" x1="170" y1="82" x2="${(broken ? bx : x).toFixed(1)}" y2="${(broken ? by : y).toFixed(1)}" stroke="${n.color}"/>`;
+            return line + flow + (broken ? window.brokenLinkIcon(bx, by, `${n.name} 連線異常`) : '');
+          }).join('')}
         </g>
         <circle cx="170" cy="82" r="7" fill="#38bdf8" fill-opacity=".28" stroke="#38bdf8" stroke-width="1.5"/>
         <circle cx="170" cy="82" r="2.8" fill="#e0f2fe"/>
@@ -519,7 +530,7 @@
         };
       })
       : data.systems.slice(0, 8).map(g => ({
-        name: g.name, val: Number(g.p95) || 0, label: g.p95 ? String(g.p95) : '0',
+        id: g.name, name: g.name, val: g.p95, label: g.p95 == null ? '—' : String(g.p95),
         color: toneColor(g.level)
       }));
     const maxV = isQ ? 100 : Math.max(200, Math.ceil((Math.max(0, ...bars.map(b => b.val)) || 500) / 100) * 100);
@@ -536,9 +547,9 @@
         }).join('')}
         ${bars.map((b, i) => {
           const cx = BL + step * (i + 0.5);
-          const h = Math.max(3, (b.val / Math.max(1, maxV)) * bh);
+          const h = b.val == null ? 0 : Math.max(3, (b.val / Math.max(1, maxV)) * bh);
           const y = BT + bh - h;
-          return `<rect x="${(cx - colW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${colW.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${b.color}" fill-opacity=".92"/>
+          return `<rect class="ck-bar"${isQ ? '' : ` data-sys="${esc(b.id)}"`} x="${(cx - colW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${colW.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${b.color}" fill-opacity=".92"/>
             <text class="ck-bar-val" x="${cx.toFixed(1)}" y="${(y - 4).toFixed(1)}" text-anchor="middle">${esc(b.label)}</text>
             <text class="ck-bar-lbl" x="${cx.toFixed(1)}" y="${BH - 10}" text-anchor="middle">${esc(b.name.slice(0, 9))}</text>`;
         }).join('')}
@@ -620,7 +631,7 @@
         rank: q.level === 'red' ? 0.2 : 1.2, kind: 'account', id: q.p.id, level: q.level, band: quotaBand(q.left),
         src: q.p.name, item: q.win?.label || '帳號額度', type: '額度',
         badge: q.left == null ? '待確認' : `剩 ${pct(q.left)}`,
-        msg: q.reason || (q.risk ? `預估 ${hm(q.risk.etaAt)} 用完` : resetLabel(q.win))
+        msg: q.reason || (q.risk ? `${q.risk.label} 預估 ${hm(q.risk.etaAt)} 用完` : resetLabel(q.win))
       });
     }
     feed.sort((a, b) => a.rank - b.rank);
@@ -714,7 +725,22 @@
   $('watch').addEventListener('click', launch);
   $('watchDetail').addEventListener('click', launch);
 
-  function agentRow(a) {
+  function agentRow(node) {
+    const a = node.members[0];
+    const count = node.members.length;
+    if (count > 1) {
+      const offline = data.offline.includes('agents');
+      const level = offline ? 'unknown' : node.waiting ? 'waiting' : node.stuck ? 'yellow' : node.busy ? 'green' : 'unknown';
+      const status = offline ? '已中斷' : node.waiting ? node.waiting + ' 待回應' : node.stuck ? node.stuck + ' 可能卡住'
+        : node.busy ? node.busy + ' 工作中' : '閒置';
+      return `<div class="session-row" data-level="${level}">
+        <button data-kind="agent-group" data-id="${esc(node.key)}" title="${esc(a.project)} · 選擇工作階段與回覆">
+          <span class="agent-mark">${esc(agentName(a).slice(0, 2))}</span>
+          <span class="watch-name"><b>${esc(a.project)}</b><small>${esc(agentName(a))} · ${count} 個工作階段</small></span>
+          <span class="watch-state">${status}</span><span aria-hidden="true">›</span>
+        </button>
+      </div>`;
+    }
     const offline = data.offline.includes('agents');
     const level = offline || a.state === 'idle' ? 'unknown' : a.state === 'waiting' ? 'waiting' : a.stuck ? 'yellow' : 'green';
     return `<div class="session-row" data-level="${level}">
@@ -745,14 +771,14 @@
   }
   const systems = panel('systemRows', systemRow, g => g.name);
   const accounts = panel('quotaRows', quotaRow, q => q.p.id);
-  const sessions = panel('agentRows', agentRow, a => a.id);
+  const sessions = panel('agentRows', agentRow, node => node.key);
   const panels = [systems, accounts, sessions];
 
   function show(p, rows, empty) {
     const panelEl = p.box.closest('.wall-panel');
     if (panelEl && panelEl.hidden) { p.pages = 1; p.index = 0; p.pager.hidden = true; return; }
-    const alerts = new Set(rows.filter(x => x.state === 'waiting' || (x.level && M.isIssue(x.level)))
-      .map(x => JSON.stringify([p.key(x), x.level || x.decision?.id, x.issues?.map(i => [i.m.id, i.level])])));
+    const alerts = new Set(rows.filter(x => x.waiting || x.state === 'waiting' || (x.level && M.isIssue(x.level)))
+      .map(x => JSON.stringify([p.key(x), x.level || x.decision?.id || x.members?.filter(a => a.state === 'waiting').map(a => [a.id, a.decision?.id]), x.issues?.map(i => [i.m.id, i.level])])));
     if ([...alerts].some(k => !p.alerts.has(k))) p.index = 0;
     p.alerts = alerts;
     const height = parseFloat(getComputedStyle(p.box).getPropertyValue('--min-row'));
@@ -1005,7 +1031,8 @@
     const emptyText = (key, fallback) => offline.includes(key) ? M.names[key] + ' 來源中斷，正在重試'
       : pending.includes(key) ? '正在連線…' : fallback;
     text($('systemCount'), `${data.systems.length} 個系統`);
-    text($('sessionCount'), `${data.sessions.length} 個工作階段`);
+    text($('sessionCount'), data.sessionNodes.length === data.sessions.length ? `${data.sessions.length} 個工作階段`
+      : `${data.sessionNodes.length} 節點 · ${data.sessions.length} 工作階段`);
     const sysList = onlyIssues ? data.systems.filter(g => g.issues.length) : data.systems;
     renderCockpitLines();
     renderCockpitGlobal();
@@ -1013,7 +1040,7 @@
     show(systems, sysList,
       emptyText('monitors', onlyIssues && data.active ? '目前沒有異常或待確認的 API' : data.items.length ? '所有 API 都已暫停' : '尚未設定 API 監控'));
     show(accounts, data.accounts, emptyText('usage', '尚未加入訂閱帳號'));
-    show(sessions, data.sessions, emptyText('agents', '目前沒有 AI 工作階段'));
+    show(sessions, data.sessionNodes, emptyText('agents', '目前沒有 AI 工作階段'));
     const tip = best ? `建議派給 ${best.p.name}，最低仍有 ${pct(best.left)}`
       : !data.minimum ? '等待有效額度，再提供派工建議' : '額度吃緊，建議暫緩大型任務';
     text($('wallAdvice').lastElementChild, tip);
@@ -1120,7 +1147,7 @@
         if (systems.get(sys) !== 'fail') systems.set(sys, tone);
         if (tone === 'fail') {
           pushTicker('red', `${sys} / ${m.name} 檢查失敗（${m.last?.err || '異常'}）`, 'system', sys);
-          UX?.playTone('crit');
+          if (!(Number(m.mutedUntil) > Date.now()) && !(demo && details.isDemoMuted(sys))) UX?.playTone('crit');
         }
       }
       seenApi.set(m.id, { stamp, checks });
@@ -1131,12 +1158,27 @@
   function triggerFlash(el, tone = 'ok') {
     if (!el || reduced.matches || document.body.classList.contains('no-animation')) return;
     el.classList.remove('api-flash-ok', 'api-flash-fail', 'quota-flash-reset');
-    void el.offsetWidth;
+    void el.getBoundingClientRect();
     el.classList.add(tone === 'reset' ? 'quota-flash-reset' : tone === 'fail' ? 'api-flash-fail' : 'api-flash-ok');
     clearTimeout(el._flashTimer);
     el._flashTimer = setTimeout(() => el.classList.remove('api-flash-ok', 'api-flash-fail', 'quota-flash-reset'), 1100);
   }
   function applyApiFlashes({ apis, systems: sysMap }, resetQuotaIds = []) {
+    // 系統延遲態勢：剛檢查完的圓點、系統圈與延遲柱跟著閃一次
+    if (sysMap.size && globalTab === 'systems') {
+      $('cockpitMap')?.querySelectorAll('.ck-subdot[data-api-id]').forEach(dot => {
+        const tone = apis.get(dot.dataset.apiId);
+        if (tone) triggerFlash(dot, tone);
+      });
+      $('cockpitMap')?.querySelectorAll('.ck-node[data-kind="system"]').forEach(node => {
+        const tone = sysMap.get(node.dataset.id);
+        if (tone) triggerFlash(node.querySelector('.ck-cluster'), tone);
+      });
+      $('cockpitBars')?.querySelectorAll('.ck-bar[data-sys]').forEach(bar => {
+        const tone = sysMap.get(bar.dataset.sys);
+        if (tone) triggerFlash(bar, tone);
+      });
+    }
     if (sysMap.size) {
       $('systemRows')?.querySelectorAll('button[data-kind="system"]').forEach(btn => {
         const tone = sysMap.get(btn.dataset.id);

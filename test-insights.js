@@ -85,6 +85,21 @@ const wait = () => new Promise(r => setTimeout(r, 20));
     ok(ctx.desk.length === 0, '安靜時段內不彈通知');
     ok(ins.listEvents()[0].muted === true, '但事件仍然有記錄');
   }
+  // ---- API 分組以原始事件分類，不能從合併後的標題推斷 ----
+  {
+    const { ins } = await setup('2026-11-13T10:00:00');
+    const jobs = [], original = global.setTimeout;
+    try {
+      global.setTimeout = fn => { jobs.push(fn); return {}; };
+      ins.onApiNotify('🟢 API 恢復正常', 'A', '異常追蹤');
+      ins.onApiNotify('🟢 API 恢復正常', 'B', '異常追蹤');
+      ins.onApiNotify('🔴 API 異常', 'C', '異常追蹤');
+    } finally { global.setTimeout = original; }
+    for (const fire of jobs) fire();
+    const events = ins.listEvents();
+    ok(events.length === 2 && events.some(e => e.kind === 'api-up' && e.level === 'good' && e.body === 'A\nB')
+      && events.some(e => e.kind === 'api-down' && e.level === 'bad'), '系統名含異常，恢復與故障仍分別合併及分類');
+  }
   // ---- Teams ----
   {
     const { ins, ctx } = await setup('2026-11-13T10:00:00');

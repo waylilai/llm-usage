@@ -213,5 +213,27 @@ test('設定檔：拓撲與 API 可同檔或分開，接受舊格式，不含查
   for (const bad of ['', '{', 'x'.repeat(2000001)]) assert.strictEqual(T.readFile(bad).ok, false);
   for (const odd of ['null', '[]', '3', '{"topology":[]}']) assert.deepStrictEqual([T.readFile(odd).hasTopology, T.readFile(odd).monitors.length], [false, 0]);
 });
+test('設定檔以 UTF-8 計算 12 MiB，501 支與多位元中文設定可原樣讀回', () => {
+  const monitors = Array.from({ length: 501 }, (_, i) => ({ name: String(i), body: '中'.repeat(3000) }));
+  const files = T.buildFiles({ monitors });
+  assert.strictEqual(files.length, 1);
+  assert(Buffer.byteLength(files[0]) > 4e6);
+  assert.deepStrictEqual(T.readFile(files[0]).monitors, monitors);
+  const limit = '{"monitors":[]}' + ' '.repeat(T.MAX_IMPORT - 15);
+  assert(T.readFile(limit).ok);
+  assert.strictEqual(T.readFile(limit + ' ').error, T.TOO_LARGE);
+  assert.strictEqual(T.readFile('"'+ '中'.repeat(T.MAX_IMPORT / 3) + '"').error, T.TOO_LARGE);
+});
+test('分檔逐一回匯保留所有 API 和第一份拓撲，無法分割的單筆拒絕匯出', () => {
+  const topology = { links: [L('A', 'B')] };
+  const monitors = Array.from({ length: 501 }, (_, i) => ({ name: String(i), body: '中'.repeat(9000) }));
+  const files = T.buildFiles({ topology, monitors });
+  assert(files.length > 1);
+  const parsed = files.map(T.readFile);
+  assert(parsed.every((f, i) => f.ok && f.hasTopology === (i === 0)));
+  assert.deepStrictEqual(parsed[0].topology, T.shared(topology));
+  assert.deepStrictEqual(parsed.flatMap(f => f.monitors), monitors);
+  assert.throws(() => T.buildFiles({ topology, monitors: [{ body: 'x'.repeat(T.MAX_IMPORT) }] }), /單支 API/);
+});
 console.log(`\n系統關聯拓撲測試：${pass} 通過，${fail} 失敗`);
 process.exit(fail ? 1 : 0);

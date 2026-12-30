@@ -525,23 +525,27 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
   // API 監控那邊的通知也走同一個出口
   const apiGroups = new Map();
   function onApiNotify(title, body, group, extra = {}) {
+    // 只判讀監控器原始標題，分組後的系統名稱也可能含「異常」。
+    const down = /異常/.test(title);
+    const send = (title, body, silent) => alert({
+      kind: down ? 'api-down' : 'api-up', level: down ? 'bad' : 'good', channel: 'api', title, body, silent
+    });
     if (group) {
-      const key = group + (/異常/.test(title) ? '|down' : '|up');
+      const key = group + (down ? '|down' : '|up');
       let batch = apiGroups.get(key);
       if (!batch) {
         batch = { title, bodies: [] }; apiGroups.set(key, batch);
         const timer = setTimeout(() => {
           apiGroups.delete(key);
           let x = {};
-          try { x = explainApi?.(group, /異常/.test(batch.title)) || {}; } catch { /* 推算失敗就照原本的方式通知 */ }
-          onApiNotify(`${batch.title} · ${group}（${batch.bodies.length} 項）`, batch.bodies.concat(x.note || []).join('\n'), '', { silent: x.silent });
+          try { x = explainApi?.(group, down) || {}; } catch { /* 推算失敗就照原本的方式通知 */ }
+          send(`${batch.title} · ${group}（${batch.bodies.length} 項）`, batch.bodies.concat(x.note || []).join('\n'), x.silent);
         }, 2000);
         if (timer.unref) timer.unref();
       }
       batch.bodies.push(body); return;
     }
-    const down = /異常/.test(title);
-    alert({ kind: down ? 'api-down' : 'api-up', level: down ? 'bad' : 'good', channel: 'api', title, body, silent: extra.silent });
+    send(title, body, extra.silent);
   }
 
   // ---------- 每日摘要 ----------

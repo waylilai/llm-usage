@@ -56,7 +56,9 @@ function buildReport({ summary, events = [], days = 7, now = Date.now(), title =
   if (events.length) {
     const a = activityStats(events);
     const toolText = Object.entries(a.tools).sort((x, y) => y[1] - x[1]).slice(0, 6).map(([k, n]) => `${k} ${n}`).join('、');
-    lines.push('## AI 員工活動', '', `- 工作階段：${a.sessions} 個`, `- 工作中時間（估計）：約 ${a.busyMinutes} 分鐘`, `- 工具使用次數：${toolText || '—'}`, '');
+    lines.push('## AI 員工活動', '',
+      `- 本機保留日誌：${events.length} 筆（${dateText(events[0].t)} 至 ${dateText(events.at(-1).t)}，已輪替移除的事件不計）`,
+      `- 工作階段：${a.sessions} 個`, `- 工作中時間（估計）：約 ${a.busyMinutes} 分鐘`, `- 工具使用次數：${toolText || '—'}`, '');
   }
   if ((s.unpriced || []).length) lines.push(`> 以下模型沒有單價，未計入花費：${s.unpriced.join('、')}`, '');
   return lines.join('\n');

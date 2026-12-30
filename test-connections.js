@@ -53,5 +53,17 @@ async function scenario({fail=false,search='',protocol='http:',usage=[]}={}){
     const html=read('widget/monitors.html');assert(html.indexOf('../web/common.js')>0&&html.indexOf('../web/config.js')<html.indexOf('../web/common.js')&&html.indexOf('../web/common.js')<html.indexOf('monitors.js"'),'監控視窗要先載入 config.js、common.js');
     console.log('✓ every hourly-level light (web cards, 3D island, desktop monitor window, widget filter) uses settleLevels; the dashboard keeps raw levels');
   }
+  {
+    // 大量匯入時主程式要加密每一筆，10 秒等不完；呼叫端可以延長，預設仍是 10 秒
+    const delays=[],inits=[];
+    const ctx={console,setTimeout:(fn,ms)=>{delays.push(ms);return 0;},clearTimeout(){},setInterval(){},URLSearchParams,Date,AbortController,location:{protocol:'file:',search:''},CustomEvent:class{},
+      fetch:async(url,init)=>{inits.push(init);return {ok:true,json:async()=>({ok:true})};},window:{WIDGET_CONFIG:{},dispatchEvent(){}}};
+    vm.createContext(ctx);vm.runInContext(code,ctx);const F=ctx.window.UsageCommon.fetchJSON;
+    await F('/a');await F('/b',{method:'POST',timeoutMs:120000});
+    assert.deepEqual(delays,[10000,120000]);assert.equal('timeoutMs' in inits[1],false);assert.equal(inits[1].method,'POST');
+    const view=fs.readFileSync(require.resolve('./web/topology-view.js'),'utf8');
+    assert(/fetchJSON\('\/api\/monitor-import', \{[^}]*timeoutMs: \d{5,}/.test(view),'匯入 API 要延長等待時間');
+    console.log('✓ fetchJSON 可延長等待時間，匯入 API 不會在主程式寫完前就判定失敗');
+  }
   console.log('Connection checks passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

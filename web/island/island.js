@@ -2589,7 +2589,7 @@ async function main() {
       const avg = acc / n;
       acc = 0; n = 0;
       perf.ms = avg; perf.pr = pixelRatio; perf.cpu = cpu;
-      const slow = idle > 60000 || !document.hasFocus() ? 125 : idle > 8000 ? 50 : 24;   // 對應 frameWait 的降頻，刻意放慢不算卡
+      const slow = idle > 20000 || !document.hasFocus() ? 125 : idle > 8000 ? 50 : 24;   // 對應 frameWait 的降頻，刻意放慢不算卡
       const i = Math.max(0, steps().findIndex(v => v >= pixelRatio - 1e-6));
       // 降檔要敏感（卡了馬上救）；降過之後一分鐘內不升，避免來回換解析度造成新的停頓
       if (avg > slow) { good = 0; holdUntil = performance.now() + 60000; if (i > 0) apply(i - 1); }
@@ -2778,11 +2778,11 @@ async function main() {
     }
   }
   // 依「時間」控制更新頻率，不跟著螢幕更新率走（以前在 165／240Hz 螢幕上會全速重畫，把主執行緒吃滿）：
-  // 操作或鏡頭移動中最高約 120fps；剛操作完 60fps；閒置 8 秒 30fps；閒置 1 分鐘或視窗沒有焦點 12fps
+  // 操作或鏡頭移動中最高約 120fps；剛操作完 60fps；閒置 8 秒 30fps；閒置 20 秒或視窗沒有焦點 12fps
   function frameWait() {
     if (frame === 0) return 0;
     const idle = performance.now() - lastActive;
-    return flight || idle < 1200 ? 8 : idle > 60000 || !document.hasFocus() ? 83 : idle > 8000 ? 33 : 16.6;
+    return flight || idle < 1200 ? 8 : idle > 20000 || !document.hasFocus() ? 83 : idle > 8000 ? 33 : 16.6;
   }
   document.addEventListener('visibilitychange',scheduleScene);
   new MutationObserver(scheduleScene).observe(document.body,{attributes:true,attributeFilter:['class']});

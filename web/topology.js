@@ -7,7 +7,9 @@
 (function (root) {
   const STORAGE_KEY = 'llm-wall-topology-v1';
   const KINDS = { strong: '強依賴', weak: '弱依賴' };
-  const MAX_LINKS = 200, MAX_NAME = 120, MAX_IMPORT = 2000000;
+  const MAX_LINKS = 200, MAX_NAME = 120, MAX_IMPORT = 12 * 1024 * 1024;
+  const TOO_LARGE = '設定檔超過 12 MiB，請分檔匯入';
+  const fits = text => text.length <= MAX_IMPORT && new TextEncoder().encode(text).length <= MAX_IMPORT;
   const FIELD = { system: 'links', api: 'hostLinks' };
   const NOUN = { system: '系統', api: '主機' };
   const DEFAULTS = Object.freeze({ view: 'system', focus: '', onlyIssues: false, showIsolated: true, links: Object.freeze([]), hostLinks: Object.freeze([]) });
@@ -143,16 +145,33 @@
   }
   // 設定檔：拓撲與 API 可以各自匯出，也可以放在同一個檔案
   const FILE_FORMAT = 'ai-monitor-config';
-  function buildFile({ topology, monitors }, now = new Date()) {
+  function buildFile({ topology, monitors }, now = new Date(), indent = 2) {
     return JSON.stringify({
       format: FILE_FORMAT, version: 1, exportedAt: now.toISOString(),
       ...(topology ? { topology: shared(topology) } : {}), ...(monitors ? { monitors } : {})
-    }, null, 2);
+    }, null, indent);
+  }
+  // 優先保留易讀格式。超限時先移除縮排，再按 API 分檔，拓撲只在第一份。
+  function buildFiles(input, now = new Date()) {
+    const text = buildFile(input, now);
+    if (fits(text)) return [text];
+    const files = [];
+    function split(topology, monitors) {
+      const part = buildFile({ topology, monitors }, now, 0);
+      if (fits(part)) { files.push(part); return; }
+      if (monitors.length <= 1 && !topology) throw new Error('單支 API 的設定超過 12 MiB，無法匯出');
+      const mid = Math.floor(monitors.length / 2);
+      split(topology, monitors.slice(0, mid));
+      split(null, monitors.slice(mid));
+    }
+    split(input.topology, input.monitors);
+    return files;
   }
   // 也接受只有拓撲的舊版 JSON、單一系統的監控包，以及桌面設定視窗匯出的備份
   function readFile(text) {
-    const raw = String(text || '').replace(/^\uFEFF/, '');
-    if (raw.length > MAX_IMPORT) return { ok: false, error: '設定內容過大' };
+    text = String(text || '');
+    if (!fits(text)) return { ok: false, error: TOO_LARGE };
+    const raw = text.replace(/^\uFEFF/, '');
     let data;
     try { data = JSON.parse(raw); }
     catch { return { ok: false, error: 'JSON 格式不正確，請檢查括號與引號' }; }
@@ -352,6 +371,7 @@
   }
 
   const api = {
+    MAX_IMPORT, TOO_LARGE, fits, buildFiles,
     STORAGE_KEY, KINDS, FIELD, NOUN, MAX_LINKS, MAX_CELLS, CELL_W, CELL_H, HEAD_H, DEFAULTS, DEMO, hostOf, groupHosts, blockSize, related, shared, union, suggest, buildFile, readFile,
     normalize, addLink, removeLink, setKind, exportJSON, importJSON, blast, analyze
   };

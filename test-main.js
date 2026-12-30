@@ -10,7 +10,8 @@ const electron={app:{userAgentFallback:'Electron/test',requestSingleInstanceLock
     decryptStringAsync:async b=>({result:b.toString(),shouldReEncrypt:false})
   },
   net:{},screen:{},shell:{},session:{fromPartition:()=>({clearStorageData:async()=>{}})},globalShortcut:{},dialog:{}};
-const context={require:name=>name==='electron'?electron:name==='http'?{createServer:fn=>{route=fn;return {listen(){return this;},on(){return this;}};}}:require(name),__dirname:root,process:{on(){}},console,Buffer,structuredClone,URL,setTimeout,clearTimeout,setInterval,clearInterval,crypto:require('crypto')};
+const servers=[],listens=[];
+const context={require:name=>name==='electron'?electron:name==='http'?{createServer:fn=>{route=fn;servers.push(fn);return {listen(port,host){listens.push(host);return this;},on(){return this;}};}}:require(name),__dirname:root,process:{on(){}},console,Buffer,structuredClone,URL,setTimeout,clearTimeout,setInterval,clearInterval,crypto:require('crypto')};
 const source=fs.readFileSync(path.join(root,'main.js'),'utf8')+`\nbuildTray=()=>{};globalThis.fixture={startServer,setAccounts:v=>accounts=v,getAccounts:()=>accounts,getResults:()=>lastResults,refreshOne,refreshAll,loadAccounts,secretsOf,decrypt,setFetcher:fn=>fetchAccount=fn,encrypt,setInsights:v=>insights=v,setRefresh:fn=>refreshAll=fn};`;
 const windows=[];
 const nativeRequire=context.require;
@@ -185,6 +186,9 @@ vm.createContext(context);vm.runInContext(source,context);const fixture=context.
   scene=await handlers['workspace:remove'](null,customId);assert.equal(scene.workspaces.active,'manual');assert.equal(scene.workspaces.custom.length,0);
   console.log('✓ workspace IPC selects, saves, edits and deletes custom profiles without changing polling or presets');
   fixture.startServer();
+  assert.deepEqual(listens,['127.0.0.1','::1'],'網頁伺服器要同時接收 IPv4 與 IPv6 本機連線，localhost 才不會多等 IPv6 逾時');
+  assert.equal(servers[0],servers[1],'兩個位址使用同一套路由與權限檢查');
+  console.log('✓ 網頁伺服器同時接收 127.0.0.1 與 ::1');
   const request=(url,headers={host:'127.0.0.1:3939'},method='GET')=>new Promise(resolve=>{const response={status:200,writeHead(code){this.status=code;this.headersSent=true;},end(body){resolve({status:this.status,body});}};route({url,headers,method},response);});
   assert.equal((await request('/api/usage',{host:'foreign.example:3939'})).status,403);
   assert.equal((await request('/api/refresh',{host:'127.0.0.1:3939',origin:'https://foreign.example'},'POST')).status,403);

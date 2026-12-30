@@ -136,7 +136,7 @@
     ctx.fillStyle = '#f8fafc'; ctx.font = 'bold 28px "Segoe UI",sans-serif';
     ctx.fillText('AI監控中心 · 系統資訊戰情室快照', 52, 65);
     ctx.fillStyle = '#94a3b8'; ctx.font = '18px Consolas,monospace';
-    ctx.fillText(new Date().toLocaleString('zh-TW', { hour12: false }), 1320, 62);
+    ctx.fillText(window.WarRoomTools.formatReportTime(), 1240, 62);
 
     const kpis = [
       ['正常 API', `${snapshot?.counts?.green ?? 0} / ${snapshot?.active ?? 0}`, '#34d399'],

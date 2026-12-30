@@ -7,6 +7,9 @@ const {
   app, BrowserWindow, ipcMain, Tray, Menu, nativeImage,
   shell, screen, Notification, safeStorage, session, net, globalShortcut, dialog, powerMonitor, clipboard
 } = require('electron');
+// Chromium 內部的偶發警告（例如 DNS config watch failed）不影響功能，卻會印在啟動用的 cmd 視窗。
+// 只保留致命錯誤。程式自己的錯誤仍會顯示，也會寫入 error.log。除錯時可先 set LLM_CHROMIUM_LOG=1。
+if (!process.env?.LLM_CHROMIUM_LOG) app.commandLine?.appendSwitch('log-level', '3');
 const path = require('path');
 const os = require('os');
 const http = require('http');
@@ -229,7 +232,7 @@ let lastResults = [];
 let refreshing = null;
 const workers = {};      // 帳號 id -> { win, born }
 const loginWins = new Map();
-let webServer = null;
+let webServer = null, webServerV6 = null;
 let refreshTimer = null;
 let scheduleRefresh = () => {};
 const configStreams = new Set();
@@ -1599,7 +1602,7 @@ function startServer() {
   };
   const isLocalHost = (h, port = WEB_PORT) => h === `127.0.0.1:${port}` || h === `localhost:${port}`;
   const isLocalOrigin = (o, port = WEB_PORT) => o === `http://127.0.0.1:${port}` || o === `http://localhost:${port}`;
-  webServer = http.createServer((req, res) => { (async () => {
+  const handleWeb = (req, res) => { (async () => {
     if (!isLocalHost(req.headers.host)) { res.writeHead(403); return res.end(); }
     const url = new URL(req.url, 'http://localhost');
     // YouTube 會限制純 IP（127.0.0.1）網域嵌入音樂，頁面請求自動轉往 localhost 以確保串流正常播放
@@ -1834,10 +1837,22 @@ function startServer() {
       const pack = monitors && monitors.exportSystemPack ? monitors.exportSystemPack(sys) : [];
       return sendJSON(res, { ok: true, system: sys || 'all', exportedAt: new Date().toISOString(), monitors: pack });
     }
+    // 含金鑰的完整匯出：只回應本機頁面的主動要求
+    if (url.pathname === '/api/monitor-pack-full') {
+      if (req.method !== 'POST' || !isLocalOrigin(req.headers.origin) || req.headers['x-widget-action'] !== 'monitor-export-full') { res.writeHead(403); return res.end(); }
+      if (!monitors || !monitors.exportFullPack) { res.writeHead(503); return res.end(); }
+      return sendJSON(res, { ok: true, ...await monitors.exportFullPack('') });
+    }
     if (url.pathname === '/api/monitor-import' && req.method === 'POST') {
-      if (!isLocalOrigin(req.headers.origin) || req.headers['x-widget-action'] !== 'monitor-import') { res.writeHead(403); return res.end(); }
-      let body; try { body = await readJsonBody(2 * 1024 * 1024); } catch { res.writeHead(400); return res.end(); }
-      try { return sendJSON(res, { ok: true, ...await monitors.importPack(body?.monitors) }); }
+      const action = req.headers['x-widget-action'];
+      const combined = action === 'monitor-import-combined';
+      if (!isLocalOrigin(req.headers.origin) || (!combined && action !== 'monitor-import')) { res.writeHead(403); return res.end(); }
+      let body; try { body = await readJsonBody(12 * 1024 * 1024); } catch { res.writeHead(400); return res.end(); }
+      try {
+        if (combined && (!topologyStore || !body?.topology || !Number.isInteger(body.rev))) throw new Error('請等待拓撲同步完成再匯入');
+        const options = combined ? { store: topologyStore, input: { ...body.topology, rev: body.rev } } : null;
+        return sendJSON(res, { ok: true, ...await monitors.importPack(body?.monitors, options) });
+      }
       catch (e) { return sendJSON(res, { ok: false, error: e.message }); }
     }
     if (url.pathname === '/api/warroom-report' && req.method === 'GET') {
@@ -1868,7 +1883,8 @@ function startServer() {
           green: (lastMonitors || []).filter(m => m.level === 'green').length,
           yellow: (lastMonitors || []).filter(m => m.level === 'yellow').length,
           recovering: (lastMonitors || []).filter(m => m.level === 'recovering').length,
-          red: (lastMonitors || []).filter(m => m.level === 'red').length
+          red: (lastMonitors || []).filter(m => m.level === 'red').length,
+          unknown: (lastMonitors || []).filter(m => m.enabled && !['green','yellow','recovering','red'].includes(m.level)).length
         },
         systems: sysList, accounts: accts,
         minimum: accts.filter(a => a.left != null).sort((a, b) => a.left - b.left)[0] || null,
@@ -1971,9 +1987,15 @@ function startServer() {
         });
       } else { entry.checkedAt = nowMs; sendStatic(req, res, file, entry); }
     });
-  })().catch(e => { logError(e); if (!res.headersSent) res.writeHead(500); res.end('Request failed'); }); })
+  })().catch(e => { logError(e); if (!res.headersSent) res.writeHead(500); res.end('Request failed'); }); };
+  webServer = http.createServer(handleWeb)
     .listen(WEB_PORT, '127.0.0.1')
     .on('error', e => console.warn('網頁版伺服器啟動失敗：', e.message));
+  // localhost 在 Windows 先解析成 ::1。只聽 IPv4 時，每條新連線都要等 IPv6 失敗才改走 IPv4。
+  // ::1 同樣只有本機連得到；電腦停用 IPv6 時略過，網頁仍可用 127.0.0.1。
+  webServerV6 = http.createServer(handleWeb)
+    .listen(WEB_PORT, '::1')
+    .on('error', () => { webServerV6 = null; });
 }
 
 let pendingImport = null;
@@ -2106,7 +2128,7 @@ function afterTokenScan() {
   } catch (e) { logError(e); }
 }
 const aiReport = (days = 7) => reportLib.buildReport({
-  summary: tokenUsage ? tokenUsage.summary(days) : {}, events: agentLog ? agentLog.read({ sinceMs: Date.now() - days * 86400e3 }) : [], days });
+  summary: tokenUsage ? tokenUsage.summary(days) : {}, events: agentLog ? agentLog.read({ sinceMs: Date.now() - days * 86400e3, limit: Infinity }) : [], days });
 function startTokenScan() {
   tokenUsage = createTokenUsage({ cacheFile: path.join(app.getPath('userData'), 'token-usage-cache.json'), prices: () => (insights ? insights.settings().prices : null) });
   // 螢幕鎖定或睡眠時沒人在用 AI，也沒人看畫面：暫停掃描，回來立刻補掃一次
@@ -2406,7 +2428,7 @@ if (!app.requestSingleInstanceLock()) {
     for (const res of [...configStreams]) { try { if (!res.destroyed) res.end(); } catch { /* 忽略 */ } }
     configStreams.clear();
     fullStreams.clear();
-    try { webServer && webServer.close(); } catch { /* 忽略 */ }
+    try { webServer && webServer.close(); webServerV6 && webServerV6.close(); } catch { /* 忽略 */ }
     try { insights && insights.flush(); } catch { /* 忽略 */ }
     try { tokenUsage && tokenUsage.flush(); } catch { /* 忽略 */ }
     try { agentLog && agentLog.flush(); } catch { /* 忽略 */ }

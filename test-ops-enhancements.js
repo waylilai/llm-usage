@@ -239,6 +239,11 @@ async function check(name, fn) {
     assert.equal((await call('POST', '/api/self-health', { origin: 'http://127.0.0.1:3939' }, { action: 'cleanup' })).status, 403);
     assert.equal((await call('POST', '/api/self-health', { origin: 'https://evil.example', 'x-widget-action': 'self-health' }, { action: 'cleanup' })).status, 403);
 
+    // 含金鑰的完整匯出：只接受本機頁面的 POST
+    assert.equal((await call('GET', '/api/monitor-pack-full')).status, 403);
+    assert.equal((await call('POST', '/api/monitor-pack-full', { origin: 'http://127.0.0.1:3939' }, {})).status, 403);
+    assert.equal((await call('POST', '/api/monitor-pack-full', { origin: 'https://evil.example', 'x-widget-action': 'monitor-export-full' }, {})).status, 403);
+
     // POST cleanup 清除快取
     const c = await call('POST', '/api/self-health', { origin: 'http://127.0.0.1:3939', 'x-widget-action': 'self-health' }, { action: 'cleanup' });
     assert.equal(c.status, 200);

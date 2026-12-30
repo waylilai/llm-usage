@@ -51,6 +51,32 @@
     return { p, win, left, level, risk };
   }
 
+  // 同一 ID 的重送只算一次。不同工作階段保留給決策、統計與個別操作。
+  function uniqueSessions(agents) {
+    const seen = new Map();
+    for (const a of agents) {
+      const key = a.id || a;
+      const old = seen.get(key);
+      if (!old || (a.last ?? a.since ?? 0) >= (old.last ?? old.since ?? 0)) seen.set(key, a);
+    }
+    return [...seen.values()];
+  }
+
+  // 看板以平台和專案顯示名稱分組，群組本身不能接收回覆或開啟對話。
+  function groupSessions(sessions) {
+    const nodes = new Map();
+    for (const a of sessions) {
+      const key = JSON.stringify([a.source, a.project || a.id]);
+      if (!nodes.has(key)) nodes.set(key, { key, members: [], waiting: 0, busy: 0, stuck: 0 });
+      const node = nodes.get(key);
+      node.members.push(a);
+      if (a.state === 'waiting') node.waiting++;
+      else if (a.state !== 'idle') node.busy++;
+      if (a.stuck) node.stuck++;
+    }
+    return [...nodes.values()];
+  }
+
   function snapshot({ usage = [], monitors = [], agents = [], sources = {}, predictions = [], demo = false }, now = Date.now()) {
     const offline = [], pending = [];
     if (!demo) {
@@ -74,9 +100,9 @@
     const advice = C.dispatchAdvice(eligible.map(x => x.p), now);
     const best = eligible.find(x => x.p.id === advice?.bestId) || eligible[0];
     const rank = a => a.state === 'waiting' ? 0 : a.state === 'idle' ? 2 : 1;
-    const sessions = [...agents].sort((a, b) => rank(a) - rank(b) || a.since - b.since);
+    const sessions = uniqueSessions(agents).sort((a, b) => rank(a) - rank(b) || a.since - b.since);
     return {
-      offline, pending, counts, items, accounts, minimum, best, sessions,
+      offline, pending, counts, items, accounts, minimum, best, sessions, sessionNodes: groupSessions(sessions),
       systems: groupSystems(items), active: items.length - counts.paused,
       issues: items.filter(x => isIssue(x.level)),
       waiting: sessions.filter(a => rank(a) === 0), busy: sessions.filter(a => rank(a) === 1).length

@@ -597,7 +597,7 @@ body.wall-mode #watch[data-scale="1"] #quotaRows .quota-tile .qt-legend em{
 
 /* AI 工作階段節點列（仿 Watchdog Port 節點風格） */
 .session-row{display:flex;align-items:center;gap:8px;min-width:0}
-#watch #agentRows [data-kind=agent]{flex:1;gap:.65em;height:100%;border-radius:6px}
+#watch #agentRows :is([data-kind=agent],[data-kind=agent-group]){flex:1;gap:.65em;height:100%;border-radius:6px}
 #agentRows .watch-name{flex:1}
 .agent-mark{
   flex:none;display:grid;place-items:center;width:2.1em;height:2.1em;font-weight:700;border-radius:7px;
@@ -739,7 +739,7 @@ body[data-tone=light] .detail-api-chart{background:rgba(15,32,53,.03)}
   .wall-panel>header:has(.wall-pages:not([hidden]))>span{display:none}
   .watch-name b{font-size:14px}
   #watch #agentRows .session-row{padding-inline:10px}
-  #watch #agentRows [data-kind=agent]{gap:6px}
+  #watch #agentRows :is([data-kind=agent],[data-kind=agent-group]){gap:6px}
   #watch .session-actions button{padding-inline:6px}
 }
 @container(max-width:470px){
@@ -750,7 +750,7 @@ body[data-tone=light] .detail-api-chart{background:rgba(15,32,53,.03)}
   #watch .session-actions .ui-icon{display:none}
   #watch #agentRows .session-row{padding-inline:8px}
   #watch .session-actions button{font-size:12px;min-height:30px}
-  #watch #agentRows [data-kind=agent]{gap:4px}
+  #watch #agentRows :is([data-kind=agent],[data-kind=agent-group]){gap:4px}
 }
 @container(max-width:420px){
   #watch .system-grid{grid-template-columns:minmax(0,1fr) 70px 66px}
@@ -842,6 +842,7 @@ body[data-tone=light] .detail-api-chart{background:rgba(15,32,53,.03)}
   .wall-panel h3 .ui-icon{display:none}
   #watch #agentRows{grid-auto-rows:88px}
   #watch #agentRows .session-row{display:grid;grid-template:1fr 34px/minmax(0,1fr);gap:3px;padding:5px 8px}
+  #watch #agentRows [data-kind=agent-group]{grid-row:1/-1}
   #watch .session-actions button{flex:1;min-height:30px}
   #watch .session-actions .ui-icon{display:inline}
 }
@@ -1157,3 +1158,22 @@ body.wall-mode[data-tone=light] .tp-iso{fill:#475569}
 #topologyDlg .tp-pair :is(em,small){font-style:normal;color:var(--sub);font-size:12px}
 #topologyDlg .tp-del{flex:none;display:flex;padding:6px;border:1px solid var(--line-strong);border-radius:6px;background:transparent;color:var(--text);cursor:pointer}
 @media(max-width:560px){#topologyDlg .tp-add{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}}
+
+/* 連接線封包、斷線圖示、系統延遲態勢的更新閃動 */
+/* 分段移動：每 0.1 秒前進一步。平滑移動要每一格畫面重繪線條，看板的主執行緒工作量約多 6 倍 */
+.ck-flow,.tp-flow{fill:none;stroke-linecap:round;stroke-width:2.6;stroke-dasharray:.1 14;animation:linkPacket 1.2s steps(12) infinite;pointer-events:none}
+.tp-flow{stroke:var(--noc-cyan,#38bdf8)}
+.tp-flow.is-hot{stroke:var(--watch-red)}
+@keyframes linkPacket{to{stroke-dashoffset:-28.2}}
+.link-broken circle{fill:#141d3d;stroke:var(--watch-red);stroke-width:1.2}
+.link-broken path{fill:none;stroke:#fecaca;stroke-width:1.1;stroke-linecap:round}
+.ck-subdot.api-flash-ok,.ck-subdot.api-flash-fail{animation:ckDotFlash .95s ease-out;transform-box:fill-box;transform-origin:center}
+.ck-cluster.api-flash-ok,.ck-cluster.api-flash-fail,.ck-bar.api-flash-ok,.ck-bar.api-flash-fail{animation:ckGlow .95s ease-out}
+.api-flash-ok:is(.ck-subdot,.ck-cluster,.ck-bar){--flash:#34d399}
+.api-flash-fail:is(.ck-subdot,.ck-cluster,.ck-bar){--flash:#f87171}
+@keyframes ckDotFlash{25%{transform:scale(2);filter:drop-shadow(0 0 4px var(--flash))}}
+@keyframes ckGlow{25%{filter:brightness(1.6) drop-shadow(0 0 7px var(--flash))}}
+body.no-animation :is(.ck-flow,.tp-flow){animation:none;display:none}
+@media(prefers-reduced-motion:reduce){.ck-flow,.tp-flow{animation:none;display:none}}
+
+#watch .tp-tool.tp-conflict{color:#fde68a;border-color:var(--watch-yellow);background:rgba(250,204,21,.14)}

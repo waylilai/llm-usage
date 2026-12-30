@@ -144,6 +144,17 @@ group('資料時效與 AI 等待', {
     assert.equal(s.counts.red, 3);
     assert.equal(s.minimum.left, 6);
   },
+  '同平台同專案只佔一列，保留不同對話並略過同 ID 舊資料'() {
+    const a = { id:'codex:a', source:'codex', project:'demo', state:'waiting', last:20 };
+    const s = view({ agents:[a, { ...a, state:'idle', last:10 }, { ...a, id:'codex:b', state:'working' },
+      { ...a, id:'claude:a', source:'claude', state:'idle' }, { ...a, id:'codex:c', project:'other', state:'idle' }] });
+    assert.equal(s.sessions.length, 4);
+    assert.equal(s.sessionNodes.length, 3);
+    assert.equal(s.sessionNodes[0].members.length, 2);
+    assert.equal(s.sessionNodes[0].waiting, 1);
+    assert.equal(s.sessionNodes[0].busy, 1);
+    assert.equal(s.waiting[0].id, a.id);
+  },
   '等待與工作互斥，思考中算工作'() {
     const agents = ['idle', 'thinking', 'waiting', 'working', 'waiting'].map((state, since) => ({ state, since }));
     const s = view({ agents });
