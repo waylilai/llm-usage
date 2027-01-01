@@ -257,16 +257,18 @@
   // 每支 API 佔一格固定大小，區塊寬高由格數決定：API 越多區塊越大，單支只佔一小格。
   const CELL_W = 62, CELL_H = 10.5, HEAD_H = 23, MAX_CELLS = 24;
   const PAD = 8, GAP = 10, COL_GAP = 40, MIN_W = 360, MIN_H = 176;
-  function blockSize(count) {
+  // label：名稱長度（半形字數），長主機名稱會把區塊加寬到上限
+  function blockSize(count, label = 0) {
     const cells = Math.min(count, MAX_CELLS);
     const cols = cells <= 6 ? 1 : cells <= 16 ? 2 : 3;
     const rows = Math.ceil(cells / cols);
-    return { cols, w: cols * CELL_W + 10, h: HEAD_H + (rows ? rows * CELL_H + 3 : 2) };
+    return { cols, w: Math.max(cols * CELL_W + 10, Math.min(132, Math.ceil(label * 4.7 + 12))), h: HEAD_H + (rows ? rows * CELL_H + 3 : 2) };
   }
-  function layout(links, solo, counts) {
+  // aspect：畫面的寬高比，畫面較寬時把圖往橫向展開，字才不會縮得太小
+  function layout(links, solo, counts, aspect = 0) {
     const sizes = new Map();
     const size = n => {
-      if (!sizes.has(n)) sizes.set(n, blockSize(counts.get(n) || 0));
+      if (!sizes.has(n)) sizes.set(n, blockSize(counts.get(n) || 0, aspect ? [...n].reduce((s, c) => s + (c.charCodeAt(0) > 0xff ? 2 : 1), 0) : 0));
       return sizes.get(n);
     };
     const h = n => size(n).h;
@@ -286,7 +288,16 @@
     const isolated = solo.filter(n => !rank.has(n)).sort((a, b) => a.localeCompare(b, 'zh-TW'));
     const colW = layers.map(layer => Math.max(...layer.map(n => size(n).w)));
     const used = colW.reduce((a, b) => a + b, 0);
-    const width = Math.max(MIN_W, used + layers.length * COL_GAP);
+    const stack = layer => layer.reduce((s, n) => s + h(n), 0);
+    const tallest = Math.max(0, ...layers.map(l => stack(l) + GAP * l.length));
+    let width = Math.max(MIN_W, used + layers.length * COL_GAP), isoRows, rowH, isoH, height;
+    for (;;) {
+      ({ isoRows, rowH, isoH } = place(width));
+      height = Math.max(MIN_H, tallest + PAD * 2 + isoH);
+      if (width / height >= aspect || width > 4000) break;
+      width = Math.max(width + 20, Math.min(height * aspect, width * 1.12));
+    }
+    function place(width) {
     const isoRows = [];
     let room = 0;
     for (const n of isolated) {
@@ -297,9 +308,8 @@
     }
     const rowH = isoRows.map(row => Math.max(...row.map(h)));
     const isoH = isoRows.length ? 14 + rowH.reduce((s, x) => s + x + 6, 0) : 0;
-    const stack = layer => layer.reduce((s, n) => s + h(n), 0);
-    const tallest = Math.max(0, ...layers.map(l => stack(l) + GAP * l.length));
-    const height = Math.max(MIN_H, tallest + PAD * 2 + isoH);
+    return { isoRows, rowH, isoH };
+    }
     const at = new Map(), linkedH = height - isoH;
     const colGap = (width - used) / (layers.length || 1);
     let left = colGap / 2;
@@ -326,14 +336,14 @@
   }
 
   // systems：[{ name, level, rows }]，依 API 檢視時傳入 groupHosts 的結果。只有「異常」視為故障來源；注意、待確認、恢復中不推算影響。
-  function analyze(config, systems, scope = 'system') {
+  function analyze(config, systems, scope = 'system', aspect = 0) {
     const cfg = normalize(config);
-    if (!cfg.onlyIssues) return build(cfg, systems, scope);
+    if (!cfg.onlyIssues) return build(cfg, systems, scope, null, aspect);
     const full = build({ ...cfg, showIsolated: true }, systems, scope);
-    return build(cfg, systems, scope, new Set(full.nodes.filter(n => ['red', 'impacted', 'degraded'].includes(n.state)).map(n => n.name)));
+    return build(cfg, systems, scope, new Set(full.nodes.filter(n => ['red', 'impacted', 'degraded'].includes(n.state)).map(n => n.name)), aspect);
   }
   // only：只保留這些節點（只看異常與受影響）
-  function build(cfg, systems, scope, only = null) {
+  function build(cfg, systems, scope, only = null, aspect = 0) {
     const all = cfg[FIELD[scope]], focus = cfg.focus;
     // 單獨查閱只縮小顯示範圍，影響仍以全部關聯推算，狀態與全圖一致
     const within = focus ? related(all, focus) : all;
@@ -342,7 +352,7 @@
     const linked = new Set(within.flatMap(l => [l.from, l.to]));
     const solo = [...level.keys()].filter(n => only ? only.has(n) && (focus ? n === focus || linked.has(n) : true)
       : focus ? n === focus : cfg.showIsolated);
-    const plan = layout(links0, solo, new Map(systems.map(s => [s.name, s.rows?.length || 0])));
+    const plan = layout(links0, solo, new Map(systems.map(s => [s.name, s.rows?.length || 0])), aspect);
     const reach = new Map([...plan.at.keys()].map(n => [n, blast(all, n)]));
     const hit = new Map();
     const failed = [...level].filter(([, lv]) => lv === 'red').map(([n]) => n);

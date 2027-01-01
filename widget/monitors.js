@@ -44,7 +44,7 @@
   function render() {
     const list = $('#list');
     if (!monitors.length) {
-      list.innerHTML = '<div class="empty">還沒有監控項目，按右上角「＋ 新增監控」加入第一個 API。</div>';
+      list.innerHTML = '<div class="empty">還沒有監控項目，按右上角「＋ 新增監控」加入 API、網頁、主機或連接埠。</div>';
       return;
     }
     // 依系統別分組（保留原本的排列順序）
@@ -134,7 +134,7 @@
     testVersion++;
     F('edTest').disabled = false;
     F('testResult').hidden = true;
-    F('fUrl').style.borderColor = '';
+    for (const id of ['fUrl', 'fHost', 'fPort']) F(id).style.borderColor = '';
   }
   F('editor').addEventListener('input', invalidateTest);
 
@@ -152,6 +152,22 @@
   }
   ['fYellow', 'fRed', 'fInterval'].forEach(id => F(id).addEventListener('input', updateHint));
 
+  let kind = 'API';
+  const kindFor = m => ['WEB', 'PING', 'TCP'].includes(m?.method) ? m.method : 'API';
+  // 換類型時只切換欄位顯示，已經填的內容不清掉
+  function setKind(k) {
+    kind = k;
+    for (const b of F('fKind').children) b.setAttribute('aria-pressed', String(b.dataset.kind === k));
+    for (const el of F('editor').querySelectorAll('[data-for]')) el.hidden = !el.dataset.for.split(' ').includes(k);
+    F('fUrl').placeholder = k === 'WEB' ? 'https://www.example.com' : 'https://api.example.com/health';
+    F('textLabel').textContent = k === 'WEB' ? '頁面要包含的文字（選填）' : k === 'TCP' ? '連線後要收到的文字（選填）' : '回應要包含的文字（選填）';
+    F('fText').placeholder = k === 'TCP' ? '例如 SSH-2.0' : k === 'WEB' ? '例如 頁尾文字' : '例如 "status":"ok"';
+    F('editor').dataset.kind = k;
+    F('editor').dispatchEvent(new Event('input'));
+  }
+  const mainField = () => ['PING', 'TCP'].includes(kind) ? F('fHost') : F('fUrl');
+  F('fKind').onclick = e => { const b = e.target.closest('[data-kind]'); if (b) { setKind(b.dataset.kind); mainField().focus(); } };
+
   function openEditor(m) {
     editing = m ? m.id : null;
     F('fSessionOnly').checked = !!m?.sessionOnly;
@@ -160,8 +176,10 @@
     F('edTitle').textContent = editing ? `編輯「${m.name}」` : '新增監控';
     F('fSystem').value = m && m.system !== '未分類' ? m.system : '';
     F('fName').value = m ? m.name : '';
-    F('fMethod').value = m ? m.method : 'GET';
-    F('fUrl').value = m ? m.url : '';
+    F('fMethod').value = m && kindFor(m) === 'API' ? m.method : 'GET';
+    const target = ['PING', 'TCP'].includes(m?.method) ? /^\w+:\/\/(.*?)(?::(\d+))?$/.exec(m.url) : null;
+    F('fUrl').value = m && !target ? m.url : '';
+    F('fHost').value = target ? target[1] : ''; F('fPort').value = target?.[2] || '';
     F('fBody').value = m ? m.body : '';
     F('fHeaders').value = '';
     F('fHeaders').placeholder = m && m.headersSet ? '已設定（留空則不變更）' : 'Authorization: Bearer xxx';
@@ -174,11 +192,12 @@
     F('fYellow').value = m ? m.yellowFrom : '';
     F('fRed').value = m ? m.redAbove : '';
     $('#editor').querySelectorAll('details').forEach(d => { d.open = false; });
+    setKind(kindFor(m));
     invalidateTest();
     updateHint();
     $('#editor').hidden = false;
     $('#editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    F('fUrl').focus();
+    mainField().focus();
   }
 
   function closeEditor() { $('#editor').hidden = true; editing = null; }
@@ -192,12 +211,13 @@
   };
 
   function formValue() {
-    const h = F('fHeaders').value;
+    const host = ['PING', 'TCP'].includes(kind), h = host ? '' : F('fHeaders').value, name = F('fHost').value.trim();
+    const url = !host ? F('fUrl').value : kind === 'PING' ? 'ping://' + name : `tcp://${/^[^[]*:.*:/.test(name) ? `[${name}]` : name}:${F('fPort').value.trim()}`;
     return {
       id: editing, sessionOnly: F('fSessionOnly').checked, enabled: F('fEnabled').checked, favorite: F('fFavorite').checked, failStreak: F('fFailStreak').value, recoverStreak: F('fRecoverStreak').value,
-      system: F('fSystem').value, name: F('fName').value, method: F('fMethod').value, url: F('fUrl').value,
+      system: F('fSystem').value, name: F('fName').value, method: kind === 'API' ? F('fMethod').value : kind, url,
       body: F('fBody').value,
-      headers: h.trim() ? h : (editing && !headersCleared ? null : ''),
+      headers: h.trim() ? h : (editing && !headersCleared && !host ? null : ''),
       expectStatus: F('fExpect').value, timeoutSec: F('fTimeout').value,
       expectText: F('fText').value, slowMs: F('fSlow').value,
       intervalSec: F('fInterval').value, yellowFrom: F('fYellow').value, redAbove: F('fRed').value
@@ -205,8 +225,9 @@
   }
 
   function needUrl() {
-    if (F('fUrl').value.trim()) return false;
-    F('fUrl').focus(); F('fUrl').style.borderColor = '#f87171';
+    const miss = [mainField(), ...(kind === 'TCP' ? [F('fPort')] : [])].find(el => !el.value.trim());
+    if (!miss) return false;
+    miss.focus(); miss.style.borderColor = '#f87171';
     return true;
   }
 
@@ -221,7 +242,7 @@
       if (version !== testVersion) return;
       box.className = 'test ' + (r.ok ? 'ok' : 'bad');
       box.textContent = r.ok
-        ? `正常 · 狀態碼 ${r.status}，${r.ms} ms`
+        ? `正常 · ${r.status ? `狀態碼 ${r.status}，` : ''}${r.ms} ms`
         : `異常 · ${r.err}${r.status ? `（狀態碼 ${r.status}）` : ''}，${r.ms} ms`;
     } catch (e) {
       if (version !== testVersion) return;
@@ -276,7 +297,7 @@
         $('#importBox').hidden = true;
         await load();
         window.dispatchEvent(new Event('monitors-config-changed'));
-        alert(`成功匯入 ${r.added} 支 API，略過 ${r.skipped || 0} 支重複項目。`);
+        alert(`成功匯入 ${r.added} 項監控，略過 ${r.skipped || 0} 項重複項目。`);
       } catch (e) {
         $('#impMsg').textContent = String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
       } finally { $('#impRun').disabled = false; }

@@ -239,7 +239,10 @@ window.createTopologyView = function createTopologyView({ host, paint, icon, sta
 
   function render(mapBox, sideBox, sub, wide = false) {
     const data = getData(), api = scope() === 'api', list = groups();
-    const g = T.analyze(config, list, scope());
+    // 放大檢視可自由縮放；看板上的圖依區塊形狀展開，拉大後才會填滿
+    const box = mapBox.getBoundingClientRect();
+    const aspect = !wide && box.width && box.height > 90 ? Math.min(4, Math.round(box.width / (box.height - 56) * 10) / 10) : 0;
+    const g = T.analyze(config, list, scope(), aspect);
     const rowsOf = new Map(list.map(s => [s.name, s.rows]));
     const offline = data.offline.includes('monitors'), pending = data.pending.includes('monitors');
     const blind = offline || pending;

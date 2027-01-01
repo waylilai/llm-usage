@@ -77,10 +77,10 @@
     const missing = data.accounts.filter(a => a.left == null).length;
     const apiDown = unavailable('monitors');
     paint($('watchStats'),
-      metric('systems', '正常 API', apiDown || !total ? '—' : `${c.green}<em> / ${total}</em>`,
+      metric('systems', '正常監控', apiDown || !total ? '—' : `${c.green}<em> / ${total}</em>`,
         apiDown ? '等待同步' : c.paused ? c.paused + ' 已暫停' : total ? data.systems.length + ' 個系統' : '尚無監控',
         apiDown || !total ? 'unknown' : 'green', dial) +
-      metric('issues', '異常 API', apiDown || !total ? '—' : c.red,
+      metric('issues', '異常監控', apiDown || !total ? '—' : c.red,
         apiDown ? '狀態未知' : notes.join(' · ') || (total ? '無其他警示' : '尚無檢查'),
         apiDown || !total ? 'unknown' : c.red ? 'red' : notes.length ? 'yellow' : 'green', icon('alert')) +
       metric('accounts', '最低剩餘額度', esc(pct(minimum?.left)),
@@ -218,7 +218,7 @@
 
   function systemRow(g) {
     const failures = g.recent.filter(r => !r.ok).length;
-    const baseLabel = g.issues.length ? g.issues.map(x => x.m.name).join('、') : g.rows.length + ' 支 API';
+    const baseLabel = g.issues.length ? g.issues.map(x => x.m.name).join('、') : g.rows.length + ' 項監控';
     // #46 根因 / #47 SSL / #48 維護靜音 / #49 效能劣化 精簡標籤
     const tags = [];
     if (g.rows.some(r => Number(r.m.mutedUntil) > Date.now())) tags.push('維護靜音');
@@ -279,6 +279,11 @@
   }
 
   // ---------- 高階戰情室：SVG 多線走勢圖 & Global 拓撲／直條比較圖 ----------
+  // 圖表高度跟著區塊形狀走，區塊被拉高時圖也會長高，不留大片空白。pad 是標題與圖例佔的高度
+  function fitHeight(box, width, base, pad = 0) {
+    const w = box.clientWidth - 12, h = box.clientHeight - 8 - pad;
+    return w > 60 && h > 40 ? Math.round(Math.min(width * 1.5, Math.max(base, width * h / w))) : base;
+  }
   function renderCockpitLines() {
     const latBox = $('cockpitLatChart'), availBox = $('cockpitAvailChart');
     if (!latBox || !availBox) return;
@@ -292,7 +297,7 @@
     const s2 = (top2[1]?.recent || []).slice(-12);
     const okMs = [...s1, ...s2].filter(r => r.ok && Number(r.ms) > 0).map(r => Number(r.ms));
     const maxMs = Math.max(200, Math.ceil((Math.max(0, ...okMs) || 400) / 100) * 100);
-    const CW = 350, CH = 114, CL = 36, CR = 78, CT = 10, CB = 18;
+    const CW = 350, CH = fitHeight(latBox, CW, 114), CL = 36, CR = 78, CT = 10, CB = 18;
     const cpw = CW - CL - CR, cph = CH - CT - CB;
     const polyOf = (arr, valFn, maxY, minY = 0) => {
       if (!arr.length) return { pts: [], d: '' };
@@ -428,9 +433,10 @@
     }
 
     // 左半：全域戰情雷達拓撲（依分類底下的監控數量標示獨立小點，每點依各自狀態著色，點擊開明細）
+    const MH = fitHeight(mapBox, 340, 156, 40), my = MH / 156, hubY = 82 * my;
     const slots = [
       [68, 50], [244, 44], [284, 106], [166, 38], [110, 114], [216, 116], [52, 108], [296, 52]
-    ];
+    ].map(([x, y]) => [x, y * my]);
     const toneColor = (lv, band) => ({
       green: '#34d399', yellow: '#facc15', orange: '#fb923c', red: '#f87171', recovering: '#facc15', waiting: '#a78bfa', paused: '#64748b'
     })[band || lv] || '#38bdf8';
@@ -477,7 +483,7 @@
         }));
         const xy = slots[i % slots.length];
         return {
-          kind: 'system', id: g.name, name: g.name, val: `${g.rows.length} 支 API`,
+          kind: 'system', id: g.name, name: g.name, val: `${g.rows.length} 項監控`,
           total: g.rows.length, color: toneColor(g.level), alert: g.level === 'red', broken: g.level === 'red',
           xy, cluster: clusterLayout(xy[0], xy[1], items)
         };
@@ -485,8 +491,8 @@
 
     paint(mapBox, `
       <div class="ck-map-title">${isQ ? 'AI 訂閱與代理全域分布' : 'AI監控中心 · 系統節點拓撲'}</div>
-      <svg class="ck-map-svg" viewBox="0 0 340 156" role="img" aria-label="全域系統節點拓撲">
-        <g class="ck-world" fill="rgba(226,238,255,.22)">
+      <svg class="ck-map-svg" viewBox="0 0 340 ${MH}" role="img" aria-label="全域系統節點拓撲">
+        <g class="ck-world" fill="rgba(226,238,255,.22)" transform="scale(1 ${my.toFixed(3)})">
           <path d="M26 36 L68 28 L96 42 L88 64 L66 78 L46 72 L30 56 Z"/>
           <path d="M74 82 L94 86 L104 114 L88 140 L74 128 L70 100 Z"/>
           <path d="M142 32 L182 26 L194 48 L174 60 L148 54 Z"/>
@@ -496,17 +502,17 @@
         </g>
         <g class="ck-links">
           ${nodes.map(n => {
-            const [x, y] = n.xy, dx = x - 170, dy = y - 82, len = Math.hypot(dx, dy) || 1;
-            const line = `<line x1="170" y1="82" x2="${x}" y2="${y}" stroke="${n.color}" stroke-opacity=".38" stroke-width="1.1" stroke-dasharray="3 3"/>`;
+            const [x, y] = n.xy, dx = x - 170, dy = y - hubY, len = Math.hypot(dx, dy) || 1;
+            const line = `<line x1="170" y1="${hubY.toFixed(1)}" x2="${x}" y2="${y}" stroke="${n.color}" stroke-opacity=".38" stroke-width="1.1" stroke-dasharray="3 3"/>`;
             // 斷點放在中樞邊緣與系統圈邊緣的正中間，異常時封包只走到斷點
-            const t = Math.max(.2, (len + 7 - n.cluster.ringR) / 2 / len), bx = 170 + dx * t, by = 82 + dy * t;
+            const t = Math.max(.2, (len + 7 - n.cluster.ringR) / 2 / len), bx = 170 + dx * t, by = hubY + dy * t;
             const broken = !isQ && n.broken;
-            const flow = `<line class="ck-flow" x1="170" y1="82" x2="${(broken ? bx : x).toFixed(1)}" y2="${(broken ? by : y).toFixed(1)}" stroke="${n.color}"/>`;
+            const flow = `<line class="ck-flow" x1="170" y1="${hubY.toFixed(1)}" x2="${(broken ? bx : x).toFixed(1)}" y2="${(broken ? by : y).toFixed(1)}" stroke="${n.color}"/>`;
             return line + flow + (broken ? window.brokenLinkIcon(bx, by, `${n.name} 連線異常`) : '');
           }).join('')}
         </g>
-        <circle cx="170" cy="82" r="7" fill="#38bdf8" fill-opacity=".28" stroke="#38bdf8" stroke-width="1.5"/>
-        <circle cx="170" cy="82" r="2.8" fill="#e0f2fe"/>
+        <circle cx="170" cy="${hubY.toFixed(1)}" r="7" fill="#38bdf8" fill-opacity=".28" stroke="#38bdf8" stroke-width="1.5"/>
+        <circle cx="170" cy="${hubY.toFixed(1)}" r="2.8" fill="#e0f2fe"/>
         ${nodes.map(n => {
           const { ringR, dotR, dots } = n.cluster;
           return `<g class="ck-node" data-kind="${n.kind}" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(n.name + ' · 共 ' + n.total + ' 項監控')}">
@@ -534,7 +540,7 @@
         color: toneColor(g.level)
       }));
     const maxV = isQ ? 100 : Math.max(200, Math.ceil((Math.max(0, ...bars.map(b => b.val)) || 500) / 100) * 100);
-    const BW = 340, BH = 156, BL = 36, BR = 12, BT = 20, BB = 30;
+    const BW = 340, BH = fitHeight(barBox, 340, 156, 20), BL = 36, BR = 12, BT = 20, BB = 30;
     const bw = BW - BL - BR, bh = BH - BT - BB;
     const step = bars.length ? bw / bars.length : bw;
     const colW = Math.max(10, Math.min(24, step * 0.52));
@@ -654,7 +660,7 @@
       <button type="button" class="noc-sys-tile" data-kind="system" data-id="${esc(g.name)}" data-level="${g.level}" title="${esc(g.name)} · ${M.states[g.level]}">
         <span class="noc-tile-head"><i></i>${esc(M.states[g.level])}</span>
         <span class="noc-tile-name">${esc(g.name)}</span>
-        <span class="noc-tile-sub">${g.rows.length} API${g.p95 ? ' · ' + g.p95 + 'ms' : ''}</span>
+        <span class="noc-tile-sub">${g.rows.length} 項${g.p95 ? ' · ' + g.p95 + 'ms' : ''}</span>
       </button>`).join(''));
   }
 
@@ -781,7 +787,7 @@
       .map(x => JSON.stringify([p.key(x), x.level || x.decision?.id || x.members?.filter(a => a.state === 'waiting').map(a => [a.id, a.decision?.id]), x.issues?.map(i => [i.m.id, i.level])])));
     if ([...alerts].some(k => !p.alerts.has(k))) p.index = 0;
     p.alerts = alerts;
-    const height = parseFloat(getComputedStyle(p.box).getPropertyValue('--min-row'));
+    const height = p.rowHeight || parseFloat(getComputedStyle(p.box).getPropertyValue('--min-row'));
     const cols = Math.max(1, parseInt(getComputedStyle(p.box).getPropertyValue('--cols'), 10) || 1);
     const rowsPerPage = Math.max(1, height ? Math.floor(p.box.clientHeight / height) : rows.length);
     const size = Math.max(cols, rowsPerPage * cols);
@@ -801,6 +807,58 @@
     catch { return WL.normalize(null); }
   }
   let wallLayout = loadWallLayout();
+  // 全域監控態勢的寬高：拖曳時只改 CSS 變數，放開才存檔
+  function applySplit() {
+    const watch = $('watch'), split = wallLayout.split;
+    if (!WL || !split) return;
+    for (const k of ['w', 'h']) {
+      watch.style.setProperty(`--global-${k}`, split[k] + 'fr');
+      watch.style.setProperty(`--rest-${k}`, 100 - split[k] + 'fr');
+      if (k === 'w') watch.style.setProperty('--split-rest', (100 - split.w) / 100);
+      const bar = watch.querySelector(`[data-split=${k}]`), [, min, max] = WL.SPLIT[k];
+      for (const [name, v] of [['valuenow', split[k]], ['valuemin', min], ['valuemax', max]]) bar?.setAttribute('aria-' + name, v);
+    }
+  }
+  function setSplit(k, v) { wallLayout = { ...wallLayout, split: { ...wallLayout.split, [k]: WL.clampSplit(k, v) } }; applySplit(); }
+  if (WL) for (const bar of document.querySelectorAll('.wall-split')) {
+    const k = bar.dataset.split;
+    let start = null;
+    const end = () => {
+      if (!start) return;
+      start = null;
+      bar.classList.remove('is-on'); document.body.classList.remove('wall-sizing');
+      saveWallLayout(wallLayout);
+    };
+    bar.addEventListener('pointerdown', e => {
+      if (e.button) return;
+      const box = $('cockpitGlobal').getBoundingClientRect(), all = $('nocTop').getBoundingClientRect();
+      const gap = parseFloat(getComputedStyle($('nocTop')).columnGap) || 0;
+      const size = k === 'w' ? all.width - gap : all.height + document.querySelector('.wall-body').getBoundingClientRect().height;
+      // 以畫面上實際的大小起算，最小高度限制生效時拖曳也不會有空行程
+      start = { at: k === 'w' ? e.clientX : e.clientY, v: (k === 'w' ? box.width : box.height) / size * 100, size };
+      bar.setPointerCapture(e.pointerId);
+      bar.classList.add('is-on'); document.body.classList.add('wall-sizing');
+    });
+    bar.addEventListener('pointermove', e => {
+      if (!start) return;
+      const moved = k === 'w' ? start.at - e.clientX : e.clientY - start.at;
+      if (moved || start.moved) { start.moved = true; setSplit(k, start.v + moved / start.size * 100); schedule(); }
+    });
+    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) bar.addEventListener(name, end);
+    bar.addEventListener('dblclick', () => { setSplit(k); saveWallLayout(wallLayout); });
+    bar.addEventListener('keydown', e => {
+      const d = (k === 'w' ? { ArrowLeft: 2, ArrowRight: -2 } : { ArrowUp: -2, ArrowDown: 2 })[e.key];
+      if (!d && e.key !== 'Home') return;
+      e.preventDefault(); e.stopPropagation();
+      setSplit(k, d ? wallLayout.split[k] + d : undefined); saveWallLayout(wallLayout);
+    });
+  }
+  // 下方高度不夠排兩列時，標準版面改成三欄，每欄才放得下內容
+  function fitBody() {
+    const box = document.querySelector('.wall-body');
+    $('watch').toggleAttribute('data-flat', wallLayout.preset === 'standard' && box.clientHeight < 400);
+    $('watch').toggleAttribute('data-tight', (wallLayout.preset === 'stack' ? box.clientHeight / Math.max(1, +$('watch').dataset.visibleCount) : box.clientHeight) < 230);
+  }
   function saveWallLayout(next) {
     wallLayout = WL ? WL.normalize(next) : next;
     if (WL) { try { localStorage.setItem(WL.STORAGE_KEY, JSON.stringify(wallLayout)); } catch { /* 忽略 */ } }
@@ -814,6 +872,7 @@
     watch.dataset.layout = wallLayout.preset;
     watch.dataset.scale = String(wallLayout.scale);
     watch.dataset.visibleCount = String(vis.length);
+    applySplit();
     watch.style.setProperty('--wall-cols', String(Math.max(1, vis.length)));
     const nocTop = $('nocTop');
     if (nocTop) nocTop.hidden = active() && !wallLayout.showStats;
@@ -1026,7 +1085,20 @@
     reset: () => { if (WL) saveWallLayout(WL.DEFAULTS); return wallLayout; }
   };
 
+  // 系統清單一行一筆；一欄放不下就分成兩欄、三欄，盡量一頁看完，真的放不下才分頁
+  function fitSystems(count) {
+    const box = systems.box, panelEl = box.closest('.wall-panel'), css = getComputedStyle(box);
+    const font = parseFloat(css.fontSize), flowing = !parseFloat(css.getPropertyValue('--min-row'));
+    systems.rowHeight = flowing ? 0 : Math.ceil(font * 1.7);
+    const rows = flowing ? count : Math.max(1, Math.floor(box.clientHeight / systems.rowHeight));
+    const most = flowing ? 1 : Math.max(1, Math.min(3, Math.floor(panelEl.clientWidth / (font * 18))));
+    const cols = Math.min(most, Math.max(1, Math.ceil(count / rows)));
+    panelEl.dataset.cols = String(cols);
+    panelEl.toggleAttribute('data-spark', panelEl.clientWidth / cols >= font * 24);
+    panelEl.style.setProperty('--cols', String(cols));
+  }
   function body() {
+    fitBody();
     const { offline, pending, best } = data;
     const emptyText = (key, fallback) => offline.includes(key) ? M.names[key] + ' 來源中斷，正在重試'
       : pending.includes(key) ? '正在連線…' : fallback;
@@ -1037,8 +1109,9 @@
     renderCockpitLines();
     renderCockpitGlobal();
     renderSysTiles(sysList);
+    fitSystems(sysList.length);
     show(systems, sysList,
-      emptyText('monitors', onlyIssues && data.active ? '目前沒有異常或待確認的 API' : data.items.length ? '所有 API 都已暫停' : '尚未設定 API 監控'));
+      emptyText('monitors', onlyIssues && data.active ? '目前沒有異常或待確認的監控' : data.items.length ? '所有監控都已暫停' : '尚未設定監控項目'));
     show(accounts, data.accounts, emptyText('usage', '尚未加入訂閱帳號'));
     show(sessions, data.sessionNodes, emptyText('agents', '目前沒有 AI 工作階段'));
     const tip = best ? `建議派給 ${best.p.name}，最低仍有 ${pct(best.left)}`

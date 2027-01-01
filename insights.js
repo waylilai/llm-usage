@@ -543,6 +543,8 @@ module.exports = function createInsights({ dir, encrypt, decrypt, fetchImpl, des
         }, 2000);
         if (timer.unref) timer.unref();
       }
+      // 同一系統的 API 與主機一起異常時，標題不要只寫其中一種
+      if (batch.title !== title) batch.title = down ? '🔴 監控異常' : '🟢 監控恢復正常';
       batch.bodies.push(body); return;
     }
     send(title, body, extra.silent);

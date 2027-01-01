@@ -74,7 +74,7 @@
         <button id="prefDetect" type="button" data-icon="search">一鍵偵測本機帳號</button>
         <button id="prefHealth" type="button" data-icon="pulse">自我健康與省電</button>
         <button data-open="accounts" data-icon="users">管理帳號</button>
-        <button data-open="monitors" data-icon="pulse">API 監控設定</button>
+        <button data-open="monitors" data-icon="pulse">監控設定（API／網頁／主機）</button>
         <button data-open="settings" data-icon="bell">通知與備份</button>
         <a id="demoLink" href="?demo=1">查看示範</a>
       </div>
@@ -150,6 +150,8 @@
           <div id="cockpitBars" class="cockpit-bars"></div>
         </div>
       </section>
+      <div class="wall-split" data-split="w" role="separator" aria-orientation="vertical" tabindex="0" aria-label="調整全域監控態勢寬度" title="拖曳調整寬度，雙擊還原 70%"></div>
+      <div class="wall-split" data-split="h" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="調整全域監控態勢高度" title="拖曳調整高度，雙擊還原 70%"></div>
     </div>
     <div class="wall-body">
       <section class="wall-panel systems" aria-label="API 健康度">
@@ -159,7 +161,7 @@
           <div class="wall-pages"></div>
         </header>
         <div id="nocSysTiles" class="noc-sys-tiles" aria-label="系統節點總覽"></div>
-        <div class="system-grid wall-columns"><span>系統 / API</span><span>目前狀態</span><span>最近 30 次延遲走勢</span><span>成功率</span><span>最慢 P95</span></div>
+        <div class="sys-heads"><div class="system-grid wall-columns"><span>系統 / API</span><span>目前狀態</span><span>最近 30 次延遲走勢</span><span>成功率</span><span>最慢 P95</span></div><div class="system-grid wall-columns is-more" aria-hidden="true"><span>系統 / API</span><span></span><span>延遲走勢</span><span>成功率</span><span>P95</span></div><div class="system-grid wall-columns is-more" aria-hidden="true"><span>系統 / API</span><span></span><span>延遲走勢</span><span>成功率</span><span>P95</span></div></div>
         <div class="wall-rows" id="systemRows"></div>
         <footer><span class="wall-key" title="折線顏色代表系統目前狀態"><i data-level="green"></i>正常<i data-level="yellow"></i>注意<i data-level="red"></i>異常<i class="is-fail"></i>單次失敗</span><span>成功率與 P95 統計近 1 小時</span></footer>
       </section>

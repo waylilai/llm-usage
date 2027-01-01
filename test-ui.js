@@ -111,6 +111,15 @@ app.whenReady().then(async()=>{
     await check(w,"document.getElementById('healthTemplate').click(); document.getElementById('fMethod').value === 'HEAD' && document.getElementById('requestPreview').textContent.includes('HEAD')");
     await check(w,"document.querySelectorAll('.manage-tools button').length === 2 && document.body.textContent.includes('長期統計')");
     await capture(w,'monitor-editor');
+    const shown = "[...document.querySelectorAll('#editor [data-for]')].filter(e=>!e.hidden).length";
+    for (const [kind, visible, gone] of [['WEB','fUrl','fMethod'],['PING','fHost','fPort'],['TCP','fPort','fExpect'],['API','fMethod','fHost']]) {
+      await check(w,`document.querySelector('[data-kind=${kind}]').click(); !!document.getElementById('${visible}').offsetParent && !document.getElementById('${gone}').offsetParent && ${shown} > 0 && document.documentElement.scrollWidth <= innerWidth`);
+      if (kind === 'TCP') {
+        await check(w,"document.getElementById('edSave').click(); document.activeElement.id === 'fHost' && !document.getElementById('editor').hidden");
+        await check(w,"[...document.querySelectorAll('#fKind [aria-pressed=true]')].map(b=>b.dataset.kind).join()==='TCP'");
+        await sleep(600);await capture(w,'monitor-editor-tcp');
+      }
+    }
     await w.webContents.executeJavaScript(`
       document.getElementById('fUrl').value='https://example.test/old';
       document.getElementById('edTest').click();

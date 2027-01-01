@@ -78,7 +78,7 @@
     animations.set(el, requestAnimationFrame(step));
   }
 
-  // 找出所有額度中剩餘最少的那一個（電電俠的能量就看它）
+  // 找出所有額度中剩餘最少的那一個（VOLT的能量就看它）
   const validWindow = w => w && w.used != null && w.used !== '' && Number.isFinite(Number(w.used)) && w.used >= 0 && w.used <= 100;
   const quotaStale = (p, now = Date.now()) => {
     const timestamp = p.lastSuccess || p.updated;

@@ -10,6 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const tls = require('tls');
 const storage = require('./storage');
+const hostProbes = require('./host-probes');
 const warTools = require('./web/warroom-tools');
 
 const HOUR = 3600e3;
@@ -18,6 +19,9 @@ const SAVE_EVERY_MS = 5 * 60e3;    // 紀錄多久寫回硬碟一次（結束程
 const RAW_KEEP_MS = 24 * HOUR;     // 逐筆紀錄只留 24 小時，更早的合併成每小時統計
 
 const UNGROUPED = '未分類';
+// 檢查方式放在 method：GET／POST／HEAD／PUT 是 API，WEB 是載入整個網頁，PING 與 TCP 是主機檢查
+const KIND_NAME = { WEB: '網頁', PING: '主機', TCP: '連接埠' };
+const kindOf = m => KIND_NAME[m.method] || 'API';
 
 const PACK_FIELDS = ['intervalSec', 'timeoutSec', 'expectText', 'slowMs', 'yellowFrom', 'redAbove', 'failStreak', 'recoverStreak', 'favorite'];
 const MAX_IMPORT_BYTES = 12 * 1024 * 1024;
@@ -71,6 +75,16 @@ function parseSingleCurl(cmd, defaultSystem = '') {
     name = (seg ? `${u.hostname}/${seg}` : u.hostname).slice(0, 40);
   } catch { name = url.slice(0, 40); }
   return { name, system: defaultSystem || UNGROUPED, url, method, headers: headers.join('\n'), body, enabled: false };
+}
+
+// 「ping 主機 名稱」「tcp 主機:埠 名稱」「telnet 主機 埠 名稱」「web 網址 名稱」
+function parseHostLine(line, defaultSystem) {
+  const hit = /^(ping|tcp|telnet|web)(?:\s+|:\/\/)(.+)$/i.exec(line);
+  if (!hit) return null;
+  const method = { ping: 'PING', web: 'WEB' }[hit[1].toLowerCase()] || 'TCP';
+  let [target, ...words] = hit[2].trim().split(/\s+/);
+  if (method === 'TCP' && /^\d+$/.test(words[0] || '') && !/:\d+$/.test(target)) target += ':' + words.shift();
+  return { name: words.join(' ').slice(0, 40), system: defaultSystem || UNGROUPED, url: method === 'WEB' ? target : hostProbes.normalizeTarget(method, target), method, headers: '', body: '', enabled: false };
 }
 
 function parseMonitorImport(raw, defaultSystem = '') {
@@ -131,6 +145,7 @@ function parseMonitorImport(raw, defaultSystem = '') {
       for (const line of ch.split(/\r?\n/)) {
         const u = line.trim();
         if (/^https?:\/\//i.test(u)) out.push(parseSingleCurl('curl ' + u, defaultSystem));
+        else out.push(parseHostLine(u, defaultSystem));
       }
     }
   }
@@ -317,10 +332,11 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
   }
 
   async function runCheck(m, headersText) {
+    if (hostProbes.isHost(m.method)) return hostProbes.probe(m);
     const started = Date.now();
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), (Number(m.timeoutSec) || DEFAULTS.timeoutSec) * 1000);
-    const method = (m.method || 'GET').toUpperCase();
+    const web = m.method === 'WEB', method = web ? 'GET' : (m.method || 'GET').toUpperCase();
     const init = () => ({
       method,
       headers: parseHeaders(headersText),
@@ -345,10 +361,11 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       // 不需要比對內容、也沒設「太慢」門檻時，拿到標頭就取消下載 body，不用每分鐘把整頁載完
       // （此時量到的是「收到回應標頭」的時間；有設 expectText 或 slowMs 的監控仍維持完整下載）
       let text = '';
-      if (m.expectText) text = await r.text();
+      if (m.expectText || web) text = await r.text();   // 網頁要整頁載完才算數
       else if (Number(m.slowMs) > 0) await r.arrayBuffer();
-      else { try { await r.body?.cancel(); } catch { /* 已讀完或不可取消 */ } }
       const ms = Date.now() - started;
+      // 不要用 r.body.cancel()：Electron 的 net.fetch 每次會漏一塊約 2 MB 的共享記憶體，跑久了耗盡系統記憶體而當掉。abort 會正常釋放
+      if (!text && !(Number(m.slowMs) > 0)) ctrl.abort();
       if (ok && m.expectText && !text.includes(m.expectText)) { ok = false; err = '回應缺少指定文字'; }
       if (ok && Number(m.slowMs) > 0 && ms > Number(m.slowMs)) { ok = false; err = `回應太慢（${ms} ms）`; }
       return { t: started, ok, ms, status: r.status, err };
@@ -455,11 +472,11 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       const isMuted = mutedUntilOf(m.system || UNGROUPED) > Date.now();
       if (!isMuted && s.current === 'red' && !incidents[m.id]) {
         incidents[m.id] = true;
-        notify('🔴 API 異常', `${m.system || UNGROUPED} / ${m.name}：連續異常 ${s.streak} 次（${rec.err}）`, m.system || UNGROUPED);
+        notify(`🔴 ${kindOf(m)} 異常`, `${m.system || UNGROUPED} / ${m.name}：連續異常 ${s.streak} 次（${rec.err}）`, m.system || UNGROUPED);
       }
       if (incidents[m.id] && rec.ok && s.streak >= (m.recoverStreak || 2)) {
         incidents[m.id] = false;
-        if (!isMuted) notify('🟢 API 恢復正常', `${m.system || UNGROUPED} / ${m.name}：連續成功 ${s.streak} 次`, m.system || UNGROUPED);
+        if (!isMuted) notify(`🟢 ${kindOf(m)} 恢復正常`, `${m.system || UNGROUPED} / ${m.name}：連續成功 ${s.streak} 次`, m.system || UNGROUPED);
       }
       lastLevel[m.id] = s.level;
       onChange(list.map(x => x === m ? s : cachedSummary(x))); return rec;
@@ -509,11 +526,13 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
   function clean(input, old = {}) {
     const n = (v, d, min = 0) => { if (v == null || v === '') return d; const x = Number(v); return Number.isFinite(x) && x >= min ? x : d; };
     let url = String(input.url || '').trim();
-    if (/^[a-z][a-z\d+.-]*:/i.test(url) && !/^https?:\/\//i.test(url)) throw new Error('只接受 HTTP / HTTPS 網址');
-    if (url && !/^https?:\/\//i.test(url)) url = 'https://' + url;
-    try { if (!['http:', 'https:'].includes(new URL(url).protocol)) throw new Error(); } catch { throw new Error('網址格式不正確，只接受 HTTP / HTTPS'); }
-    const method = String(input.method || DEFAULTS.method).trim().toUpperCase();
-    if (!['GET', 'POST', 'HEAD', 'PUT'].includes(method)) throw new Error('不支援的 HTTP 方法，僅接受 GET、POST、HEAD 或 PUT');
+    const method = String(input.method || { ping: 'PING', tcp: 'TCP', telnet: 'TCP' }[/^([a-z]+):\/\//i.exec(url)?.[1].toLowerCase()] || DEFAULTS.method).trim().toUpperCase();
+    if (!['GET', 'POST', 'HEAD', 'PUT', 'WEB', 'PING', 'TCP'].includes(method)) throw new Error('不支援的檢查方式，僅接受 GET、POST、HEAD、PUT、WEB、PING 或 TCP');
+    const host = hostProbes.isHost(method);
+    if (host) url = hostProbes.normalizeTarget(method, url);
+    else if (/^[a-z][a-z\d+.-]*:/i.test(url) && !/^https?:\/\//i.test(url)) throw new Error('只接受 HTTP / HTTPS 網址');
+    if (!host && url && !/^https?:\/\//i.test(url)) url = 'https://' + url;
+    if (!host) try { if (!['http:', 'https:'].includes(new URL(url).protocol)) throw new Error(); } catch { throw new Error('網址格式不正確，只接受 HTTP / HTTPS'); }
     const spec = String(input.expectStatus || DEFAULTS.expectStatus).trim();
     for (const part of spec.split(',')) {
       const range = /^([1-5]\d{2})(?:-([1-5]\d{2}))?$/.exec(part.trim());
@@ -525,11 +544,11 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       system: String(input.system || '').trim().slice(0, 30) || UNGROUPED,
       url,
       method,
-      body: String(input.body || ''),
+      body: ['WEB', 'PING', 'TCP'].includes(method) ? '' : String(input.body || ''),
       intervalSec: n(input.intervalSec, DEFAULTS.intervalSec, 10),
       timeoutSec: n(input.timeoutSec, DEFAULTS.timeoutSec, 1),
       expectStatus: spec,
-      expectText: String(input.expectText || ''),
+      expectText: method === 'PING' ? '' : String(input.expectText || ''),
       slowMs: n(input.slowMs, 0),
       yellowFrom: n(input.yellowFrom, DEFAULTS.yellowFrom, 1),
       redAbove: n(input.redAbove, DEFAULTS.redAbove, 0),
@@ -542,6 +561,7 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
     // 沿用未更動欄位的密文，避免每次儲存都要解密整份清單。
     if (m.url !== old.url) delete m.urlEnc;
     if (m.body !== old.body) delete m.bodyEnc;
+    if (host) delete m.headersEnc;             // 主機檢查用不到標頭，不留下舊的 Token
     return m;
   }
 
@@ -553,7 +573,7 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       const m = clean(input, old || { id: crypto.randomUUID().slice(0, 8) });
       // 標頭可能含 Token：null = 不變、'' = 清除
       if (input.headers === '') delete m.headersEnc;
-      else if (typeof input.headers === 'string') m.headersEnc = await encrypt(input.headers, m.sessionOnly);
+      else if (typeof input.headers === 'string' && !hostProbes.isHost(m.method)) m.headersEnc = await encrypt(input.headers, m.sessionOnly);
       else if (old?.sessionOnly && !m.sessionOnly && m.headersEnc) {
         const headers = await decrypt(m.headersEnc);
         if (!headers) throw new Error('無法讀取暫存標頭，請重新填寫或清除標頭');
@@ -617,7 +637,7 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       const items = typeof payload?.text === 'string'
         ? parseMonitorImport(payload.text, payload.system || '')
         : (Array.isArray(payload) ? payload : []);
-      if (!items.length) throw new Error('沒有解析到任何有效的 HTTP/HTTPS API 項目');
+      if (!items.length) throw new Error('沒有解析到有效的項目（支援 http(s) 網址、cURL、ping 主機、tcp 主機:連接埠）');
       const result = await addMonitors(items, { desktop: true, enabled: payload?.enabled });
       return { ...result, monitors: list.map(publicMonitor) };
     }));
@@ -754,7 +774,7 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
       if (seen.has(key) || (raw.redacted === true && publicKeys.has(importKey(m, '', true)))) { skipped++; continue; }
       seen.add(key);
       publicKeys.add(importKey(m, '', true));
-      if (headers) m.headersEnc = await encrypt(headers, m.sessionOnly);
+      if (headers && !hostProbes.isHost(m.method)) m.headersEnc = await encrypt(headers, m.sessionOnly);
       additions.push(m);
     }
     if (invalid === items.length) throw new Error(firstError);
@@ -781,7 +801,7 @@ module.exports = function createMonitors({ app, net, encrypt, decrypt, notify, o
     }
     return result;
   }
-  const exportUrl = u => { try { const p = new URL(u); return p.origin + p.pathname; } catch { return ''; } };
+  const exportUrl = u => { try { const p = new URL(u); return /^https?:$/.test(p.protocol) ? p.origin + p.pathname : `${p.protocol}//${p.host}`; } catch { return ''; } };
   const exportSystemPack = sysName => list
     .filter(m => !m.sessionOnly && (!sysName || (m.system || UNGROUPED) === sysName))
     .map(m => ({ ...publicMonitor(m), redacted: true, url: exportUrl(m.url), body: '', headersSet: false, enabled: false, sessionOnly: false }));

@@ -12,10 +12,10 @@
   <header class="top">
     <div>
       <h1>API 監控</h1>
-      <p>查看連線狀態、近一小時成功率與回應時間。</p>
+      <p>API、網頁、主機 PING 與連接埠的連線狀態、成功率與回應時間。</p>
     </div>
     <div style="display:flex;align-items:center;gap:6px;flex:none;white-space:nowrap">
-      <button id="btnImportBox" class="ghost" type="button">📥 匯入 cURL／OpenAPI</button>
+      <button id="btnImportBox" class="ghost" type="button">📥 批次加入</button>
       <button id="btnAdd" class="primary">＋ 新增監控</button>
     </div>
   </header>
@@ -29,8 +29,8 @@
       <label class="field"><span>預設系統別（選填，OpenAPI 若有 tags 會優先使用）</span>
         <input id="impSystem" maxlength="30" placeholder="例如：OneCMS">
       </label>
-      <label class="field"><span>貼上一段或多段 curl 指令、OpenAPI 3／Swagger 2 JSON，或每行一個網址</span>
-        <textarea id="impText" rows="6" spellcheck="false" placeholder="curl -X POST https://api.example.com/health -H &quot;Authorization: Bearer xxx&quot;"></textarea>
+      <label class="field"><span>curl 指令、OpenAPI 3／Swagger 2 JSON，或每行一個目標（網址、<code>web 網址</code>、<code>ping 主機</code>、<code>tcp 主機:埠</code>，後面可加名稱）</span>
+        <textarea id="impText" rows="6" spellcheck="false" placeholder="curl -X POST https://api.example.com/health -H &quot;Authorization: Bearer xxx&quot;&#10;ping 192.168.1.10 資料庫主機&#10;tcp db01:1433 SQL Server"></textarea>
       </label>
       <label class="check"><input type="checkbox" id="impEnable" checked> 匯入後立即啟用定期檢查</label>
       <p id="impMsg" class="note" role="status"></p>
@@ -44,19 +44,30 @@
     <section id="editor" class="editor" hidden>
       <h2 id="edTitle">新增監控</h2>
 
+      <div class="kinds" id="fKind" role="group" aria-label="監控類型">
+        <button type="button" data-kind="API"><b>API</b><small>狀態碼、回應內容</small></button>
+        <button type="button" data-kind="WEB"><b>網頁</b><small>整頁載入、頁面文字</small></button>
+        <button type="button" data-kind="PING"><b>主機 PING</b><small>有沒有回應、延遲</small></button>
+        <button type="button" data-kind="TCP"><b>連接埠</b><small>等同 Telnet 測試</small></button>
+      </div>
       <label class="field"><span>系統別</span>
         <input id="fSystem" list="systemList" maxlength="30" placeholder="例如：OneCMS（留空 = 未分類）">
         <datalist id="systemList"></datalist>
       </label>
       <div class="grid2">
         <label class="field"><span>名稱</span><input id="fName" maxlength="40" placeholder="例如：公司 RAG API"></label>
-        <label class="field"><span>方法</span>
+        <label class="field" data-for="API"><span>方法</span>
           <select id="fMethod"><option>GET</option><option>POST</option><option>HEAD</option><option>PUT</option></select>
         </label>
       </div>
-      <label class="field"><span>網址 *</span><input id="fUrl" placeholder="https://api.example.com/health"></label>
+      <label class="field" data-for="API WEB"><span>網址 *</span><input id="fUrl" placeholder="https://api.example.com/health"></label>
+      <div class="grid2">
+        <label class="field" data-for="PING TCP"><span>主機名稱或 IP *</span><input id="fHost" maxlength="260" spellcheck="false" placeholder="192.168.1.10 或 db01.example.com"></label>
+        <label class="field" data-for="TCP"><span>連接埠 *</span><input id="fPort" inputmode="numeric" list="portList" maxlength="5" placeholder="1433"></label>
+      </div>
+      <datalist id="portList"><option value="22">SSH</option><option value="25">SMTP</option><option value="80">HTTP</option><option value="443">HTTPS</option><option value="445">SMB</option><option value="1433">SQL Server</option><option value="1521">Oracle</option><option value="3306">MySQL</option><option value="3389">遠端桌面</option><option value="5432">PostgreSQL</option><option value="6379">Redis</option></datalist>
 
-      <details class="adv">
+      <details class="adv" data-for="API WEB">
         <summary>標頭與內容（選填）</summary>
         <label class="field"><span>標頭（一行一個，例如 Authorization: Bearer xxx）— 會加密存檔</span>
           <div class="sub">
@@ -64,20 +75,20 @@
             <button type="button" class="ghost" id="clearHeaders" hidden>清除</button>
           </div>
         </label>
-        <label class="field"><span>請求內容（POST／PUT 用）</span>
+        <label class="field" data-for="API"><span>請求內容（POST／PUT 用）</span>
           <textarea id="fBody" rows="3" spellcheck="false" placeholder='{"ping": true}'></textarea>
         </label>
       </details>
 
       <h3 class="sec">什麼算「異常」</h3>
       <div class="grid2">
-        <label class="field"><span>預期狀態碼</span><input id="fExpect" placeholder="200-399"></label>
+        <label class="field" data-for="API WEB"><span>預期狀態碼</span><input id="fExpect" placeholder="200-399"></label>
         <label class="field"><span>逾時（秒）</span><input id="fTimeout" type="number" min="1" placeholder="10"></label>
-        <label class="field"><span>回應要包含的文字（選填）</span><input id="fText" placeholder="例如 &quot;status&quot;:&quot;ok&quot;"></label>
+        <label class="field" data-for="API WEB TCP"><span id="textLabel">回應要包含的文字（選填）</span><input id="fText" placeholder="例如 &quot;status&quot;:&quot;ok&quot;"></label>
         <label class="field"><span>超過幾毫秒算太慢（0 = 不檢查）</span><input id="fSlow" type="number" min="0" placeholder="0"></label>
       </div>
 
-      <h3 class="sec">目前故障判定</h3><div class="grid2"><label class="field"><span>連續失敗幾次通知</span><input id="fFailStreak" type="number" min="1" max="20" value="2"></label><label class="field"><span>連續成功幾次通知恢復</span><input id="fRecoverStreak" type="number" min="1" max="20" value="2"></label></div><label class="check"><input type="checkbox" id="fSessionOnly"> 本次使用：不儲存此監控與標頭，關閉程式後消失</label><label class="check"><input type="checkbox" id="fFavorite"> 收藏</label><label class="check"><input type="checkbox" id="fEnabled"> 儲存後啟用定期檢查</label><p id="requestPreview" class="note"></p><button type="button" id="healthTemplate">套用 HEAD 健康檢查範本</button><h3 class="sec">燈號與頻率</h3>
+      <h3 class="sec">目前故障判定</h3><div class="grid2"><label class="field"><span>連續失敗幾次通知</span><input id="fFailStreak" type="number" min="1" max="20" value="2"></label><label class="field"><span>連續成功幾次通知恢復</span><input id="fRecoverStreak" type="number" min="1" max="20" value="2"></label></div><label class="check"><input type="checkbox" id="fSessionOnly"> 本次使用：不儲存此監控與標頭，關閉程式後消失</label><label class="check"><input type="checkbox" id="fFavorite"> 收藏</label><label class="check"><input type="checkbox" id="fEnabled"> 儲存後啟用定期檢查</label><p id="requestPreview" class="note"></p><button type="button" id="healthTemplate" data-for="API">套用 HEAD 健康檢查範本</button><h3 class="sec">燈號與頻率</h3>
       <div class="grid3">
         <label class="field"><span>每幾秒檢查一次</span><input id="fInterval" type="number" min="10" placeholder="60"></label>
         <label class="field"><span>異常達幾次亮黃燈</span><input id="fYellow" type="number" min="1" placeholder="1"></label>

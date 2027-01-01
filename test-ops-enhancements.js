@@ -285,7 +285,9 @@ async function check(name, fn) {
     assert(!wcss.includes('--dial:none'), '不可再以 --dial:none 隱藏儀表板計量圖');
     assert(!wjs.includes("classList.toggle('dense'"), '帳號變多時不可退回單色長條圖');
     assert(wjs.includes("band: 'green'") && wjs.includes("band: 'yellow'") && wjs.includes("band: 'orange'") && wjs.includes("band: 'red'"));
-    assert(whtml.includes('#f87171') && whtml.includes('#fb923c') && whtml.includes('#facc15') && whtml.includes('#4ade80'));
+    for (const c of ['--q-red:#f87171', '--q-orange:#fb923c', '--q-yellow:#facc15', '--q-green:#4ade80']) assert(wcss.includes(c), c);
+    for (const b of ['red', 'orange', 'yellow', 'green']) assert(whtml.includes(`data-band="${b}"`), '四階圖例缺少 ' + b);
+    assert(wjs.includes('const SEGMENTS = 20'), '計量圖應為分格點亮的階段計量');
   });
 
   await check('效能快取正確性：cost.js 單價快取、insights 歷史快取隨新樣本失效、AGY 目錄直探略過雜訊檔', async () => {

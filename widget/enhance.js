@@ -62,9 +62,9 @@
         });tools.append(b);
       }
       const preview=()=>{
-        const method=document.getElementById('fMethod').value, rawIv=Number(document.getElementById('fInterval').value);
+        const kind=document.getElementById('editor').dataset.kind||'API',method=kind==='API'?document.getElementById('fMethod').value:kind, rawIv=Number(document.getElementById('fInterval').value);
         const interval=Math.max(10, Number.isFinite(rawIv) && rawIv > 0 ? Math.round(rawIv) : 60);
-        document.getElementById('requestPreview').textContent=`${method} · 每 ${interval} 秒發送一次 · 每小時約 ${Math.floor(3600/interval)} 次。`+(['POST','PUT'].includes(method)?'此方法可能變更遠端資料；請使用專用測試端點，確認後再勾選啟用。':'建議使用唯讀健康檢查端點。');
+        document.getElementById('requestPreview').textContent=`${method} · 每 ${interval} 秒發送一次 · 每小時約 ${Math.floor(3600/interval)} 次。`+(['POST','PUT'].includes(method)?'此方法可能變更遠端資料；請使用專用測試端點，確認後再勾選啟用。':kind==='PING'?'有些主機會封鎖 PING，沒回應不一定是當機。':kind==='TCP'?'只確認連得上，不會送出資料。':kind==='WEB'?'會下載整頁 HTML，不執行頁面的 JavaScript。':'建議使用唯讀健康檢查端點。');
       };
       document.getElementById('editor').addEventListener('input',preview);
       new MutationObserver(preview).observe(document.getElementById('editor'),{attributes:true,attributeFilter:['hidden']});

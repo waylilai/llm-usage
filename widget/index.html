@@ -10,16 +10,6 @@
 <body>
   <aside id="dockBar" hidden aria-label="收合的小工具"><span class="dock-grip" title="拖曳移動">⋮</span><button id="dockOpen" aria-label="展開小工具"><img class="dock-bolt" src="../web/station.svg" alt="" width="18" height="18"><span id="dockPct">—</span><span id="dockCd" class="dock-cd"></span><span id="dockHealth">等待</span><span id="dockScene">手動</span></button></aside>
   <div id="dockAlert" hidden role="status"></div>
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <defs>
-      <linearGradient id="fuelGrad" x1="0" x2="1" y1="0" y2="0">
-        <stop offset="0" stop-color="#f87171"/>
-        <stop offset=".28" stop-color="#fb923c"/>
-        <stop offset=".60" stop-color="#facc15"/>
-        <stop offset="1" stop-color="#4ade80"/>
-      </linearGradient>
-    </defs>
-  </svg>
   <div class="card">
     <header class="drag">
       <div class="title"><img src="../web/station.svg" alt="">AI監控中心</div>
@@ -31,69 +21,36 @@
       </div>
     </header>
 
-    <!-- 電電俠 -->
+    <!-- VOLT -->
     <section class="hero-zone" id="heroZone" data-state="unknown">
       <div class="hero-stage">
-        <svg class="orbit" viewBox="0 0 120 120" aria-hidden="true">
-          <circle cx="60" cy="60" r="54" pathLength="100"/>
-          <circle class="orbit-level" cx="60" cy="60" r="54" pathLength="100"/>
-          <circle class="orbit-ticks" cx="60" cy="60" r="47" pathLength="100"/>
-        </svg>
-        <svg class="hero-svg" viewBox="0 0 160 180" aria-label="電電俠">
+        <svg class="orbit" id="heroRing" viewBox="0 0 120 120" aria-hidden="true"></svg>
+        <svg class="volt" viewBox="0 0 120 120" role="img" aria-label="VOLT">
           <defs>
-            <clipPath id="heroClip"><rect x="49" y="40" width="62" height="102" rx="12"/></clipPath>
+            <linearGradient id="vSteel" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#7f9db8"/><stop offset=".45" stop-color="#3c566f"/><stop offset="1" stop-color="#16263a"/></linearGradient>
+            <linearGradient id="vPlate" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#eaf6ff"/><stop offset="1" stop-color="#8aa9c2"/></linearGradient>
+            <linearGradient id="vFin" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#e6fdff"/><stop offset="1" stop-color="#22b8d6"/></linearGradient>
           </defs>
-          <g class="hero-body">
-            <path class="cape" d="M52 52 Q20 112 26 168 L80 152 L134 168 Q140 112 108 52 Z"/>
-            <g class="arms-up">
-              <path class="arm" d="M112 80 Q134 66 138 40"/><circle class="fist" cx="138" cy="37" r="8"/>
-              <path class="arm" d="M48 86 Q32 98 30 114"/><circle class="fist" cx="30" cy="117" r="7"/>
+          <g class="volt-body">
+            <path class="v-shoulder" d="M16 120 L27 103 L46 97 L60 106 L74 97 L93 103 L104 120 Z"/>
+            <g class="volt-head">
+              <path class="v-ear" d="M27 48 L18 43 L15 70 L29 84 L33 74 Z M93 48 L102 43 L105 70 L91 84 L87 74 Z"/>
+              <path class="v-helm" d="M60 20 L84 29 L94 53 L90 75 L76 95 L60 103 L44 95 L30 75 L26 53 L36 29 Z"/>
+              <path class="v-fin" d="M55 37 L18 5 L31 31 L52 45 Z M65 37 L102 5 L89 31 L68 45 Z"/>
+              <path class="v-brow" d="M60 24 L74 31 L86 52 L60 61 L34 52 L46 31 Z"/>
+              <path class="v-socket" d="M29 53 L60 63 L91 53 L87 71 L66 77 L60 73 L54 77 L33 71 Z"/>
+              <g class="v-eyes"><path d="M34 58 L56 65 L53.5 73 L37 68.5 Z"/><path d="M86 58 L64 65 L66.5 73 L83 68.5 Z"/></g>
+              <path class="v-mask" d="M39 75 L54 80 L60 76 L66 80 L81 75 L74 92 L60 99 L46 92 Z"/>
+              <path class="v-vent" d="M50 85 L60 89 L70 85 M53 91 L60 94 L67 91"/>
+              <path class="v-shade" d="M60 20 L84 29 L94 53 L90 75 L76 95 L60 103 Z"/>
+              <path class="v-bolt" d="M64 27 L52 43 H59 L56 56 L69 39 H62 Z"/>
             </g>
-            <g class="arms-down">
-              <path class="arm" d="M48 86 Q32 106 34 130"/><circle class="fist" cx="34" cy="133" r="7"/>
-              <path class="arm" d="M112 86 Q128 106 126 130"/><circle class="fist" cx="126" cy="133" r="7"/>
-            </g>
-            <rect class="leg" x="61" y="144" width="15" height="24" rx="6"/>
-            <rect class="leg" x="84" y="144" width="15" height="24" rx="6"/>
-            <rect class="cap" x="66" y="26" width="28" height="12" rx="4"/>
-            <rect class="shell" x="44" y="35" width="72" height="112" rx="17"/>
-            <rect class="tank" x="49" y="40" width="62" height="102" rx="12"/>
-            <g clip-path="url(#heroClip)">
-              <rect class="hero-fill" x="49" y="40" width="62" height="102"/>
-              <rect class="fill-wave" x="49" y="40" width="62" height="6"/>
-            </g>
-            <rect class="shine" x="54" y="80" width="6" height="52" rx="3"/>
-            <path class="emblem" d="M86 80 L70 106 H81 L75 132 L96 99 H84 L92 80 Z"/>
-            <path class="mask" d="M52 50 Q80 40 108 50 Q111 66 96 66 Q80 59 64 66 Q49 66 52 50 Z"/>
-            <g class="face-ok">
-              <circle class="eye" cx="68" cy="56" r="5"/><circle class="eye" cx="92" cy="56" r="5"/>
-              <circle class="pupil" cx="69.5" cy="56" r="2.3"/><circle class="pupil" cx="93.5" cy="56" r="2.3"/>
-              <path class="mouth" d="M71 71 Q80 79 89 71"/>
-            </g>
-            <g class="face-tired">
-              <circle class="eye" cx="68" cy="57" r="4.5"/><circle class="eye" cx="92" cy="57" r="4.5"/>
-              <rect class="lid" x="62" y="51" width="12" height="5"/><rect class="lid" x="86" y="51" width="12" height="5"/>
-              <circle class="pupil" cx="68" cy="58.5" r="2"/><circle class="pupil" cx="92" cy="58.5" r="2"/>
-              <path class="mouth" d="M73 73 Q80 70 87 73"/>
-            </g>
-            <g class="face-empty">
-              <path class="closed" d="M62 55 Q68 61 74 55"/><path class="closed" d="M86 55 Q92 61 98 55"/>
-              <path class="mouth" d="M72 75 Q80 69 88 75"/>
-            </g>
-            <path class="sweat" d="M112 44 Q117 53 112 56 Q107 53 112 44 Z"/>
-          </g>
-          <g class="zzz"><text x="112" y="40">z</text><text x="124" y="26">z</text><text x="137" y="12">Z</text></g>
-          <g class="sparks">
-            <path d="M14 30 l6 -10 l-1 8 h5 l-6 10 l1 -8 z"/>
-            <path d="M140 92 l5 -8 l-1 6 h4 l-5 8 l1 -6 z"/>
-            <path d="M8 96 l4 -7 l-1 5 h3 l-4 7 l1 -5 z"/>
           </g>
         </svg>
-        <div class="shadow"></div>
       </div>
 
       <div class="hero-info">
-        <div class="hero-name"><span id="heroName">電電俠</span> · 剩餘額度</div>
+        <div class="hero-name"><span id="heroName">VOLT</span> · 剩餘額度<b id="heroStage" class="stage-tag" hidden></b></div>
         <div class="energy"><span id="heroPct">--</span><small>%</small></div>
         <div class="bubble" id="heroMsg">正在連線…</div>
         <div class="hero-cd" id="heroCd"></div>
@@ -102,6 +59,7 @@
     <label class="pick-wrap no-drag"><span>追蹤額度</span>
       <select id="heroPick" class="hero-pick"><option value="auto">自動選擇最低額度</option></select>
     </label>
+    <div class="stage-key" aria-label="剩餘額度分階"><span data-band="red">告急 ≤15</span><span data-band="orange">偏低 16–34</span><span data-band="yellow">留意 35–59</span><span data-band="green">充足 ≥60</span></div>
     <section id="gauges"></section>
 
     <button id="apiStrip" class="api-strip no-drag" hidden></button>

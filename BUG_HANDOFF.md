@@ -38,7 +38,7 @@
 | 資料保存 | 序列化設定寫入，避免同時編輯互相覆蓋。修正換網址沿用舊密文、刪除最後帳號仍顯示舊額度、匯入後遺失未寫回紀錄及暫存監控。 | `storage.js`、`preload.js`、`test-main.js`、`test-reliability.js`。 |
 | API 監控 | 空白門檻採用預設 1、5，使用個別恢復次數。換目標後重設事件與歷史。暫存監控不寫入設定、匯出檔及歷史檔，改為長期保存時會重新加密標頭。 | `test-reliability.js`、`test-connections.js`。 |
 | 表單與搜尋 | 清除金鑰後可重填。避免重複儲存、重複測試及顯示前一次網址的測試結果。搜尋可比對系統名，空群組會隱藏，無符合項目時停用批次操作。 | `widget/` 及 `test-ui.js` 的隔離資料。 |
-| 介面 | 桌面小工具改成主額度、進度條與底部導覽。統一深色底和細分隔線。設定分成工作情境、告警規則、通知方式、資料與事件。保留電電俠、四種額度樣式和六種 3D 場景。 | `widget/widget.css`、`widget/enhance.css`、`web/finish.css`、`web/themes/overview.js`。 |
+| 介面 | 桌面小工具改成主額度、進度條與底部導覽。統一深色底和細分隔線。設定分成工作情境、告警規則、通知方式、資料與事件。保留 VOLT 、四種額度樣式和六種 3D 場景。 | `widget/widget.css`、`widget/enhance.css`、`web/finish.css`、`web/themes/overview.js`。 |
 | 網頁與 3D | 偏好設定可連續預覽樣式。API 搜尋同步過濾列表和統計，超過六支仍列出，3D 每個系統保留六支的繪圖限制。修正首次出圖前隱藏載入提示、窄視窗排版和無資料時殘留的額度與倒數。 | `web/app.js`、`web/api-side.js`、`web/dashboard.js`、`web/island/island.js`。 |
 | Windows 測試 | 統一遊戲測試讀取的換行格式，修正 Electron 主控台錯誤擷取。 | `test-games.js`、`test-ui.js`。 |
 

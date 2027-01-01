@@ -16,7 +16,7 @@ window.WIDGET_CONFIG = {
   defaultTheme: 'overview',
 
   // 桌面小工具上那位超級英雄的名字
-  heroName: '電電俠',
+  heroName: 'VOLT',
 
   // 3D 監控島上的居民與主機
   island: {

@@ -139,8 +139,8 @@
     ctx.fillText(window.WarRoomTools.formatReportTime(), 1240, 62);
 
     const kpis = [
-      ['正常 API', `${snapshot?.counts?.green ?? 0} / ${snapshot?.active ?? 0}`, '#34d399'],
-      ['異常 API', `${snapshot?.counts?.red ?? 0}`, (snapshot?.counts?.red || 0) ? '#f87171' : '#34d399'],
+      ['正常監控', `${snapshot?.counts?.green ?? 0} / ${snapshot?.active ?? 0}`, '#34d399'],
+      ['異常監控', `${snapshot?.counts?.red ?? 0}`, (snapshot?.counts?.red || 0) ? '#f87171' : '#34d399'],
       ['最低剩餘額度', snapshot?.minimum ? `${Math.round(snapshot.minimum.left)}% (${snapshot.minimum.p.name})` : '—', '#fb923c'],
       ['AI 待回應', `${snapshot?.waiting?.length ?? 0}（工作中 ${snapshot?.busy ?? 0}）`, '#a78bfa']
     ];

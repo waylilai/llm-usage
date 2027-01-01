@@ -9,7 +9,15 @@
   const SCALES = [1, 1.25, 1.5];
   const STORAGE_KEY = 'llm-wall-layout-v1';
 
+  // 全域監控態勢佔標題列以下區域的寬、高百分比：[預設, 最小, 最大]
+  const SPLIT = { w: [70, 35, 85], h: [70, 30, 85] };
+  function clampSplit(axis, v) {
+    const [def, min, max] = SPLIT[axis], n = typeof v === 'number' && Number.isFinite(v) ? v : def;
+    return Math.round(Math.min(max, Math.max(min, n)) * 10) / 10;
+  }
+
   const DEFAULTS = Object.freeze({
+    split: Object.freeze({ w: SPLIT.w[0], h: SPLIT.h[0] }),
     preset: 'standard',
     scale: 1,
     showStats: true,
@@ -44,7 +52,8 @@
       if (PANELS.includes(id) && !seen.has(id)) { seen.add(id); order.push(id); }
     }
     for (const id of PANELS) if (!seen.has(id)) order.push(id);
-    return { preset, scale, showStats, visible, order };
+    const split = { w: clampSplit('w', src.split?.w), h: clampSplit('h', src.split?.h) };
+    return { preset, scale, showStats, visible, order, split };
   }
 
   function move(layout, panelId, dir) {
@@ -87,7 +96,7 @@
   }
 
   const api = {
-    PANELS, PANEL_LABELS, PRESETS, SCALES, STORAGE_KEY, DEFAULTS,
+    PANELS, PANEL_LABELS, PRESETS, SCALES, STORAGE_KEY, SPLIT, clampSplit, DEFAULTS,
     normalize, move, togglePanel, visibleOrder, exportJSON, importJSON
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

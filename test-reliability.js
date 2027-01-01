@@ -203,6 +203,16 @@ const enc = async v => 'enc:' + Buffer.from(v).toString('base64'), dec = async v
       const badRec = await fb.checkOne(saved.id);
       test('connection failures keep the real error codes', () => { assert.equal(badRec.ok, false); assert.match(badRec.err, /ERR_PROXY_CONNECTION_FAILED/); assert.match(badRec.err, /ENOTFOUND/); });
     }
+    // Electron 的 net.fetch 呼叫 body.cancel() 每次會漏一塊共享記憶體，累積到系統記憶體用完就當掉：只能用 abort 放掉內容
+    {
+      const dir = path.join(temp, 'leak'); fs.mkdirSync(dir);
+      let cancelled = 0, signal;
+      const net = { fetch: async (_, o) => { signal = o.signal; return { status: 200, body: { cancel: async () => { cancelled++; } } }; } };
+      const ipc = {}, mon = createMonitors({ app: { getPath: () => dir, on() {} }, encrypt: enc, decrypt: dec, notify() {}, onChange() {}, net });
+      mon.registerIpc({ handle: (k, fn) => { ipc[k] = fn; } });
+      const rec = await ipc['monitors:test'](null, { name: 'L', url: 'https://example.test/ok', headers: '' });
+      test('不讀內容的檢查用 abort 釋放連線，不呼叫會外洩記憶體的 body.cancel()', () => { assert.equal(rec.ok, true); assert.equal(rec.err, ''); assert.equal(cancelled, 0); assert.equal(signal.aborted, true); });
+    }
     // 監控可靠性回歸。使用獨立資料目錄、攔截的 HTTP 與不會實際觸發的排程。
     {
       const dir = path.join(temp, 'monitor-audit');

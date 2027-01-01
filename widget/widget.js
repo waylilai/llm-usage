@@ -15,36 +15,39 @@
     ok: '額度充足', warn: '額度偏低', danger: '額度即將用盡', empty: '額度已用盡', unknown: '等待帳號資料'
   };
 
-  // 依剩餘額度分為 4 階色帶：綠（≥60%）／黃（35–59%）／橙（16–34%）／紅（≤15%）
+  // 依剩餘額度分為 4 階：綠（≥60%）／黃（35–59%）／橙（16–34%）／紅（≤15%）。顏色定義在 widget.css 的 --q-*
   function quotaBand(left) {
     const v = Number(left) || 0;
-    if (v >= 60) return { band: 'green', color: '#4ade80' };
-    if (v >= 35) return { band: 'yellow', color: '#facc15' };
-    if (v > 15) return { band: 'orange', color: '#fb923c' };
-    return { band: 'red', color: '#f87171' };
+    if (v >= 60) return { band: 'green', name: '充足' };
+    if (v >= 35) return { band: 'yellow', name: '留意' };
+    if (v > 15) return { band: 'orange', name: '偏低' };
+    return { band: 'red', name: '告急' };
   }
 
-  // 180° 四色分段指針儀表板計量圖（紅 → 橙 → 黃 → 綠刻度底弧＋依剩餘額度著色進度弧與指針）
-  function gaugeSVG() {
-    let ticks = '';
-    for (let i = 0; i <= 10; i++) {
-      const a = Math.PI * (1 - i / 10);
-      const major = i % 5 === 0;
-      const r1 = major ? 34 : 37, r2 = 42;
-      const x1 = 60 + r1 * Math.cos(a), y1 = 62 - r1 * Math.sin(a);
-      const x2 = 60 + r2 * Math.cos(a), y2 = 62 - r2 * Math.sin(a);
-      ticks += `<line class="g-tick${major ? ' major' : ''}" x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`;
+  // 階段計量：20 格、每格 5%，每格固定是所屬階段的顏色（紅 3 格 → 橙 4 格 → 黃 5 格 → 綠 8 格），剩多少就亮到哪一格
+  const SEGMENTS = 20;
+  function stageArc(cx, cy, r, from, sweep) {
+    const at = deg => { const a = deg * Math.PI / 180; return (cx + r * Math.cos(a)).toFixed(2) + ' ' + (cy + r * Math.sin(a)).toFixed(2); };
+    const step = sweep / SEGMENTS, gap = step * .1;
+    let out = '';
+    for (let i = 0; i < SEGMENTS; i++) {
+      out += `<path class="seg" data-band="${quotaBand((i + .5) * 100 / SEGMENTS).band}" d="M${at(from + i * step + gap)} A${r} ${r} 0 0 1 ${at(from + (i + 1) * step - gap)}"/>`;
     }
-    return `<svg class="g-svg" viewBox="0 0 120 76" aria-hidden="true">
-      <path class="g-bg" d="M12 62 A48 48 0 0 1 108 62"/>
-      <path class="g-scale" d="M12 62 A48 48 0 0 1 108 62"/>
-      <path class="g-arc" d="M12 62 A48 48 0 0 1 108 62" pathLength="100"/>
-      ${ticks}
-      <text class="g-t" x="3" y="74">E</text>
-      <text class="g-t" x="55" y="10">½</text>
-      <text class="g-t" x="110" y="74">F</text>
-      <g class="g-needle"><line x1="60" y1="62" x2="60" y2="21"/></g>
-      <circle class="g-hub" cx="60" cy="62" r="5.5"/>
+    return out;
+  }
+  function lightStages(el, left) {
+    const band = left == null ? '' : quotaBand(left).band;
+    el.querySelectorAll('.seg').forEach((seg, i, all) => {
+      const start = i * 100 / SEGMENTS;
+      // 剛好踩在 35%、60% 時點亮新階段的第一格，讓最高的亮格和數字同色
+      seg.classList.toggle('lit', left != null && (left > start || (left === start && i > 0 && seg.dataset.band === band && all[i - 1].dataset.band !== band)));
+    });
+  }
+
+  function gaugeSVG() {
+    return `<svg class="g-svg" viewBox="0 0 120 68" aria-hidden="true">
+      ${stageArc(60, 62, 50, 180, 180)}
+      <g class="g-needle"><path d="M60 20 L55.5 29 H64.5 Z"/></g>
     </svg>`;
   }
 
@@ -60,11 +63,12 @@
 
   function updateGauge(el, w) {
     const left = C.leftOf(w);
-    const { band, color } = quotaBand(left);
+    const { band, name } = quotaBand(left);
     el.dataset.level = C.levelOf(left);
     el.dataset.band = band;
     el.style.setProperty('--left', left / 100);
-    el.style.setProperty('--c', color);
+    el.title = `剩餘 ${Math.round(left)}% · ${name}`;
+    lightStages(el, left);
     const lbl = el.querySelector('.g-lbl');
     lbl.textContent = w.label;
     lbl.title = w.label;
@@ -106,7 +110,7 @@
 
       const wins = Array.isArray(p.windows) ? p.windows : [];
       if (!C.usableQuota(p)) {
-        sec.style.setProperty('--c', '#94a3b8');
+        delete sec.dataset.band;
         row.innerHTML = `<div class="prov-error"><span>${esc(p.ok ? (C.quotaStale(p) ? '資料過期' : '等待有效額度') : p.error)}</span>
           ${api ? `<button data-login="${esc(p.id)}">${p.needsSetup ? '設定' : '登入'}</button>` : ''}</div>`;
         const b = row.querySelector('button');
@@ -121,7 +125,7 @@
       row.querySelector('.prov-error')?.remove();
 
       const minLeft = wins.length ? Math.min(...wins.map(C.leftOf)) : 100;
-      sec.style.setProperty('--c', quotaBand(minLeft).color);
+      sec.dataset.band = quotaBand(minLeft).band;
 
       const gauges = [...row.querySelectorAll('.gauge')];
       wins.forEach((w, i) => {
@@ -136,7 +140,7 @@
     });
   }
 
-  // ---------- 電電俠：選擇要顯示哪個額度 ----------
+  // ---------- VOLT：選擇要顯示哪個額度 ----------
   // 'auto' = 自動顯示最吃緊的額度；其他值像 'claude:0' = Claude 的第 1 個額度
   const pick = $('#heroPick');
   let heroChoice = 'auto';
@@ -197,6 +201,8 @@
     return b && { ...b, auto: true };
   }
 
+  const ring = $('#heroRing'), stageTag = $('#heroStage');
+  ring.innerHTML = stageArc(60, 60, 54, 135, 270);
   function renderHero() {
     buildPicker();
     const b = selectedTarget();
@@ -208,15 +214,19 @@
     $('#heroPct').title = HERO_MSG[state];
     const cd = $('#heroCd');
     if (!b) {
-      zone.style.setProperty('--e', 0);
-      zone.style.removeProperty('--c');
+      delete zone.dataset.band;
+      stageTag.hidden = true;
+      lightStages(ring, null);
       C.animateNumber($('#heroPct'), null);
       cd.textContent = '';
       delete cd.dataset.reset;
       return;
     }
-    zone.style.setProperty('--e', b.left / 100);
-    zone.style.setProperty('--c', quotaBand(b.left).color);
+    const stage = quotaBand(b.left);
+    zone.dataset.band = stage.band;
+    stageTag.hidden = false;
+    stageTag.textContent = stage.name;
+    lightStages(ring, b.left);
     C.animateNumber($('#heroPct'), Math.round(b.left));
     cd.dataset.reset = b.win.resetAt || '';
     cd.textContent = C.countdown(b.win.resetAt);
@@ -226,7 +236,7 @@
   const syncVisible = () => document.body.classList.toggle('paused', document.hidden);
   document.addEventListener('visibilitychange', syncVisible); syncVisible();
 
-  // 每秒更新倒數：電電俠（前面要帶上是哪個額度）＋每個油表。合併成一個計時器，看不到時不更新
+  // 每秒更新倒數：VOLT（前面要帶上是哪個額度）＋每個油表。合併成一個計時器，看不到時不更新
   function tickCountdowns() {
     if (document.hidden) return;
     const cd = $('#heroCd');

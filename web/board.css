@@ -132,7 +132,7 @@ body.wall-mode #watch{
   padding:0 var(--pad) 0 0;
   display:grid;
   grid-template-columns:44px minmax(0,1fr);
-  grid-template-rows:auto minmax(0,.96fr) minmax(0,1.14fr) auto;
+  grid-template-rows:auto minmax(0,var(--global-h,70fr)) minmax(var(--body-min,170px),var(--rest-h,30fr)) auto;
   grid-template-areas:
     "rail head"
     "rail top"
@@ -228,14 +228,51 @@ body.wall-mode[data-tone=light] #watch :is(.wall-head button,.wall-pages button,
   gap:var(--gap);height:clamp(146px,20.5vh,215px);
 }
 body.wall-mode .noc-top{
-  grid-template-columns:minmax(0,.96fr) minmax(0,1.04fr);
-  height:100%;
+  grid-template-columns:minmax(0,var(--rest-w,30fr)) minmax(0,var(--global-w,70fr));
+  height:100%;position:relative;
+}
+/* 全域監控態勢的兩條可拖曳邊界：左緣調寬度、下緣調高度 */
+.wall-split{display:none}
+@media(min-width:1181px) and (min-height:701px){
+  body.wall-mode #watch[data-layout=stack]{--body-min:min(450px,50dvh)}
+  body.wall-mode #watch:has(#nocTop[hidden]){grid-template-rows:auto 0 minmax(0,1fr) auto}
+  body.wall-mode .wall-split{
+    display:block;position:absolute;z-index:3;touch-action:none;outline:none;
+    top:0;bottom:0;width:var(--gap);cursor:col-resize;
+    left:calc((100% - var(--gap))*var(--split-rest,.3));
+  }
+  body.wall-mode .wall-split[data-split=h]{top:100%;bottom:auto;left:0;width:100%;height:var(--gap);cursor:row-resize}
+  .wall-split:before{content:"";position:absolute;inset:0 -3px}
+  .wall-split[data-split=h]:before{inset:-3px 0}
+  .wall-split:after{content:"";position:absolute;inset:0;margin:auto;width:4px;height:48px;border-radius:3px;background:var(--noc-border-strong);transition:background .15s}
+  .wall-split[data-split=h]:after{width:48px;height:4px}
+  .wall-split:is(:hover,:focus-visible,.is-on):after{background:var(--noc-cyan)}
+  .wall-split:is(:hover,.is-on):after{height:100%}
+  .wall-split[data-split=h]:is(:hover,.is-on):after{width:100%;height:4px}
+  body.wall-sizing{user-select:none}
+  body.wall-mode #watch[data-flat][data-visible-count="3"] .wall-body{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+  #watch[data-flat] .wall-panel.wall-lead{grid-row:auto}
+  #watch[data-tight] .wall-panel>footer{display:none}
+  body.wall-mode #watch[data-tight] #agentRows{--min-row:50px}
+  /* 左欄很窄時，摘要卡只留名稱與數字 */
+  @container wallside (max-width:360px){
+    body.wall-mode #watchStats button{padding:8px 10px}
+    body.wall-mode #watchStats :is(.metric-icon,.metric-line small){display:none}
+    .cockpit-line-card>header>span{display:none}
+  }
+  /* 左欄變窄時，兩張折線圖改成上下排 */
+  @container wallside (max-width:640px) and (min-height:400px){
+    body.wall-mode .cockpit-left-top>.noc-stats-card{flex-grow:.62}
+    body.wall-mode .cockpit-left-top>.cockpit-lines{flex-grow:1.38;grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(2,minmax(0,1fr))}
+  }
 }
 body.wall-mode .noc-top>:is(.noc-alerts,.noc-feed){display:none}
 .cockpit-left-top{
-  display:grid;min-width:0;min-height:0;
-  grid-template-rows:minmax(0,.88fr) minmax(0,1.12fr);gap:var(--gap);
+  display:flex;flex-direction:column;min-width:0;min-height:0;gap:var(--gap);container:wallside/size;
 }
+.cockpit-left-top>*{flex:1 1 0;min-height:0}
+.cockpit-left-top>.noc-stats-card{flex-grow:.88}
+.cockpit-left-top>.cockpit-lines{flex-grow:1.12}
 body.wall-mode .noc-stats-card{
   background:none;border:0;box-shadow:none;border-radius:0;overflow:visible;
 }
@@ -1047,7 +1084,7 @@ body.wall-mode[data-idle-dim="1"] #watch{filter:brightness(.76) sepia(.14);trans
 /* 系統關聯拓撲分頁與設定視窗 */
 #watch #topologySettings{flex:none;padding:4px;border-radius:5px;border:1px solid transparent;color:var(--noc-sub);background:none}
 #watch #topologySettings:hover{color:var(--noc-cyan);border-color:var(--noc-border-strong)}
-.cockpit-global-body[data-view=topology]{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}
+.cockpit-global-body[data-view=topology]{grid-template-columns:minmax(0,2.4fr) minmax(170px,1fr)}
 .tp-link{fill:none;stroke:#7f93b2;stroke-width:1.3}
 .tp-link[data-dep=weak]{stroke-dasharray:4 3}
 .tp-link.is-hot{stroke:var(--watch-red);stroke-width:1.8}
@@ -1177,3 +1214,42 @@ body.no-animation :is(.ck-flow,.tp-flow){animation:none;display:none}
 @media(prefers-reduced-motion:reduce){.ck-flow,.tp-flow{animation:none;display:none}}
 
 #watch .tp-tool.tp-conflict{color:#fde68a;border-color:var(--watch-yellow);background:rgba(250,204,21,.14)}
+
+/* 系統與 API 監控：一行一筆的精簡清單，放不下時分欄（欄數由 board.js 的 fitSystems 決定） */
+.sys-heads{display:grid;flex:none;grid-template-columns:repeat(var(--cols,1),minmax(0,1fr))}
+.wall-columns.is-more{display:none!important}
+@media(min-width:821px) and (min-height:620px){
+  body.wall-mode #watch .systems :is(.sys-heads,.wall-rows){font-size:clamp(12px,.68vw,17px)}
+  body.wall-mode #watch[data-scale="1.25"] .systems :is(.sys-heads,.wall-rows){font-size:clamp(15px,.85vw,21px)}
+  body.wall-mode #watch[data-scale="1.5"] .systems :is(.sys-heads,.wall-rows){font-size:clamp(18px,1.02vw,26px)}
+  body.wall-mode #watch .systems .wall-rows{grid-template-columns:repeat(var(--cols,1),minmax(0,1fr));grid-auto-rows:minmax(0,2.9em);align-content:start}
+  body.wall-mode #watch .systems .wall-columns{min-height:1.9em;font-size:.92em;white-space:nowrap}
+  body.wall-mode #watch .systems .system-grid{column-gap:.7em;padding:0 .9em;grid-template-columns:minmax(0,1.3fr) 4.8em minmax(0,1fr) 3.6em 4.6em}
+  body.wall-mode #watch .systems .system-grid>:is(:nth-child(3),:nth-child(5)){display:flex}
+  body.wall-mode #watch .systems .wall-columns>span{display:block!important;overflow:hidden;text-overflow:ellipsis}
+  body.wall-mode #watch .systems button.system-grid{height:100%;min-height:0}
+  body.wall-mode #watch .systems .watch-name{display:flex;align-items:baseline;gap:.6em}
+  body.wall-mode #watch .systems .watch-name b{flex:0 1 auto;font-size:1em}
+  body.wall-mode #watch .systems .watch-name small{flex:1 1 0;min-width:0;font-size:.86em}
+  body.wall-mode #watch .systems .watch-state{padding:0;border:0;background:none;font-size:.92em}
+  body.wall-mode #watch .systems .watch-line{height:min(1.5em,100%)}
+  body.wall-mode #watch .systems :is(.uptime,.p95 b){font-size:1em;font-weight:650}
+  body.wall-mode #watch .systems .p95{display:flex;justify-content:flex-end;align-items:baseline;gap:.6em}
+  body.wall-mode #watch .systems .p95 .api-cd{display:none;font-size:.82em}
+  @container(min-width:640px){
+    body.wall-mode #watch .systems[data-cols="1"] .system-grid{grid-template-columns:minmax(0,1.3fr) 4.8em minmax(0,1.2fr) 3.6em 10em}
+    body.wall-mode #watch .systems[data-cols="1"] .p95 .api-cd{display:inline}
+  }
+  body.wall-mode #watch[data-flat] .systems>footer{display:none}
+  /* 分欄時狀態只留燈號，文字在提示與明細 */
+  body.wall-mode #watch .systems:not([data-cols="1"]) .system-grid{grid-template-columns:.6em minmax(0,1fr) 3.6em 4.6em}
+  body.wall-mode #watch .systems[data-spark]:not([data-cols="1"]) .system-grid{grid-template-columns:.6em minmax(0,1.1fr) minmax(0,1fr) 3.6em 4.6em}
+  body.wall-mode #watch .systems:not([data-cols="1"]) .system-grid>:nth-child(2){order:-1;width:.6em;overflow:hidden;gap:1em}
+  body.wall-mode #watch .systems:not([data-cols="1"]) .wall-columns>:nth-child(2){visibility:hidden;height:0;white-space:nowrap}
+  body.wall-mode #watch .systems:not([data-cols="1"]) .system-grid>:nth-child(3){display:none!important}
+  body.wall-mode #watch .systems[data-spark]:not([data-cols="1"]) .system-grid>:nth-child(3){display:flex!important}
+  body.wall-mode #watch .systems:not([data-cols="1"]) .system-grid>:nth-child(5){display:flex;justify-content:flex-end}
+  body.wall-mode #watch .systems:not([data-cols="1"]) .watch-name small{display:none}
+  body.wall-mode #watch .systems:not([data-cols="1"]) .system-grid{border-right:1px solid var(--noc-row)}
+  #watch .systems:is([data-cols="2"],[data-cols="3"]) .is-more:nth-child(2),#watch .systems[data-cols="3"] .is-more:nth-child(3){display:grid!important}
+}

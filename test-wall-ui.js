@@ -91,6 +91,8 @@ module.exports = async function testWall({origin,open,capture,check,sleep}) {
   await run("topologySettings.click(); tpAct('clear'); tpAct('clear'); topologyDlg.close()");
   // 區塊依 API 數量配置：5 支的 OneCMS 大於 3 支的 ProArt
   await verify("(()=>{const a=n=>{const r=cockpitMap.querySelector('[data-id='+n+']>rect');return r.getAttribute('width')*r.getAttribute('height')};return a('OneCMS')>a('ProArt') && cockpitMap.querySelectorAll('.tp-api').length===22})()");
+  // 先把全域監控態勢調矮，讓六個系統同時出現在第一頁
+  await run("for(let i=0;i<14;i++)document.querySelector('[data-split=h]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}));true");
   // 折線顏色依目前狀態變化
   await verify("new Set(['red','yellow','green'].map(l=>getComputedStyle(systemRows.querySelector('.watch-spark[data-level='+l+'] .wl-stroke')).stroke)).size===3");
   await verify("cockpitBars.querySelector('[data-topo-open]').click(); topologyDlg.open");
@@ -113,6 +115,7 @@ module.exports = async function testWall({origin,open,capture,check,sleep}) {
   await verify("wallFilter.click(); systemRows.childElementCount===6");
   await verify("watchStats.querySelector('[data-kind=accounts]').click(); watchDetail.querySelectorAll('.detail-quota').length===7");
   await run("watchDetail.close()");
+  await run("document.querySelector('[data-split=h]').dispatchEvent(new MouseEvent('dblclick'));true");
   for (const [x,y] of [[1920,1080],[1280,720],[1024,768],[840,640],[768,1024],[390,844],[320,640]]) {
     w.setContentSize(x,y);
     await sleep(170);
@@ -142,7 +145,7 @@ module.exports = async function testWall({origin,open,capture,check,sleep}) {
   await verify("document.querySelector('.systems .wall-pages button:last-child').click(); !systemRows.innerText.includes('System-0')");
   await verify("wallCycle.click(); wallCycle.textContent.includes('開啟輪播')");
   await run("many[69].current='red';many[69].name='<img src=x>API';sendMonitors(many)");
-  await verify("systemRows.querySelector('b').textContent==='System-69' && !systemRows.querySelector('img') && systemRows.innerText.includes('<img src=x>')");
+  await verify("systemRows.querySelector('b').textContent==='System-69' && !systemRows.querySelector('img') && systemRows.textContent.includes('<img src=x>')");
   await capture(w,'wall-many');
   await run(`
     window.firstRow=systemRows.firstElementChild;

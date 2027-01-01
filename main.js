@@ -5,7 +5,7 @@
 // =============================================================
 const {
   app, BrowserWindow, ipcMain, Tray, Menu, nativeImage,
-  shell, screen, Notification, safeStorage, session, net, globalShortcut, dialog, powerMonitor, clipboard
+  shell, screen, Notification, safeStorage, session, net, globalShortcut, dialog, powerMonitor, clipboard, crashReporter
 } = require('electron');
 // Chromium 內部的偶發警告（例如 DNS config watch failed）不影響功能，卻會印在啟動用的 cmd 視窗。
 // 只保留致命錯誤。程式自己的錯誤仍會顯示，也會寫入 error.log。除錯時可先 set LLM_CHROMIUM_LOG=1。
@@ -95,6 +95,23 @@ function logError(e) {
 }
 process.on('uncaughtException', logError);
 process.on('unhandledRejection', logError);
+
+// 當機紀錄：傾印檔只留在本機（使用者資料夾的 Crashpad），不上傳
+try { crashReporter?.start({ uploadToServer: false }); } catch { /* 沒有也不影響使用 */ }
+// 畫面程序死掉時視窗會變成空白或直接看不見：寫進 error.log，並重新載入。10 分鐘內最多救 3 次，避免反覆當掉
+const rendererCrashes = [];
+app.on('render-process-gone', (_, wc, d) => {
+  if (d.reason === 'clean-exit') return;
+  logError(new Error(`畫面程序結束：${d.reason}（代碼 ${d.exitCode}）`));
+  const win = [widget, wallWin].find(w => alive(w) && w.webContents === wc);
+  while (rendererCrashes.length && Date.now() - rendererCrashes[0] > 600e3) rendererCrashes.shift();
+  if (!win || rendererCrashes.length >= 3) return;
+  rendererCrashes.push(Date.now());
+  setTimeout(() => { if (alive(win)) win.webContents.reload(); }, 1000);
+});
+app.on('child-process-gone', (_, d) => {
+  if (d.reason !== 'clean-exit') logError(new Error(`${d.type} 程序結束：${d.reason}（代碼 ${d.exitCode}）`));
+});
 
 // 去掉 User-Agent 裡的 Electron 與產品名稱字樣，減少被網站當成機器人的機會
 const cleanUA = ua => String(ua || '')
@@ -2278,7 +2295,7 @@ function buildTray() {
         : [{ label: '（還沒有帳號）', enabled: false }]
     },
     { label: '管理帳號…', click: () => openManager() },
-    { label: 'API 監控設定…', click: () => openMonitorsWindow() },
+    { label: '監控設定（API／網頁／主機）…', click: () => openMonitorsWindow() },
     { label: 'AI 工作回放（網頁）', click: () => shell.openExternal(`http://localhost:${WEB_PORT}/replay.html`) },
     { label: '複製 AI 工作報告（7 天）', click: () => { clipboard.writeText(aiReport(7)); desktopNotify('AI 工作報告', '已複製到剪貼簿，可以直接貼到 Teams 或信件'); } },
     { label: '匯出 AI 工作報告…', click: () => exportAiReport().catch(logError) },
